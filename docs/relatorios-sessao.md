@@ -3374,3 +3374,17 @@ Os dados da Ana não foram alterados: cabe ao dono conferir no histórico e desf
   dos lançamentos 11/11 (4 novos). Na suíte completa de integração, 4 testes do Crédito Eficaz
   falharam e passaram 59/59 rodando sozinhos — instabilidade de execução simultânea no banco dev,
   sem relação com esta mudança. Não abri no navegador por falta de login local.
+
+## 2026-10-15 — Assistência Técnica: painel da bancada por status
+
+- **Branch**: `feat/assistencia-painel-status` (a partir da `main`). Sem migration. Sem commit ainda.
+- **O que mudou**: entre o faturamento e a lista de OS, um painel com 5 colunas coloridas —
+  Entrada/análise (cinza), Orçamento (amarelo), Em conserto (roxo), Pronto para entregar (azul) e
+  Cancelado dos últimos 30 dias (vermelho). Entregues ficam de fora. Cada card mostra nº da OS,
+  cliente, aparelho, valor e há quantos dias está ali, com chama vermelha quando passa do prazo da
+  etapa (3 dias em entrada/orçamento, 7 em conserto/pronto). Clicar abre a OS. Consulta própria,
+  sem a busca nem o limite de 50 da lista. Visível para quem já acessa a Assistência Técnica.
+- **Arquivos**: `src/app/(admin)/assistencia-tecnica/repair-status-board.tsx` (novo),
+  `src/app/(admin)/assistencia-tecnica/page.tsx`.
+- **Testes**: typecheck, lint (mesmos 9 avisos) e `build:app` OK. Não abri no navegador por
+  falta de login local.

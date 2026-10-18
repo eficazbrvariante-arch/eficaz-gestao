@@ -11,6 +11,16 @@ import { StatCard } from "@/components/admin/stat-card";
 import { repairOrderTotalCost } from "@/modules/repairs/repair-service-catalog";
 import { PeriodPicker } from "../relatorios/report-nav";
 import { resolvePeriod } from "../relatorios/period";
+import { RepairStatusBoard, type RepairBoardOrder } from "./repair-status-board";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Cancelados aparecem no painel só por um tempo — depois ficam apenas na lista. */
+const BOARD_CANCELLED_WINDOW_DAYS = 30;
+
+function wholeDaysBetween(from: Date, to: Date) {
+  return Math.max(0, Math.floor((to.getTime() - from.getTime()) / DAY_MS));
+}
 
 export default async function AssistenciaTecnicaPage({
   searchParams,
@@ -30,8 +40,10 @@ export default async function AssistenciaTecnicaPage({
   const canSeeFinancials = canManageRepairOrderCostAnytime(user.role);
   const period = resolvePeriod(periodParams);
   const { start, end } = periodRange(period.from, period.to);
+  const now = new Date();
+  const cancelledSince = new Date(now.getTime() - BOARD_CANCELLED_WINDOW_DAYS * DAY_MS);
 
-  const [orders, financialOrders] = await Promise.all([
+  const [orders, financialOrders, boardOrders] = await Promise.all([
     prisma.repairOrder.findMany({
       where: {
         tenantId: user.tenantId,
@@ -67,7 +79,44 @@ export default async function AssistenciaTecnicaPage({
           },
         })
       : Promise.resolve(null),
+    // Painel da bancada: tudo que ainda não foi entregue, sem a busca nem o
+    // limite de 50 da lista; cancelados só os recentes.
+    prisma.repairOrder.findMany({
+      where: {
+        tenantId: user.tenantId,
+        OR: [
+          { status: { notIn: ["DELIVERED", "CANCELLED"] } },
+          { status: "CANCELLED", updatedAt: { gte: cancelledSince } },
+        ],
+      },
+      select: {
+        id: true,
+        number: true,
+        status: true,
+        brand: true,
+        model: true,
+        discount: true,
+        createdAt: true,
+        updatedAt: true,
+        customer: { select: { name: true } },
+        items: { select: { unitPrice: true, quantity: true } },
+      },
+      orderBy: { createdAt: "asc" },
+    }),
   ]);
+
+  const board: RepairBoardOrder[] = boardOrders.map((order) => {
+    const gross = order.items.reduce((sum, item) => sum + Number(item.unitPrice) * item.quantity, 0);
+    return {
+      id: order.id,
+      number: order.number,
+      status: order.status,
+      customerName: order.customer?.name ?? null,
+      device: `${order.brand} ${order.model}`.trim(),
+      total: Math.max(0, gross - Number(order.discount)),
+      days: wholeDaysBetween(order.status === "CANCELLED" ? order.updatedAt : order.createdAt, now),
+    };
+  });
 
   const financials = financialOrders?.reduce(
     (acc, order) => {
@@ -123,6 +172,8 @@ export default async function AssistenciaTecnicaPage({
           </div>
         </div>
       )}
+
+      <RepairStatusBoard orders={board} />
 
       <form className="mb-4 flex gap-2">
         {canSeeFinancials && (
