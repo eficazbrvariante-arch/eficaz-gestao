@@ -137,6 +137,10 @@ export async function toggleUserActiveAction(userId: string) {
     return { error: "Você não pode desativar a própria conta." };
   }
 
+  if (target.mergedIntoId) {
+    return { error: "Este cadastro foi unificado em outro e fica guardado só para conferência — não pode ser reativado." };
+  }
+
   if (target.active && target.role === "ADMIN") {
     const others = await countOtherActiveAdmins(actor.tenantId, target.id);
     if (others === 0) {

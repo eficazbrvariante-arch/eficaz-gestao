@@ -137,6 +137,7 @@ model Tenant {
   updatedAt                     DateTime             @updatedAt
 
   users                          User[]
+  employeeMerges                 EmployeeMerge[]
   categories                     Category[]
   brands                         Brand[]
   suppliers                      Supplier[]
@@ -260,10 +261,16 @@ model User {
   /// `canEnterProductCostOnCreate`). Ligado/desligado pelo Admin em
   /// `/usuarios`, por pessoa: depende de qual gerente está de plantão.
   canEnterProductCost Boolean   @default(false)
+  /// Preenchido quando este cadastro foi unificado em outro (ver `EmployeeMerge`):
+  /// fica guardado para conferência, sem login, fora de listas e somas, visível só
+  /// ao Admin e sem poder ser reativado.
+  mergedIntoId        String?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
   tenant                                Tenant                          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  mergedInto                            User?                           @relation("UserMergedInto", fields: [mergedIntoId], references: [id], onDelete: SetNull)
+  mergedFrom                            User[]                          @relation("UserMergedInto")
   stockMovements                        StockMovement[]
   cashMovements                         CashMovement[]
   cashMovementsPerformed                CashMovement[]                  @relation("CashMovementPerformedBy")
@@ -1525,6 +1532,27 @@ model CommissionPaymentSale {
 // ---------------------------------------------------------------------------
 // Fase 11 — Comissão progressiva por faixas
 // ---------------------------------------------------------------------------
+
+/// Registro de uma unificação de cadastros duplicados de colaborador: o que foi
+/// copiado para o destino e, se as vendas foram passadas para ele, de quem era
+/// cada venda — permite conferir e, se preciso, desfazer. Os ids ficam sem chave
+/// estrangeira de propósito: este registro não pode sumir nem travar um cadastro.
+model EmployeeMerge {
+  id            String   @id @default(cuid())
+  tenantId      String
+  targetUserId  String
+  sourceUserIds String[]
+  moveSales     Boolean
+  summary       Json
+  movedSales    Json
+  createdById   String
+  createdAt     DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("employee_merges")
+}
 
 /// Conjunto de faixas de comissão vigente a partir de um mês (`validFrom`,
 /// sempre dia 1 às 00:00). As faixas de um mês inteiro nascem e morrem juntas

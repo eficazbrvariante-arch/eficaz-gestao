@@ -3388,3 +3388,13 @@ Os dados da Ana não foram alterados: cabe ao dono conferir no histórico e desf
   `src/app/(admin)/assistencia-tecnica/page.tsx`.
 - **Testes**: typecheck, lint (mesmos 9 avisos) e `build:app` OK. Não abri no navegador por
   falta de login local.
+
+**Unificar cadastros duplicados de colaborador (01/11/2026, branch `feat/unificar-colaboradores`, sem commit)**
+- Pedido do dono: juntar os dois cadastros do Robson em um cadastro novo, "Robson 2", deixando os antigos guardados e visíveis só para o Admin.
+- Colaboradores → "Unificar cadastros duplicados" (só Admin): conferência lado a lado antes de confirmar. Ponto, correções e lançamentos são copiados. Vendas não podem ser copiadas: o Admin escolhe passar para o destino (fica a lista em `EmployeeMerge.movedSales`) ou deixar nos antigos.
+- Os antigos ficam com `active = false` e `mergedIntoId`: fora de login, Ponto, PDV, somas e lançamentos; não podem ser reativados nem receber pagamento.
+- `computeWorkedMinutes` passa a aceitar vários turnos no dia: horários diferentes somam, sobreposição conta uma vez.
+- Horas que ficariam sem pagamento (dia anterior ao último período pago do outro cadastro) viram lançamento pendente no destino.
+- Migration aditiva `20261101120000_unificar_colaboradores`, aplicada só no dev.
+- **Testes**: typecheck e `build:app` OK; lint sem aviso novo; 184 unitários; 11 de integração novos. Falha `commission-ranking` teste 17 no dia 1º do mês, também no código anterior (`2f73923`).
+- **Riscos/pendências**: tela não aberta no navegador (sem login local); sem botão de desfazer; não publicado; dados do Robson em produção ainda não vistos.

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/session";
-import { canManageEmployeeLedger, canPayCommission } from "@/lib/permissions";
+import { prisma } from "@/lib/prisma";
+import { canManageEmployeeLedger, canManageSettings, canPayCommission } from "@/lib/permissions";
 import { formatBRL, formatDateTime, formatISODate, periodRange, startOfMonthISO, todayISO } from "@/lib/format";
 import { getSellerCommissionHistory } from "@/modules/employees/commission-service";
 import {
@@ -34,6 +35,12 @@ export default async function ComissaoColaboradorPage({
       </div>
     );
   }
+
+  const merged = await prisma.user.findFirst({
+    where: { id: userId, tenantId: user.tenantId, mergedIntoId: { not: null } },
+    select: { id: true },
+  });
+  if (merged && !canManageSettings(user.role)) notFound();
 
   const period = resolvePeriod(await searchParams);
   const { start, end } = periodRange(period.from, period.to);

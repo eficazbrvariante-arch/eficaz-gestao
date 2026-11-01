@@ -1,10 +1,12 @@
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canEditCommission, canManageEmployeeLedger, canManageSettings } from "@/lib/permissions";
-import { formatBRL } from "@/lib/format";
+import { formatBRL, formatDateTime } from "@/lib/format";
 import { StatCard } from "@/components/admin/stat-card";
 import { getEmployeeLedgerSummary } from "@/modules/employees/employee-ledger-service";
 import { getCommissionTotalsByUsers } from "@/modules/employees/commission-service";
+import { listEmployeeMerges } from "@/modules/employees/employee-merge-service";
+import { EmployeeMergePanel, type EmployeeMergeOption } from "./employee-merge-panel";
 import {
   EmployeeLedgerPanel,
   type ArchivedEmployeeRow,
@@ -32,7 +34,7 @@ export default async function ColaboradoresPage() {
       // Arquivados = inativos (ver `setEmployeeArchivedAction`) — fora dos
       // cards e do Ranking, listados à parte pra reativar quando voltarem.
       prisma.user.findMany({
-        where: { tenantId: user.tenantId, active: false, role: { in: ["SELLER", "MANAGER"] } },
+        where: { tenantId: user.tenantId, active: false, mergedIntoId: null, role: { in: ["SELLER", "MANAGER"] } },
         select: { id: true, name: true },
         orderBy: { name: "asc" },
       }),
@@ -42,7 +44,7 @@ export default async function ColaboradoresPage() {
       }),
       getEmployeeLedgerSummary(user.tenantId),
       prisma.employeeLedgerEntry.findMany({
-        where: { tenantId: user.tenantId },
+        where: { tenantId: user.tenantId, user: { mergedIntoId: null } },
         include: { user: { select: { name: true } } },
         orderBy: { createdAt: "desc" },
         take: 100,
@@ -104,6 +106,25 @@ export default async function ColaboradoresPage() {
     };
   });
 
+  // Só o Admin vê a unificação e os cadastros antigos guardados nela.
+  const canMerge = canManageSettings(user.role);
+  const [mergeCandidates, merges] = canMerge
+    ? await Promise.all([
+        prisma.user.findMany({
+          where: { tenantId: user.tenantId, mergedIntoId: null, role: { in: ["SELLER", "MANAGER"] } },
+          select: { id: true, name: true, active: true, createdAt: true },
+          orderBy: [{ name: "asc" }, { createdAt: "asc" }],
+        }),
+        listEmployeeMerges(user.tenantId),
+      ])
+    : [[], []];
+  // Os duplicados têm o mesmo nome: a data de criação é o que diferencia na lista.
+  const mergeOptions: EmployeeMergeOption[] = mergeCandidates.map((candidate) => ({
+    id: candidate.id,
+    active: candidate.active,
+    label: `${candidate.name} — criado em ${formatDateTime(candidate.createdAt)}${candidate.active ? "" : " (arquivado)"}`,
+  }));
+
   return (
     <div>
       <h1 className="mb-1 text-xl font-semibold text-foreground">Colaboradores</h1>
@@ -129,6 +150,8 @@ export default async function ColaboradoresPage() {
         archivedRows={archivedRows}
         canArchive={canManageSettings(user.role)}
       />
+
+      {canMerge && <EmployeeMergePanel options={mergeOptions} merges={merges} />}
     </div>
   );
 }

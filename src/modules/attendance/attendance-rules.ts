@@ -86,27 +86,52 @@ export type WorkedMinutesResult = {
  * (já resolvidas via `resolveEffectiveAttendanceEntry`). Desconta o intervalo
  * quando ele existe; se o dia ainda está em andamento, calcula até `now` e
  * sinaliza `open: true` em vez de fechar um total.
+ *
+ * Aceita mais de um turno no mesmo dia (cadastros unificados, ver
+ * `employee-merge-service.ts`): turnos em horários diferentes são somados e o
+ * trecho em que dois turnos se sobrepõem conta uma vez só.
  */
 export function computeWorkedMinutes(
   entries: { type: AttendanceEntryType; occurredAt: Date }[],
   now: Date = new Date()
 ): WorkedMinutesResult {
-  const byType = new Map(entries.map((e) => [e.type, e.occurredAt]));
-  const clockIn = byType.get("CLOCK_IN");
-  if (!clockIn) return { workedMinutes: 0, open: false };
+  const sorted = [...entries].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+  const clockIns = sorted.filter((e) => e.type === "CLOCK_IN").length;
+  if (clockIns === 0) return { workedMinutes: 0, open: false };
+  const open = clockIns > sorted.filter((e) => e.type === "CLOCK_OUT").length;
 
-  const breakStart = byType.get("BREAK_START");
-  const breakEnd = byType.get("BREAK_END");
-  const clockOut = byType.get("CLOCK_OUT");
-  const open = !clockOut;
-  const end = clockOut ?? now;
+  let ms = 0;
+  let activeShifts = 0;
+  let shiftsOnBreak = 0;
+  let segmentStart: Date | null = null;
+  for (const { type, occurredAt } of sorted) {
+    const wasWorking = activeShifts > 0;
+    if (type === "CLOCK_IN") {
+      activeShifts += 1;
+    } else if (type === "BREAK_START") {
+      if (activeShifts > 0) {
+        activeShifts -= 1;
+        shiftsOnBreak += 1;
+      }
+    } else if (type === "BREAK_END") {
+      if (shiftsOnBreak > 0) {
+        shiftsOnBreak -= 1;
+        activeShifts += 1;
+      }
+    } else if (activeShifts > 0) {
+      activeShifts -= 1;
+    } else if (shiftsOnBreak > 0) {
+      // Saída direto do intervalo, sem bater o retorno: esse turno já não contava.
+      shiftsOnBreak -= 1;
+    }
 
-  const firstSegmentEnd = breakStart ?? end;
-  let ms = Math.max(0, firstSegmentEnd.getTime() - clockIn.getTime());
-
-  if (breakEnd) {
-    ms += Math.max(0, end.getTime() - breakEnd.getTime());
+    if (!wasWorking && activeShifts > 0) segmentStart = occurredAt;
+    if (wasWorking && activeShifts === 0 && segmentStart) {
+      ms += Math.max(0, occurredAt.getTime() - segmentStart.getTime());
+      segmentStart = null;
+    }
   }
+  if (open && segmentStart) ms += Math.max(0, now.getTime() - segmentStart.getTime());
 
   return { workedMinutes: Math.round(ms / 60000), open };
 }

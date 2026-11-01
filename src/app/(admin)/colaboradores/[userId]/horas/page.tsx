@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { canEditCommission, canManageEmployeeLedger } from "@/lib/permissions";
+import { canEditCommission, canManageEmployeeLedger, canManageSettings } from "@/lib/permissions";
 import { formatISODate } from "@/lib/format";
 import { computeHourlyPaymentPreview, listHourlyPaymentHistory } from "@/modules/employees/hourly-payment-service";
 import { getEmployeeDeductionsPending } from "@/modules/employees/employee-ledger-service";
@@ -29,9 +29,9 @@ export default async function HorasColaboradorPage({
 
   const employee = await prisma.user.findFirst({
     where: { id: userId, tenantId: user.tenantId },
-    select: { id: true, name: true, hourlyRate: true },
+    select: { id: true, name: true, hourlyRate: true, mergedIntoId: true },
   });
-  if (!employee) notFound();
+  if (!employee || (employee.mergedIntoId && !canManageSettings(user.role))) notFound();
 
   const period = resolvePeriod(await searchParams);
   const [preview, history, deductions] = await Promise.all([

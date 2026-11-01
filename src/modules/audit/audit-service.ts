@@ -52,6 +52,7 @@ export type AuditAction =
   | "repair.service_deactivate"
   | "repair.service_reactivate"
   | "employee_ledger.confirm_paid"
+  | "employee.merge"
   | "employee_ledger.delete"
   | "employee_ledger.revert_to_pending"
   | "employee_ledger.self_service_create"
@@ -123,6 +124,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "repair.service_deactivate": "Serviço de assistência desativado",
   "repair.service_reactivate": "Serviço de assistência reativado",
   "employee_ledger.confirm_paid": "Pagamento confirmado por selfie pelo colaborador",
+  "employee.merge": "Unificou cadastros de colaborador",
   "employee_ledger.delete": "Lançamento de colaborador excluído",
   "employee_ledger.revert_to_pending": "Lançamento de colaborador revertido de pago para pendente",
   "employee_ledger.self_service_create": "Lançamento feito pelo próprio colaborador com selfie",

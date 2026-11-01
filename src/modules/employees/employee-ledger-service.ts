@@ -304,7 +304,7 @@ export type EmployeeLedgerSummaryRow = {
 /** Saldo pendente por colaborador — só quem tem pelo menos um lançamento pendente. */
 export async function getEmployeeLedgerSummary(tenantId: string): Promise<EmployeeLedgerSummaryRow[]> {
   const pending = await prisma.employeeLedgerEntry.findMany({
-    where: { tenantId, status: "PENDING" },
+    where: { tenantId, status: "PENDING", user: { mergedIntoId: null } },
     select: { userId: true, type: true, amount: true, user: { select: { name: true } } },
   });
 
@@ -416,7 +416,7 @@ export type EmployeeOwingPurchases = {
 export async function listEmployeesOwingPurchases(tenantId: string): Promise<EmployeeOwingPurchases[]> {
   const groups = await prisma.employeeLedgerEntry.groupBy({
     by: ["userId"],
-    where: { tenantId, status: "PENDING", type: "PURCHASE" },
+    where: { tenantId, status: "PENDING", type: "PURCHASE", user: { mergedIntoId: null } },
     _sum: { amount: true },
     _count: true,
     _min: { createdAt: true },

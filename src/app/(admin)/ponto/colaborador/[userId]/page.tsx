@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { requireUser } from "@/lib/session";
-import { canCorrectAttendance, canViewAttendancePanel } from "@/lib/permissions";
+import { canCorrectAttendance, canViewAttendancePanel, canManageSettings } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { formatISODate, periodRange, todayISO } from "@/lib/format";
 import {
@@ -31,14 +31,14 @@ export default async function EmployeeAttendancePage({
   const [employee, tenant] = await Promise.all([
     prisma.user.findFirst({
       where: { id: userId, tenantId: user.tenantId },
-      select: { id: true, name: true },
+      select: { id: true, name: true, mergedIntoId: true },
     }),
     prisma.tenant.findUniqueOrThrow({
       where: { id: user.tenantId },
       select: { attendanceSettings: true },
     }),
   ]);
-  if (!employee) notFound();
+  if (!employee || (employee.mergedIntoId && !canManageSettings(user.role))) notFound();
 
   const { dailyMinutes, breakMinutes } = parseAttendanceSettings(tenant.attendanceSettings);
 

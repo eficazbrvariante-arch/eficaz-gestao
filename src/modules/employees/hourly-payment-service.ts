@@ -117,7 +117,7 @@ export type HourlyPaymentPreview = {
  * qualquer status — pendente já "gasta" as horas tanto quanto pago) pra este
  * colaborador. `null` se nunca registrou nenhum.
  */
-async function getHourlyPaymentCoveredThrough(tenantId: string, userId: string): Promise<string | null> {
+export async function getHourlyPaymentCoveredThrough(tenantId: string, userId: string): Promise<string | null> {
   const last = await prisma.employeeLedgerEntry.aggregate({
     where: { tenantId, userId, type: "HOURLY_PAYMENT", hourlyPeriodTo: { not: null } },
     _max: { hourlyPeriodTo: true },
@@ -208,9 +208,12 @@ export async function registerHourlyPayment(
 ): Promise<RegisterHourlyPaymentResult> {
   const user = await prisma.user.findFirst({
     where: { id: input.userId, tenantId: ctx.tenantId },
-    select: { id: true, hourlyRate: true },
+    select: { id: true, hourlyRate: true, mergedIntoId: true },
   });
   if (!user) return { ok: false, error: "Colaborador não encontrado." };
+  if (user.mergedIntoId) {
+    return { ok: false, error: "Este cadastro foi unificado — registre o pagamento no cadastro novo." };
+  }
   if (Number(user.hourlyRate) <= 0) {
     return { ok: false, error: "Configure o valor por hora deste colaborador antes de registrar." };
   }

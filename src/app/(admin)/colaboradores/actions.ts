@@ -24,6 +24,12 @@ import {
 import { EMPLOYEE_LEDGER_TYPE_LABELS } from "@/lib/validations/employee-ledger";
 import { formatBRL } from "@/lib/format";
 import { setDefaultCommissionPercent } from "@/modules/employees/commission-service";
+import {
+  mergeEmployees,
+  previewEmployeeMerge,
+  type EmployeeMergeInput,
+  type EmployeeMergePreview,
+} from "@/modules/employees/employee-merge-service";
 import { setHourlyRate, registerHourlyPayment } from "@/modules/employees/hourly-payment-service";
 import {
   createEmployeeLedgerEntrySchema,
@@ -370,6 +376,14 @@ export async function registerCommissionPaymentAction(input: {
     return { error: "Período inválido." };
   }
 
+  const payee = await prisma.user.findFirst({
+    where: { id: input.userId, tenantId: user.tenantId },
+    select: { mergedIntoId: true },
+  });
+  if (payee?.mergedIntoId) {
+    return { error: "Este cadastro foi unificado — pague a comissão pelo cadastro novo." };
+  }
+
   const result = await registerCommissionPayment({ tenantId: user.tenantId, createdById: user.id }, input);
   if (!result.ok) return { error: result.error };
 
@@ -410,9 +424,12 @@ export async function setEmployeeArchivedAction(
 
   const target = await prisma.user.findFirst({
     where: { id: userId, tenantId: actor.tenantId },
-    select: { id: true, name: true, role: true, active: true },
+    select: { id: true, name: true, role: true, active: true, mergedIntoId: true },
   });
   if (!target) return { error: "Colaborador não encontrado." };
+  if (target.mergedIntoId) {
+    return { error: `${target.name} foi unificado(a) em outro cadastro e fica guardado(a) só para conferência.` };
+  }
   if (target.role === "ADMIN") {
     return { error: "Administrador não é arquivado por aqui — use Usuários." };
   }
@@ -522,5 +539,49 @@ export async function adjustCommissionPaymentEndAction(
   revalidatePath("/pdv");
   return {
     success: `Período corrigido: ficou ${formatBRL(result.amount)} (${result.saleCount} venda(s)). ${result.releasedCount} venda(s) voltaram para "A pagar".`,
+  };
+}
+
+/** Conferência antes de unificar cadastros duplicados: não altera nada. Só Admin. */
+export async function previewEmployeeMergeAction(
+  input: Omit<EmployeeMergeInput, "moveSales">
+): Promise<{ error: string } | { preview: EmployeeMergePreview }> {
+  const user = await requireUser();
+  if (!canManageSettings(user.role)) {
+    return { error: "Só o Administrador pode unificar cadastros." };
+  }
+  const result = await previewEmployeeMerge(user.tenantId, input);
+  return "error" in result ? { error: result.error } : { preview: result };
+}
+
+/** Copia ponto e lançamentos para o cadastro de destino e guarda os antigos (ver `mergeEmployees`). Só Admin. */
+export async function mergeEmployeesAction(
+  input: EmployeeMergeInput
+): Promise<{ error: string } | { success: string }> {
+  const user = await requireUser();
+  if (!canManageSettings(user.role)) {
+    return { error: "Só o Administrador pode unificar cadastros." };
+  }
+
+  const result = await mergeEmployees({ tenantId: user.tenantId, createdById: user.id }, input);
+  if (!result.ok) return { error: result.error };
+
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name ?? user.email ?? "Usuário",
+    action: "employee.merge",
+    entity: "User",
+    entityId: input.targetUserId,
+    description: `Unificou ${result.sourceNames.join(" e ")} em ${result.targetName}: ${result.attendanceEntries} marcação(ões) de ponto e ${result.ledgerEntries} lançamento(s) copiados, ${result.salesMoved} venda(s) passada(s) para o novo cadastro.`,
+  });
+
+  revalidatePath("/colaboradores");
+  revalidatePath("/colaboradores/ranking-comissao");
+  revalidatePath("/ponto");
+  revalidatePath("/usuarios");
+  revalidatePath("/pdv");
+  return {
+    success: `Cadastros unificados em ${result.targetName}: ${result.attendanceEntries} marcação(ões) de ponto, ${result.ledgerEntries} lançamento(s) e ${result.salesMoved} venda(s).`,
   };
 }

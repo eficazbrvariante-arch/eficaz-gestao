@@ -174,6 +174,59 @@ describe("computeWorkedMinutes", () => {
     const now = new Date("2026-08-09T12:30:00-03:00");
     expect(computeWorkedMinutes(entries, now)).toEqual({ workedMinutes: 240, open: true });
   });
+
+  const at = (time: string) => new Date(`2026-08-09T${time}:00-03:00`);
+
+  it("dois turnos em horários diferentes no mesmo dia são somados", () => {
+    const entries = [
+      { type: "CLOCK_IN" as const, occurredAt: at("08:00") },
+      { type: "CLOCK_OUT" as const, occurredAt: at("12:00") },
+      { type: "CLOCK_IN" as const, occurredAt: at("14:00") },
+      { type: "CLOCK_OUT" as const, occurredAt: at("18:00") },
+    ];
+    expect(computeWorkedMinutes(entries)).toEqual({ workedMinutes: 480, open: false });
+  });
+
+  it("dois turnos sobrepostos contam o trecho comum uma vez só", () => {
+    const entries = [
+      { type: "CLOCK_IN" as const, occurredAt: at("08:00") },
+      { type: "CLOCK_IN" as const, occurredAt: at("10:00") },
+      { type: "CLOCK_OUT" as const, occurredAt: at("12:00") },
+      { type: "CLOCK_OUT" as const, occurredAt: at("14:00") },
+    ];
+    expect(computeWorkedMinutes(entries)).toEqual({ workedMinutes: 360, open: false });
+  });
+
+  it("turno dentro do intervalo do outro conta como trabalhado", () => {
+    const entries = [
+      { type: "CLOCK_IN" as const, occurredAt: at("08:00") },
+      { type: "BREAK_START" as const, occurredAt: at("12:00") },
+      { type: "CLOCK_IN" as const, occurredAt: at("12:15") },
+      { type: "CLOCK_OUT" as const, occurredAt: at("12:45") },
+      { type: "BREAK_END" as const, occurredAt: at("13:00") },
+      { type: "CLOCK_OUT" as const, occurredAt: at("17:00") },
+    ];
+    // 08:00-12:00 + 12:15-12:45 + 13:00-17:00 = 8h30
+    expect(computeWorkedMinutes(entries)).toEqual({ workedMinutes: 510, open: false });
+  });
+
+  it("segundo turno sem saída deixa o dia em aberto", () => {
+    const entries = [
+      { type: "CLOCK_IN" as const, occurredAt: at("08:00") },
+      { type: "CLOCK_OUT" as const, occurredAt: at("12:00") },
+      { type: "CLOCK_IN" as const, occurredAt: at("14:00") },
+    ];
+    expect(computeWorkedMinutes(entries, at("15:00"))).toEqual({ workedMinutes: 300, open: true });
+  });
+
+  it("saída direto do intervalo não conta o tempo depois da saída para o intervalo", () => {
+    const entries = [
+      { type: "CLOCK_IN" as const, occurredAt: at("08:00") },
+      { type: "BREAK_START" as const, occurredAt: at("12:00") },
+      { type: "CLOCK_OUT" as const, occurredAt: at("13:00") },
+    ];
+    expect(computeWorkedMinutes(entries)).toEqual({ workedMinutes: 240, open: false });
+  });
 });
 
 describe("formatWorkedMinutes", () => {
