@@ -54,6 +54,7 @@ import type { ConvenioCredential } from "@/modules/convenios/convenio-redemption
 import type { ProtecaoEficazRedemptionCredential } from "@/modules/protecao-eficaz/protecao-eficaz-service";
 import {
   allocateSellerDiscountBudget,
+  comboAutoDiscount,
   getSellerDiscountRule,
   isCapinhaCategory,
   isPeliculaCategory,
@@ -70,6 +71,9 @@ type CartLine = {
   stockQty: number;
   /** Desconto (R$) concedido só neste item — não existe mais desconto na nota inteira. */
   discount: number;
+  /** O operador digitou o desconto desta linha à mão — o desconto automático
+   *  do combo capinha + película (ver `comboAutoDiscount`) deixa de mexer nela. */
+  manualDiscount?: boolean;
   /** Nome da categoria — usado só pra detectar capinha no carrinho (ver `seller-discount-rules.ts`). */
   categoryName: string | null;
 };
@@ -241,6 +245,10 @@ export function PdvScreen({
   // de Y" quando corta, nunca pra decidir o que renderizar.
   const [resultsTotalCount, setResultsTotalCount] = useState(0);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  // Produtos marcados na caixinha da busca, pra entrarem todos de uma vez
+  // (ex.: "A17" → capa e película juntas, sem buscar duas vezes). Guarda o
+  // produto inteiro, não só o id, pra sobreviver a uma nova busca.
+  const [selectedProducts, setSelectedProducts] = useState<Map<string, PdvProduct>>(new Map());
   const [searching, setSearching] = useState(false);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [error, setError] = useState<string>();
@@ -474,21 +482,38 @@ export function PdvScreen({
   // quando a composição do carrinho muda de verdade — editar o valor de um
   // desconto já dentro do teto não mexe nela, então não reprocessa à toa a
   // cada tecla digitada.
-  const allocationSignature = canDiscountFreely
-    ? ""
-    : JSON.stringify([...sellerDiscountAllocation.entries()].sort());
+  //
+  // Na mesma passada entra o desconto automático do combo capinha + película
+  // 3D (ver `comboAutoDiscount`): cada película coberta por uma capinha já
+  // recebe o desconto máximo da regra, sem o operador digitar. Vale pra todo
+  // perfil (o valor nunca passa do teto que o servidor aceita). Linha com
+  // desconto digitado à mão (`manualDiscount`) não é sobrescrita, só
+  // limitada ao teto como antes. Com a Proteção Eficaz marcada o cliente abre
+  // mão do desconto de película, então o automático sai.
+  const allocationSignature = JSON.stringify({
+    allocation: [...sellerDiscountAllocation.entries()].sort(),
+    protecaoEficazOptedIn,
+  });
   const [syncedAllocationSignature, setSyncedAllocationSignature] = useState(allocationSignature);
-  if (!canDiscountFreely && allocationSignature !== syncedAllocationSignature) {
+  if (allocationSignature !== syncedAllocationSignature) {
     setSyncedAllocationSignature(allocationSignature);
     const next = cart.map((line) => {
       const rule = getSellerDiscountRule(line.name, line.unitPrice);
       if (!rule) return line;
       const allocatedUnits = sellerDiscountAllocation.get(line.key) ?? 0;
+      if (!line.manualDiscount) {
+        const auto = protecaoEficazOptedIn ? 0 : comboAutoDiscount(line, allocatedUnits);
+        return Math.abs(auto - line.discount) > 0.005 ? { ...line, discount: auto } : line;
+      }
+      if (canDiscountFreely) return line;
       const cap = round2(Math.min(line.unitPrice * line.quantity, allocatedUnits * rule.maxDiscountPerUnit));
       return line.discount > cap + 0.005 ? { ...line, discount: cap } : line;
     });
     if (next.some((line, i) => line.discount !== cart[i].discount)) {
       setCart(next);
+    }
+    // Aviso só quando um desconto digitado à mão foi reduzido pelo teto.
+    if (next.some((line, i) => cart[i].manualDiscount && line.discount < cart[i].discount)) {
       setDiscountNotice(
         "O desconto de película foi ajustado — cada capinha no carrinho libera o desconto de uma película."
       );
@@ -624,6 +649,26 @@ export function PdvScreen({
     searchRef.current?.focus();
   }
 
+  function toggleSelected(product: PdvProduct) {
+    setSelectedProducts((current) => {
+      const next = new Map(current);
+      if (next.has(product.id)) next.delete(product.id);
+      else next.set(product.id, product);
+      return next;
+    });
+  }
+
+  /** Adiciona de uma vez todos os produtos marcados. Produto sem preço fica
+   *  por último, porque abre a janela de preço (ou o aviso) e só cabe um. */
+  function addSelectedToCart() {
+    const picked = [...selectedProducts.values()];
+    setSelectedProducts(new Map());
+    const priced = picked.filter((product) => product.price > 0);
+    const unpriced = picked.find((product) => product.price <= 0);
+    priced.forEach((product) => addToCart(product, null));
+    if (unpriced) addToCart(unpriced, null);
+  }
+
   function runSearch(query = term.trim()) {
     if (!query) return;
     setSearching(true);
@@ -668,7 +713,11 @@ export function PdvScreen({
     setCart((current) =>
       current.map((line) => {
         if (line.key !== key) return line;
-        return { ...line, discount: Math.min(Math.max(0, discount), maxLineDiscount(line)) };
+        return {
+          ...line,
+          discount: Math.min(Math.max(0, discount), maxLineDiscount(line)),
+          manualDiscount: true,
+        };
       })
     );
   }
@@ -887,6 +936,7 @@ export function PdvScreen({
         setSellerName(null);
         setProtecaoEficazOptedIn(false);
         setProtecaoEficazRedemption(null);
+        setSelectedProducts(new Map());
 
         searchRef.current?.focus();
       }
@@ -1052,6 +1102,24 @@ export function PdvScreen({
                     className={clsx("p-3", !hasVariants && "cursor-pointer hover:bg-surface-hover")}
                   >
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                      {!hasVariants ? (
+                        <label
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          className="-m-2 flex h-11 w-9 shrink-0 cursor-pointer items-center justify-center p-2"
+                          title="Marcar para adicionar junto com outros"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedProducts.has(product.id)}
+                            onChange={() => toggleSelected(product)}
+                            aria-label={`Selecionar ${product.name}`}
+                            className="h-5 w-5 cursor-pointer accent-current"
+                          />
+                        </label>
+                      ) : (
+                        <span className="w-5 shrink-0" />
+                      )}
                       <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded border border-border bg-surface-hover">
                         {product.imageUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
@@ -1090,7 +1158,7 @@ export function PdvScreen({
                     </div>
 
                     {hasVariants && (
-                      <div className="mt-2 flex flex-wrap gap-2 pl-14">
+                      <div className="mt-2 flex flex-wrap gap-2 pl-[5.5rem]">
                         {product.variants.map((variant) => (
                           <button
                             key={variant.id}
@@ -1111,6 +1179,25 @@ export function PdvScreen({
                   Mostrando {results.length} de {resultsTotalCount} — digite mais pra refinar (ex.:
                   a marca ou o modelo).
                 </p>
+              )}
+              {selectedProducts.size > 0 && (
+                <div className="sticky bottom-0 flex items-center justify-between gap-2 border-t border-border bg-surface px-3 py-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProducts(new Map())}
+                    className="text-xs text-text-muted hover:underline"
+                  >
+                    Limpar seleção
+                  </button>
+                  <button
+                    type="button"
+                    onClick={addSelectedToCart}
+                    className="rounded-md bg-foreground px-3 py-1.5 text-sm font-medium text-background hover:opacity-90"
+                  >
+                    Adicionar {selectedProducts.size}{" "}
+                    {selectedProducts.size === 1 ? "selecionado" : "selecionados"}
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -1242,7 +1329,10 @@ export function PdvScreen({
                       </p>
                       {line.discount > 0 && (
                         <p className="text-xs font-normal text-text-muted">
-                          Desconto aplicado nesta linha: -{formatBRL(line.discount)}
+                          {!line.manualDiscount && getSellerDiscountRule(line.name, line.unitPrice)
+                            ? "Desconto do combo capinha + película"
+                            : "Desconto aplicado nesta linha"}
+                          : -{formatBRL(line.discount)}
                         </p>
                       )}
                     </div>

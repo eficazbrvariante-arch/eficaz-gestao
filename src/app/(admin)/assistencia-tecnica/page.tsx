@@ -12,11 +12,39 @@ import { repairOrderTotalCost } from "@/modules/repairs/repair-service-catalog";
 import { PeriodPicker } from "../relatorios/report-nav";
 import { resolvePeriod } from "../relatorios/period";
 import { RepairStatusBoard, type RepairBoardOrder } from "./repair-status-board";
+import { Pagination } from "@/components/ui/pagination";
+import type { Prisma } from "@/generated/prisma/client";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Cancelados aparecem no painel só por um tempo — depois ficam apenas na lista. */
 const BOARD_CANCELLED_WINDOW_DAYS = 30;
+
+const PAGE_SIZE_VALUES = [20, 50, 100];
+
+/**
+ * Filtro da lista de OS. Além de cliente/aparelho/defeito, acha a OS pelo que
+ * o cliente traz na garantia: número da OS ("123" ou "OS000123"), IMEI,
+ * telefone/WhatsApp ou CPF/CNPJ.
+ */
+function repairOrderSearch(tenantId: string, q: string | undefined): Prisma.RepairOrderWhereInput {
+  if (!q) return { tenantId };
+  const numberMatch = /^(?:os)?\s*0*(\d{1,9})$/i.exec(q);
+  return {
+    tenantId,
+    OR: [
+      ...(numberMatch ? [{ number: Number(numberMatch[1]) }] : []),
+      { brand: { contains: q, mode: "insensitive" } },
+      { model: { contains: q, mode: "insensitive" } },
+      { imei: { contains: q, mode: "insensitive" } },
+      { reportedDefects: { contains: q, mode: "insensitive" } },
+      { customer: { name: { contains: q, mode: "insensitive" } } },
+      { customer: { phone: { contains: q, mode: "insensitive" } } },
+      { customer: { whatsapp: { contains: q, mode: "insensitive" } } },
+      { customer: { document: { contains: q, mode: "insensitive" } } },
+    ],
+  };
+}
 
 function wholeDaysBetween(from: Date, to: Date) {
   return Math.max(0, Math.floor((to.getTime() - from.getTime()) / DAY_MS));
@@ -25,9 +53,18 @@ function wholeDaysBetween(from: Date, to: Date) {
 export default async function AssistenciaTecnicaPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; de?: string; ate?: string }>;
+  searchParams: Promise<{
+    q?: string;
+    de?: string;
+    ate?: string;
+    page?: string;
+    pageSize?: string;
+  }>;
 }) {
-  const { q, ...periodParams } = await searchParams;
+  const { q: rawQ, page: rawPage, pageSize: rawPageSize, ...periodParams } = await searchParams;
+  const q = rawQ?.trim() || undefined;
+  const page = Math.max(1, Number(rawPage) || 1);
+  const pageSize = PAGE_SIZE_VALUES.includes(Number(rawPageSize)) ? Number(rawPageSize) : 50;
   const user = await requireUser();
   if (!canManageRepairOrders(user.role)) {
     return (
@@ -43,28 +80,20 @@ export default async function AssistenciaTecnicaPage({
   const now = new Date();
   const cancelledSince = new Date(now.getTime() - BOARD_CANCELLED_WINDOW_DAYS * DAY_MS);
 
-  const [orders, financialOrders, boardOrders] = await Promise.all([
+  const listWhere = repairOrderSearch(user.tenantId, q);
+
+  const [orders, totalOrders, financialOrders, boardOrders] = await Promise.all([
     prisma.repairOrder.findMany({
-      where: {
-        tenantId: user.tenantId,
-        ...(q
-          ? {
-              OR: [
-                { brand: { contains: q, mode: "insensitive" } },
-                { model: { contains: q, mode: "insensitive" } },
-                { reportedDefects: { contains: q, mode: "insensitive" } },
-                { customer: { name: { contains: q, mode: "insensitive" } } },
-              ],
-            }
-          : {}),
-      },
+      where: listWhere,
       include: {
         customer: { select: { name: true } },
         items: { select: { unitPrice: true, quantity: true } },
       },
-      orderBy: { createdAt: "desc" },
-      take: 50,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
     }),
+    prisma.repairOrder.count({ where: listWhere }),
     canSeeFinancials
       ? prisma.repairOrder.findMany({
           where: {
@@ -80,7 +109,7 @@ export default async function AssistenciaTecnicaPage({
         })
       : Promise.resolve(null),
     // Painel da bancada: tudo que ainda não foi entregue, sem a busca nem o
-    // limite de 50 da lista; cancelados só os recentes.
+    // paginação da lista; cancelados só os recentes.
     prisma.repairOrder.findMany({
       where: {
         tenantId: user.tenantId,
@@ -186,7 +215,7 @@ export default async function AssistenciaTecnicaPage({
           type="text"
           name="q"
           defaultValue={q}
-          placeholder="Buscar por cliente, marca, modelo ou defeito..."
+          placeholder="Buscar por nº da OS, cliente, telefone, CPF, IMEI, aparelho ou defeito..."
           className="w-full min-w-0 flex-1 rounded-md border border-border px-3 py-2 text-sm text-foreground focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500 sm:w-72 sm:flex-none"
         />
         <button
@@ -256,6 +285,9 @@ export default async function AssistenciaTecnicaPage({
             )}
           </tbody>
         </table>
+        {totalOrders > 0 && (
+          <Pagination page={page} pageSize={pageSize} total={totalOrders} itemLabel="OS" />
+        )}
       </div>
     </div>
   );
