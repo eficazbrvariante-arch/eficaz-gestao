@@ -25,10 +25,13 @@ export function Pagination({
   page,
   pageSize,
   total,
+  itemLabel = "produtos",
 }: {
   page: number;
   pageSize: number;
   total: number;
+  /** Nome dos itens no "Exibindo X–Y de N ...". */
+  itemLabel?: string;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -49,7 +52,7 @@ export function Pagination({
     <div className="flex flex-col items-center justify-between gap-3 border-t border-border px-4 py-3 sm:flex-row">
       <div className="flex items-center gap-2 text-sm text-text-muted">
         <span>
-          Exibindo {from}–{to} de {total} produtos
+          Exibindo {from}–{to} de {total} {itemLabel}
         </span>
         <label className="ml-2 flex items-center gap-1.5">
           <span className="hidden sm:inline">por página</span>
