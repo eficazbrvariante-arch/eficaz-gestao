@@ -3429,3 +3429,18 @@ Robson2 arquivado e duplicado (criado em 01/11/2026, 14:14) continua no banco; o
 - Arquivos: `src/app/(admin)/pdv/pdv-screen.tsx`, `src/lib/seller-discount-rules.ts` (+ `comboAutoDiscount`) e teste.
 - **Testes**: typecheck, lint (mesmos 9 avisos), 190 unitários (6 novos) e `build:app` OK. PDV não aberto no navegador (sem login local).
 - **Riscos/pendências**: variantes não têm caixinha (continuam no clique). A película de hidrogel não entra no combo, porque a regra atual só cobre as 3D.
+
+## 2026-11-30 — Publicação do PDV (seleção múltipla + combo) e correção das OS
+
+- Commits `01bc1a7` (Assistência Técnica: correção na listagem das OS) e `87140ef` (PDV: seleção múltipla na busca e desconto automático no combo capa + película 3D; SQL `docs/sql/estoque-zerado-para-5.sql`).
+- PR #1 aberto pelo usuário; merge feito localmente (`a32fc7d`) e enviado para `main`.
+- Deploy de produção na Vercel: Ready. `npm run check:deploy`: tudo OK, sem erros recentes nos logs.
+- Pendências: venda de teste no PDV (seleção múltipla e combo ainda não testados na tela); SQL do estoque zerado → 5 ainda NÃO aplicado no Neon production.
+
+## 2026-11-30 — Estoque zerado/negativo → 5 aplicado na production
+
+- Backup antes: branch Neon `backup-antes-estoque-5-20261130` (auto-delete em 07/12/2026).
+- Aplicado no console SQL do Neon (production) como comando único com CTEs (mesma lógica do PASSO 2 de `docs/sql/estoque-zerado-para-5.sql`, sem tabela temporária, porque o editor pode rodar cada comando separado).
+- Resultado: 221 itens (220 produtos + 2 variantes de 1 produto), 3.648 unidades somadas, 220 movimentações ADJUST "Ajuste em massa: estoque zerado passou para 5" (todas com usuário Admin).
+- Conferência: 0 produtos e 0 variantes ativos com estoque ≤ 0; Capa A17 = 5.
+- Observação: 169 itens estavam negativos (vendas sem entrada); serviços (Impressão, Fotos, Chip, Aplicação de Película) também receberam 5, por escolha do usuário.
