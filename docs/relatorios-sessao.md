@@ -3398,3 +3398,34 @@ Os dados da Ana não foram alterados: cabe ao dono conferir no histórico e desf
 - Migration aditiva `20261101120000_unificar_colaboradores`, aplicada só no dev.
 - **Testes**: typecheck e `build:app` OK; lint sem aviso novo; 184 unitários; 11 de integração novos. Falha `commission-ranking` teste 17 no dia 1º do mês, também no código anterior (`2f73923`).
 - **Riscos/pendências**: tela não aberta no navegador (sem login local); sem botão de desfazer; não publicado; dados do Robson em produção ainda não vistos.
+
+Publicado em 01/11/2026: commit `5c31d9d` na `main`, deploy Ready e `check:deploy` OK.
+A tela de unificação não foi aberta em produção, e a unificação do Robson depende do Admin.
+Teste 17 de `commission-ranking.integration.test.ts`: pela leitura do código, ele só cria faixas
+a partir do mês atual; no dia 1º, a venda do mês anterior fica com 0% (padrão do tenant de teste)
+e não gera vínculo. O teste depende da data; correção do teste pendente.
+
+Unificação do Robson feita em produção em 01/11/2026, às 14:31, com a opção A (vendas passadas para o Robson2),
+a pedido do usuário. Resultado: 34 marcações, 67h 57min, 2 lançamentos e 154 vendas (R$ 6.145,66). Comissão de
+01/10 a 01/11/2026: R$ 93,13, sendo R$ 30,43 pagos e R$ 62,70 a pagar. Tela de comissão mostra 153 vendas
+concluídas contra 154 passadas; a diferença não foi conferida (pode ser venda cancelada).
+Robson2 arquivado e duplicado (criado em 01/11/2026, 14:14) continua no banco; o sistema não tem exclusão de usuário.
+
+**OS antigas "sumindo" da Assistência Técnica (29/11/2026, branch `feat/unificar-colaboradores`, sem commit)**
+- Causa: nenhuma OS era apagada. A lista mostrava só as 50 mais recentes (`take: 50`) e a busca não procurava por número da OS, IMEI, telefone nem CPF.
+- Lista de OS agora tem paginação (20/50/100 por página, padrão 50), usando o `Pagination` existente, que ganhou a prop `itemLabel`.
+- Busca passa a achar por nº da OS ("123" ou "OS000123"), IMEI, telefone, WhatsApp e CPF/CNPJ do cliente, além do que já buscava.
+- Arquivos: `src/app/(admin)/assistencia-tecnica/page.tsx`, `src/components/ui/pagination.tsx`.
+- **Testes**: typecheck, lint (sem aviso novo nos arquivos alterados) e `build:app` OK. Não abri no navegador por falta de login local.
+- **Riscos/pendências**: excluir um cliente desvincula as OS dele (`onDelete: SetNull`), e nome e contato se perdem nessas OS; não foi alterado. Telefone e CPF são buscados como foram digitados no cadastro (com ou sem pontuação).
+
+**Estoque zerado → 5 unidades (29/11/2026, só SQL preparado, nada aplicado em produção)**
+- `docs/sql/estoque-zerado-para-5.sql`: PASSO 1 só lista, PASSO 2 aplica numa transação. Loja `eficazbr`, só produtos ativos, estoque ≤ 0 (negativo também) passa a 5; variantes zeradas também, com o produto somando junto. Cada produto ajustado ganha movimentação `ADJUST` ("Ajuste em massa: estoque zerado passou para 5") em nome do primeiro Admin ativo.
+- Testado no `dev-local` com ROLLBACK (1 produto zerado lá; nada ficou gravado). Produção depende do dono rodar no console do Neon, com branch de backup antes.
+
+**PDV: seleção múltipla na busca + desconto automático do combo capinha + película (29/11/2026, sem commit)**
+- Busca do PDV: caixinha em cada produto sem variante e botão "Adicionar N selecionados". Clicar na linha continua adicionando um só. Produto sem preço entra por último (abre a janela de preço).
+- Combo: cada película 3D (transparente R$30 ou privativa R$40) coberta por uma capinha recebe sozinha o desconto máximo da regra (R$20), usando a mesma repartição `allocateSellerDiscountBudget`. Recalcula quando o carrinho muda. Desconto digitado à mão não é sobrescrito. Proteção Eficaz marcada tira o desconto automático. Servidor sem mudança: o valor nunca passa do teto que ele já aceita.
+- Arquivos: `src/app/(admin)/pdv/pdv-screen.tsx`, `src/lib/seller-discount-rules.ts` (+ `comboAutoDiscount`) e teste.
+- **Testes**: typecheck, lint (mesmos 9 avisos), 190 unitários (6 novos) e `build:app` OK. PDV não aberto no navegador (sem login local).
+- **Riscos/pendências**: variantes não têm caixinha (continuam no clique). A película de hidrogel não entra no combo, porque a regra atual só cobre as 3D.

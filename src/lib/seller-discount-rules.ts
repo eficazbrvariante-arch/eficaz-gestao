@@ -64,6 +64,26 @@ export function isPeliculaCategory(categoryName: string | null | undefined): boo
   return categoryName === PELICULA_CATEGORY_NAME;
 }
 
+/**
+ * Desconto automático do combo capinha + película 3D (ex.: capinha R$30 +
+ * película 3D transparente R$30 = R$40): o máximo da regra de
+ * `getSellerDiscountRule` em cada unidade de película coberta por uma capinha
+ * (`allocatedUnits`, de `allocateSellerDiscountBudget`). Nunca passa do valor
+ * da linha nem do teto que o servidor aceita, então não muda regra nenhuma —
+ * só preenche sozinho o que antes era digitado. Zero para linha que não é
+ * película 3D elegível.
+ */
+export function comboAutoDiscount(
+  line: { name: string; unitPrice: number; quantity: number },
+  allocatedUnits: number
+): number {
+  const rule = getSellerDiscountRule(line.name, line.unitPrice);
+  if (!rule || allocatedUnits <= 0) return 0;
+  const units = Math.min(allocatedUnits, line.quantity);
+  const amount = Math.min(line.unitPrice * line.quantity, units * rule.maxDiscountPerUnit);
+  return Math.round(amount * 100) / 100;
+}
+
 export type SellerDiscountBudgetLine = {
   key: string;
   name: string;
