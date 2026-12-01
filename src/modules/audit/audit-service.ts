@@ -78,7 +78,11 @@ export type AuditAction =
   | "credito_eficaz.bulk_limit_change"
   | "credito_eficaz.campaign_apuracao"
   | "convenio.member_approve"
-  | "convenio.member_reject";
+  | "convenio.member_reject"
+  | "display.load"
+  | "display.return"
+  | "display.settlement"
+  | "display.settlement_paid";
 
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "sale.cancel": "Venda cancelada",
@@ -151,6 +155,10 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "credito_eficaz.campaign_apuracao": "Campanha de pontualidade apurada",
   "convenio.member_approve": "Cadastro de colaborador de convênio aprovado",
   "convenio.member_reject": "Cadastro de colaborador de convênio recusado",
+  "display.load": "Mercadoria enviada para expositor",
+  "display.return": "Mercadoria recolhida de expositor",
+  "display.settlement": "Acerto de expositor registrado",
+  "display.settlement_paid": "Acerto de expositor recebido",
 };
 
 export type AuditEntry = {

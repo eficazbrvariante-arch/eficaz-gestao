@@ -14,6 +14,7 @@ import {
   ClipboardList,
   RefreshCw,
   Receipt,
+  LayoutGrid,
 } from "lucide-react";
 import { formatBRL, formatDate } from "@/lib/format";
 import { clsx } from "@/lib/clsx";
@@ -208,6 +209,7 @@ export function PdvScreen({
   canDiscountFreely,
   canFiado,
   canMoveCash,
+  canManageDisplays,
   canSetInitialPrice,
   autoPrintReceipt,
   creditoEficazSurchargePercent,
@@ -223,6 +225,8 @@ export function PdvScreen({
   canFiado: boolean;
   /** Sangria/suprimento sem sair do PDV — todo mundo que vende (ver `canRecordCashMovement`), sempre com "quem está fazendo" e cupom/selfie na sangria. */
   canMoveCash: boolean;
+  /** Admin/Gerente — atalho para Expositores (consignação nos mercados), abre em outra aba pra não perder o carrinho. */
+  canManageDisplays: boolean;
   /** Config da empresa (Configurações > PDV: impressão) — dispara a impressão
    *  do cupom sozinha ao finalizar, sem sair do PDV (ver `printSaleId`). */
   autoPrintReceipt: boolean;
@@ -1382,6 +1386,19 @@ export function PdvScreen({
               title="Lançar mercadoria ou adiantamento que você pegou da loja, com selfie"
               onClick={() => setEmployeeLedgerModalOpen(true)}
             />
+
+            {canManageDisplays && (
+              <PdvChip
+                tone="credit"
+                icon={LayoutGrid}
+                label="Expositores"
+                value="Carga / acerto"
+                // Ação, não estado da venda (sem `active`). Abre em outra aba:
+                // sair do PDV no meio de uma venda perderia o carrinho.
+                title="Revendedores e expositores em consignação nos mercados"
+                onClick={() => window.open("/expositores", "_blank", "noopener")}
+              />
+            )}
 
             <PdvChip
               tone="benefits"

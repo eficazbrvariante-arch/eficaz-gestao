@@ -1,0 +1,164 @@
+import Link from "next/link";
+import { requireUser } from "@/lib/session";
+import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
+import { formatBRL, formatDate } from "@/lib/format";
+import { StatCard } from "@/components/admin/stat-card";
+import { PageHeader } from "@/components/ui/page-header";
+import { Badge } from "@/components/ui/badge";
+import { getDisplaysOverview } from "@/modules/displays/display-service";
+import { NoDisplayPermission } from "./no-permission";
+import {
+  DISPLAY_STATUS_BADGE,
+  DISPLAY_STATUS_LABELS,
+  RESELLER_STATUS_LABELS,
+} from "./labels";
+
+/** Dias sem acerto a partir dos quais o expositor merece uma visita. */
+const VISIT_ALERT_DAYS = 15;
+
+export default async function ExpositoresPage() {
+  const user = await requireUser();
+  if (!canManageDisplays(user.role)) return <NoDisplayPermission />;
+
+  const { displays, totals, resellerCounts } = await getDisplaysOverview(user.tenantId);
+  return (
+    <div>
+      <PageHeader
+        title="Expositores"
+        description="Mercadoria em consignação nos pontos parceiros: carga, visita, acerto e recebimento."
+        actions={
+          <>
+            <Link
+              href="/expositores/tabela-precos"
+              className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
+            >
+              Tabela de preços
+            </Link>
+            <Link
+              href="/expositores/revendedores"
+              className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
+            >
+              Revendedores
+            </Link>
+            <Link
+              href="/expositores/novo"
+              className="rounded-md bg-brand px-4 py-2 text-sm font-medium text-brand-contrast hover:bg-brand-hover"
+            >
+              Novo expositor
+            </Link>
+          </>
+        }
+      />
+
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Mercadoria nos expositores"
+          value={formatBRL(totals.retailValue)}
+          hint={
+            canViewProductCost(user.role)
+              ? `${totals.units} un. · custo ${formatBRL(totals.costValue)}`
+              : `${totals.units} un.`
+          }
+        />
+        <StatCard
+          label="A receber dos revendedores"
+          value={formatBRL(totals.pendingAmount)}
+          hint={`${totals.pendingCount} acerto(s) pendente(s)`}
+          tone={totals.pendingAmount > 0 ? "negative" : "default"}
+        />
+        <StatCard
+          label="Vendido no mês (bruto)"
+          value={formatBRL(totals.monthGross)}
+          hint={`${totals.monthItems} un. vendidas nos pontos`}
+        />
+        <StatCard
+          label="Líquido do mês para a loja"
+          value={formatBRL(totals.monthNet)}
+          hint="Já descontada a comissão dos revendedores"
+          tone="positive"
+        />
+      </div>
+
+      <div className="mb-6 flex flex-wrap gap-2 text-sm">
+        {(Object.keys(RESELLER_STATUS_LABELS) as (keyof typeof RESELLER_STATUS_LABELS)[]).map(
+          (status) => (
+            <Link
+              key={status}
+              href={`/expositores/revendedores?status=${status}`}
+              className="rounded-full border border-border bg-surface px-3 py-1 text-text-secondary hover:bg-surface-hover"
+            >
+              {RESELLER_STATUS_LABELS[status]}:{" "}
+              <span className="font-semibold text-foreground">{resellerCounts[status] ?? 0}</span>
+            </Link>
+          )
+        )}
+      </div>
+
+      <div className="overflow-x-auto rounded-xl border border-border bg-surface shadow-sm">
+        <table className="w-full text-sm">
+          <thead className="border-b border-border text-left text-text-muted">
+            <tr>
+              <th className="px-4 py-3 font-medium">Código</th>
+              <th className="px-4 py-3 font-medium">Ponto / revendedor</th>
+              <th className="px-4 py-3 font-medium">Status</th>
+              <th className="px-4 py-3 text-right font-medium">Unidades</th>
+              <th className="px-4 py-3 text-right font-medium">Valor exposto</th>
+              <th className="px-4 py-3 font-medium">Último acerto</th>
+              <th className="px-4 py-3" />
+            </tr>
+          </thead>
+          <tbody>
+            {displays.map((d) => {
+              const days = d.daysSinceSettlement;
+              const needsVisit =
+                d.status === "INSTALLED" && d.units > 0 && (days === null || days >= VISIT_ALERT_DAYS);
+              return (
+                <tr key={d.id} className="border-b border-border last:border-0">
+                  <td className="px-4 py-3 font-medium text-foreground">
+                    {d.code}
+                    {d.name && <span className="block text-xs text-text-muted">{d.name}</span>}
+                  </td>
+                  <td className="px-4 py-3 text-text-secondary">
+                    {d.reseller ? (
+                      <Link href={`/expositores/revendedores/${d.reseller.id}`} className="hover:underline">
+                        {d.reseller.name}
+                      </Link>
+                    ) : (
+                      "—"
+                    )}
+                    {d.location && <span className="block text-xs text-text-muted">{d.location}</span>}
+                  </td>
+                  <td className="px-4 py-3">
+                    <Badge variant={DISPLAY_STATUS_BADGE[d.status]}>{DISPLAY_STATUS_LABELS[d.status]}</Badge>
+                  </td>
+                  <td className="px-4 py-3 text-right text-text-secondary">{d.units}</td>
+                  <td className="px-4 py-3 text-right text-foreground">{formatBRL(d.retailValue)}</td>
+                  <td className="px-4 py-3 text-text-secondary">
+                    {d.lastSettlementAt ? formatDate(d.lastSettlementAt) : "Nunca"}
+                    {needsVisit && (
+                      <Badge variant="warning" className="ml-2">
+                        Visitar
+                      </Badge>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <Link href={`/expositores/${d.id}`} className="text-sm font-medium text-brand hover:underline">
+                      Abrir
+                    </Link>
+                  </td>
+                </tr>
+              );
+            })}
+            {displays.length === 0 && (
+              <tr>
+                <td colSpan={7} className="px-4 py-8 text-center text-text-muted">
+                  Nenhum expositor cadastrado ainda. Cadastre o primeiro em “Novo expositor”.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
