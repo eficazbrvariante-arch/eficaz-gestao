@@ -59,6 +59,19 @@ export default async function LoginPage({
         <UserPickerLoginForm users={users ?? []} callbackUrl={callbackUrl} />
       )}
 
+      <div className="mt-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3">
+        <p className="text-sm font-medium text-slate-900">Representantes</p>
+        <p className="mb-2 text-xs text-slate-600">
+          Revendedor ou mercado parceiro com expositor da Eficaz BR? Acesse o seu portal.
+        </p>
+        <Link
+          href="/representante/entrar"
+          className="inline-flex rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+        >
+          Entrar como representante
+        </Link>
+      </div>
+
       <div className="mt-6 flex flex-col gap-2 text-sm">
         <Link href="/recuperar-senha" className="text-slate-600 hover:text-slate-900">
           Esqueci minha senha

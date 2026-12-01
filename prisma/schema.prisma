@@ -187,6 +187,7 @@ model Tenant {
   displaySettlements             DisplaySettlement[]
   resellerDefaultPrices          ResellerDefaultPrice[]
   resellerProductPrices          ResellerProductPrice[]
+  restockRequests                RestockRequest[]
 
   // Central de Atendimento WhatsApp (ver bloco "Fase 9" no fim do arquivo).
   whatsAppIntegration   WhatsAppIntegration?
@@ -323,8 +324,9 @@ model User {
   whatsAppConversationsAssigned WhatsAppConversation[] @relation("WhatsAppConversationAssignedTo")
   whatsAppMessagesSent          WhatsAppMessage[]      @relation("WhatsAppMessageSender")
 
-  displayMovements   DisplayMovement[]   @relation("DisplayMovementUser")
-  displaySettlements DisplaySettlement[] @relation("DisplaySettlementUser")
+  displayMovements       DisplayMovement[]   @relation("DisplayMovementUser")
+  displaySettlements     DisplaySettlement[] @relation("DisplaySettlementUser")
+  restockRequestsHandled RestockRequest[]    @relation("RestockRequestHandledBy")
 
   @@map("users")
 }
@@ -609,6 +611,7 @@ model Product {
   displayMovements     DisplayMovement[]
   resellerDefaultPrice ResellerDefaultPrice?
   resellerPrices       ResellerProductPrice[]
+  restockRequestItems  RestockRequestItem[]
   stockMovements       StockMovement[]
   saleItems            SaleItem[]
   orderItems           OrderItem[]
@@ -2797,28 +2800,36 @@ enum ResellerStatus {
 }
 
 model Reseller {
-  id                String         @id @default(cuid())
-  tenantId          String
-  name              String
-  document          String?
-  contactName       String?
-  phone             String?
-  email             String?
-  addressStreet     String?
-  addressCity       String?
+  id                 String         @id @default(cuid())
+  tenantId           String
+  name               String
+  document           String?
+  contactName        String?
+  phone              String?
+  email              String?
+  addressStreet      String?
+  addressCity        String?
   /// Comissão (%) do revendedor sobre o valor vendido no expositor —
   /// descontada no acerto. Copiada para o acerto no momento em que ele é
   /// feito, então mudar aqui não reescreve acertos antigos.
-  commissionPercent Decimal        @default(0) @db.Decimal(5, 2)
-  status            ResellerStatus @default(PROSPECT)
-  notes             String?
-  createdAt         DateTime       @default(now())
-  updatedAt         DateTime       @updatedAt
+  commissionPercent  Decimal        @default(0) @db.Decimal(5, 2)
+  status             ResellerStatus @default(PROSPECT)
+  notes              String?
+  /// Login do Portal do Representante (criado pela loja), único no sistema.
+  portalUsername     String?        @unique
+  portalPasswordHash String?
+  /// Desligar bloqueia o acesso na hora (sessões abertas também param de valer).
+  portalEnabled      Boolean        @default(false)
+  portalLastLoginAt  DateTime?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
 
-  tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  displays    Display[]
-  settlements DisplaySettlement[]
-  prices      ResellerProductPrice[]
+  tenant          Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  displays        Display[]
+  settlements     DisplaySettlement[]
+  prices          ResellerProductPrice[]
+  sessions        ResellerSession[]
+  restockRequests RestockRequest[]
 
   @@index([tenantId, status])
   @@map("resellers")
@@ -2846,11 +2857,12 @@ model Display {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
-  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  reseller    Reseller?           @relation(fields: [resellerId], references: [id], onDelete: SetNull)
-  items       DisplayItem[]
-  movements   DisplayMovement[]
-  settlements DisplaySettlement[]
+  tenant          Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reseller        Reseller?           @relation(fields: [resellerId], references: [id], onDelete: SetNull)
+  items           DisplayItem[]
+  movements       DisplayMovement[]
+  settlements     DisplaySettlement[]
+  restockRequests RestockRequest[]
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -2973,4 +2985,83 @@ model ResellerProductPrice {
   @@unique([resellerId, productId])
   @@index([tenantId])
   @@map("reseller_product_prices")
+}
+
+// ---------------------------------------------------------------------------
+// Portal do Representante — login próprio do revendedor, separado da sessão
+// NextAuth da equipe (mesmo padrão de `CustomerSession`): cookie com token
+// opaco, banco guarda só o hash.
+// ---------------------------------------------------------------------------
+
+model ResellerSession {
+  id         String    @id @default(cuid())
+  tenantId   String
+  resellerId String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+
+  reseller Reseller @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+
+  @@index([resellerId])
+  @@index([expiresAt])
+  @@map("reseller_sessions")
+}
+
+model ResellerLoginAttempt {
+  id        String   @id @default(cuid())
+  username  String
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@index([username, createdAt])
+  @@index([ipAddress, createdAt])
+  @@map("reseller_login_attempts")
+}
+
+/// OPEN: aguardando a loja. DONE: atendido (a carga é feita no expositor).
+/// CANCELED: recusado/cancelado.
+enum RestockRequestStatus {
+  OPEN
+  DONE
+  CANCELED
+}
+
+/// Pedido de reposição feito pelo representante no portal.
+model RestockRequest {
+  id          String               @id @default(cuid())
+  tenantId    String
+  resellerId  String
+  displayId   String?
+  status      RestockRequestStatus @default(OPEN)
+  notes       String?
+  createdAt   DateTime             @default(now())
+  handledAt   DateTime?
+  handledById String?
+
+  tenant    Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reseller  Reseller             @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+  display   Display?             @relation(fields: [displayId], references: [id], onDelete: SetNull)
+  handledBy User?                @relation("RestockRequestHandledBy", fields: [handledById], references: [id], onDelete: SetNull)
+  items     RestockRequestItem[]
+
+  @@index([tenantId, status, createdAt])
+  @@index([resellerId, createdAt])
+  @@map("restock_requests")
+}
+
+model RestockRequestItem {
+  id        String  @id @default(cuid())
+  requestId String
+  productId String
+  quantity  Int
+  /// Preço combinado no momento do pedido (só referência).
+  unitPrice Decimal @db.Decimal(10, 2)
+
+  request RestockRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  product Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@map("restock_request_items")
 }

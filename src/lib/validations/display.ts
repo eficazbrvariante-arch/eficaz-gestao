@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { passwordSchema, usernameSchema } from "./customer-auth";
 
 const optionalText = z.string().trim().optional().or(z.literal(""));
 
@@ -69,4 +70,21 @@ export type DisplaySettlementInput = z.input<typeof displaySettlementSchema>;
 
 export const settlementPaymentSchema = z.object({
   paymentMethod: z.enum(SETTLEMENT_PAYMENT_METHODS),
+});
+
+export const portalAccessSchema = z.object({
+  username: usernameSchema,
+  /** Vazio mantém a senha atual. */
+  password: z.union([passwordSchema, z.literal("")]).optional(),
+  enabled: z.boolean(),
+});
+export type PortalAccessInput = z.input<typeof portalAccessSchema>;
+
+export const restockItemsSchema = z.object({
+  displayId: z.string().trim().optional().or(z.literal("")),
+  notes: z.string().trim().max(500).optional().or(z.literal("")),
+  items: z
+    .array(z.object({ productId: z.string().min(1), quantity: z.coerce.number().int().min(1).max(999) }))
+    .min(1, "Escolha pelo menos um produto")
+    .max(100),
 });

@@ -10,10 +10,13 @@ const PUBLIC_ROUTES = [
   "/recuperar-senha",
   "/cadastro",
   "/sessao-expirada",
+  // Portal do Representante: tem login próprio (`portal-session.ts`), nunca a
+  // sessão da equipe — cada página do portal confere a sessão do representante.
+  "/representante",
 ];
 
 /** Prefixos totalmente públicos (catálogo online, comprovantes de OS, cadastro/carteirinha de convênio). */
-const PUBLIC_PREFIXES = ["/loja/", "/redefinir-senha/", "/comprovante/", "/convenio/", "/c/"];
+const PUBLIC_PREFIXES = ["/loja/", "/redefinir-senha/", "/comprovante/", "/convenio/", "/c/", "/representante/"];
 
 /** Hostname sem a porta, em minúsculas. */
 function hostnameOf(host: string | null) {

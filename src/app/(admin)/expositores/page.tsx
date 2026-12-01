@@ -6,6 +6,7 @@ import { StatCard } from "@/components/admin/stat-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
 import { getDisplaysOverview } from "@/modules/displays/display-service";
+import { prisma } from "@/lib/prisma";
 import { NoDisplayPermission } from "./no-permission";
 import {
   DISPLAY_STATUS_BADGE,
@@ -20,7 +21,10 @@ export default async function ExpositoresPage() {
   const user = await requireUser();
   if (!canManageDisplays(user.role)) return <NoDisplayPermission />;
 
-  const { displays, totals, resellerCounts } = await getDisplaysOverview(user.tenantId);
+  const [{ displays, totals, resellerCounts }, openRequests] = await Promise.all([
+    getDisplaysOverview(user.tenantId),
+    prisma.restockRequest.count({ where: { tenantId: user.tenantId, status: "OPEN" } }),
+  ]);
   return (
     <div>
       <PageHeader
@@ -28,6 +32,12 @@ export default async function ExpositoresPage() {
         description="Mercadoria em consignação nos pontos parceiros: carga, visita, acerto e recebimento."
         actions={
           <>
+            <Link
+              href="/expositores/pedidos"
+              className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
+            >
+              Pedidos de reposição
+            </Link>
             <Link
               href="/expositores/tabela-precos"
               className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
@@ -78,6 +88,18 @@ export default async function ExpositoresPage() {
           tone="positive"
         />
       </div>
+
+      {openRequests > 0 && (
+        <Link
+          href="/expositores/pedidos"
+          className="mb-4 flex items-center justify-between rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground hover:bg-warning/20"
+        >
+          <span>
+            <strong>{openRequests}</strong> pedido(s) de reposição dos representantes aguardando
+          </span>
+          <span className="font-medium text-warning">Ver pedidos →</span>
+        </Link>
+      )}
 
       <div className="mb-6 flex flex-wrap gap-2 text-sm">
         {(Object.keys(RESELLER_STATUS_LABELS) as (keyof typeof RESELLER_STATUS_LABELS)[]).map(

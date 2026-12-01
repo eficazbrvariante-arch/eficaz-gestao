@@ -82,7 +82,9 @@ export type AuditAction =
   | "display.load"
   | "display.return"
   | "display.settlement"
-  | "display.settlement_paid";
+  | "display.settlement_paid"
+  | "reseller.portal_access"
+  | "restock.handle";
 
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "sale.cancel": "Venda cancelada",
@@ -159,6 +161,8 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "display.return": "Mercadoria recolhida de expositor",
   "display.settlement": "Acerto de expositor registrado",
   "display.settlement_paid": "Acerto de expositor recebido",
+  "reseller.portal_access": "Acesso ao Portal do Representante alterado",
+  "restock.handle": "Pedido de reposição de representante tratado",
 };
 
 export type AuditEntry = {

@@ -7,11 +7,13 @@ import { prisma } from "@/lib/prisma";
 import { canManageDisplays } from "@/lib/permissions";
 import {
   displaySchema,
+  portalAccessSchema,
   resellerPriceSchema,
   resellerSchema,
   settlementPaymentSchema,
   type DisplayInput,
   type DisplaySettlementInput,
+  type PortalAccessInput,
   type ResellerInput,
 } from "@/lib/validations/display";
 import { recordAudit } from "@/modules/audit/audit-service";
@@ -23,6 +25,10 @@ import {
   setResellerProductPrice,
   settleDisplay,
 } from "@/modules/displays/display-service";
+import {
+  setResellerPortalAccess,
+  setRestockRequestStatus,
+} from "@/modules/reseller-portal/portal-service";
 
 type ActionResult = { error?: string; success?: string };
 
@@ -331,4 +337,61 @@ export async function setResellerPriceAction(
   if (!result.ok) return { error: result.error };
   revalidatePath(`/expositores/revendedores/${resellerId}`);
   return { success: parsed.data.price === null ? "Preço do revendedor removido." : "Preço do revendedor salvo." };
+}
+
+// ---------------------------------------------------------------- Portal do Representante
+
+export async function setPortalAccessAction(
+  resellerId: string,
+  input: PortalAccessInput
+): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  const parsed = portalAccessSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+
+  const result = await setResellerPortalAccess(user.tenantId, resellerId, {
+    username: parsed.data.username,
+    password: parsed.data.password || undefined,
+    enabled: parsed.data.enabled,
+  });
+  if (!result.ok) return { error: result.error };
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name,
+    action: "reseller.portal_access",
+    entity: "reseller",
+    entityId: resellerId,
+    description: `Usuário ${result.username}: acesso ${parsed.data.enabled ? "liberado" : "bloqueado"}${parsed.data.password ? ", senha definida" : ""}`,
+  });
+  revalidatePath(`/expositores/revendedores/${resellerId}`);
+  return {
+    success: parsed.data.enabled
+      ? `Acesso liberado. Login: ${result.username}`
+      : "Acesso bloqueado — o representante não consegue mais entrar.",
+  };
+}
+
+export async function setRestockStatusAction(
+  requestId: string,
+  status: "DONE" | "CANCELED"
+): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  if (status !== "DONE" && status !== "CANCELED") return { error: "Situação inválida." };
+  const result = await setRestockRequestStatus(user.tenantId, requestId, status, user.id);
+  if (!result.ok) return { error: result.error };
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name,
+    action: "restock.handle",
+    entity: "restock_request",
+    entityId: requestId,
+    description: status === "DONE" ? "Pedido de reposição atendido" : "Pedido de reposição cancelado",
+  });
+  revalidateDisplays();
+  revalidatePath("/expositores/pedidos");
+  return { success: status === "DONE" ? "Pedido marcado como atendido." : "Pedido cancelado." };
 }
