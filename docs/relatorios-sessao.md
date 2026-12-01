@@ -3444,3 +3444,39 @@ Robson2 arquivado e duplicado (criado em 01/11/2026, 14:14) continua no banco; o
 - Resultado: 221 itens (220 produtos + 2 variantes de 1 produto), 3.648 unidades somadas, 220 movimentações ADJUST "Ajuste em massa: estoque zerado passou para 5" (todas com usuário Admin).
 - Conferência: 0 produtos e 0 variantes ativos com estoque ≤ 0; Capa A17 = 5.
 - Observação: 169 itens estavam negativos (vendas sem entrada); serviços (Impressão, Fotos, Chip, Aplicação de Película) também receberam 5, por escolha do usuário.
+
+## 01/12/2026 — Módulo Expositores (consignação em mercados)
+
+**Branch:** `feat/expositores-consignacao` (sem commit ainda).
+
+**O que mudou**
+- Schema: novos `Reseller`, `Display`, `DisplayItem`, `DisplayMovement`, `DisplaySettlement` e enums
+  `ResellerStatus`, `DisplayStatus`, `DisplayMovementType`. Migration
+  `20261201120000_expositores_consignacao` só cria tabelas/tipos; nenhuma tabela existente é alterada.
+  Aplicada no `dev-local`. Ainda **não** foi para produção (vai no próximo `npm run build` da Vercel).
+- `src/modules/displays/display-service.ts`: carga (baixa o estoque da loja), recolhimento (devolve),
+  acerto (vendido = saldo − contagem, comissão do revendedor descontada) e recebimento (dinheiro vira
+  suprimento no caixa aberto; Pix/cartão não mexem na gaveta).
+- Telas em `/expositores` (painel com valor exposto, a receber, vendido no mês e alerta de visita
+  após 15 dias), `/expositores/revendedores` (funil Possível → Em negociação → Ativo → Inativo),
+  detalhe do expositor (carga, recolher, acerto, histórico). Item "Expositores" no menu e card no PDV
+  (abre em outra aba). Acesso: Admin e Gerente (`canManageDisplays`). Ações registradas no log de auditoria.
+
+**Testes:** typecheck ok; lint sem avisos novos (os 9 avisos já existiam); `build:app` ok; `npm test`
+190/190; integração nova `display-consignment.integration.test.ts` 6/6 no `dev-local`.
+
+**Riscos / pendências**
+- Não houve teste visual no navegador (o login exige aprovação de dispositivo).
+- O banco `dev-local` tem colunas/tabelas de outro trabalho que não estão no schema do `main`
+  (`comboDiscount`, `credito_eficaz_reminders`...). A migration foi gerada a partir do schema do `main`
+  para não carregar esse drift.
+
+### 01/12/2026 (cont.) — Tabelas de preço dos revendedores
+- Migration `20261201130000_expositores_tabela_precos` (só tabelas novas `reseller_default_prices` e
+  `reseller_product_prices`), aplicada no `dev-local`.
+- Prioridade do preço na carga: preço do revendedor → padrão de revendedor → preço da loja. A carga
+  mostra custo (só Admin/Estoquista, conforme `canViewProductCost`), loja, padrão e preço do revendedor,
+  deixa alterar o valor e oferece "guardar como preço deste revendedor".
+- Telas: `/expositores/tabela-precos` (padrão) e seção de preços na ficha do revendedor, com margem.
+- Custo no card do painel agora também fica oculto para o Gerente.
+- Testes: integração 7/7, unitários 190/190, typecheck/lint/build ok.

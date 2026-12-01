@@ -406,3 +406,12 @@ export function canManageCreditoEficaz(role: UserRole) {
 export function canViewCreditoEficazDocuments(role: UserRole) {
   return role === "ADMIN";
 }
+
+/**
+ * Expositores em consignação (revendedores, carga, acerto). Admin e Gerente:
+ * mexe no estoque da loja e gera recebimento, então fica com quem responde
+ * pela operação — o Vendedor não vê o módulo.
+ */
+export function canManageDisplays(role: UserRole) {
+  return role === "ADMIN" || role === "MANAGER";
+}

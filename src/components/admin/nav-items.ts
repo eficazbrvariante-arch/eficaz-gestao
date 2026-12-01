@@ -1,6 +1,7 @@
 import type { UserRole } from "@/generated/prisma/enums";
 import {
   canManageConvenios,
+  canManageDisplays,
   canManageCreditoEficaz,
   canManageEmployeeLedger,
   canManageFiado,
@@ -45,6 +46,7 @@ export const NAV_ITEMS: NavItem[] = [
   },
   { label: "Clientes", href: "/clientes", available: true },
   { label: "Fornecedores", href: "/fornecedores", available: true, visibleTo: canManageProducts },
+  { label: "Expositores", href: "/expositores", available: true, visibleTo: canManageDisplays },
   { label: "Pedidos online", href: "/pedidos", available: true, visibleTo: canSell },
   {
     label: "Assistência Técnica",
