@@ -3480,3 +3480,19 @@ Robson2 arquivado e duplicado (criado em 01/11/2026, 14:14) continua no banco; o
 - Telas: `/expositores/tabela-precos` (padrão) e seção de preços na ficha do revendedor, com margem.
 - Custo no card do painel agora também fica oculto para o Gerente.
 - Testes: integração 7/7, unitários 190/190, typecheck/lint/build ok.
+
+### 01/12/2026 (cont.) — Publicação dos Expositores e Portal do Representante
+- **Expositores publicado em produção** (merge `0678127` no `main`; atalho do PDV removido a pedido —
+  o módulo fica só no menu do sistema de gestão). `check:deploy`: tudo certo.
+- **Portal do Representante** (branch `feat/portal-representante`):
+  - Login próprio em `/representante/entrar` (usuário criado pela loja, senha bcrypt, bloqueio após 5
+    tentativas em 15 min), sessão em cookie restrito a `/representante`, separada da sessão da equipe.
+    Bloco "Representantes" na tela `/login`.
+  - Portal: painel (expositor, valores combinados, acertos, saldo a pagar), catálogo com o preço
+    combinado (nunca custo/preço da loja) e pedido de reposição; troca de senha.
+  - Loja: card "Portal do Representante" na ficha do revendedor (usuário, gerar senha, liberar/bloquear,
+    enviar acesso por WhatsApp) e `/expositores/pedidos` (atender/cancelar pedidos).
+  - Migration `20261201150000_portal_representante`: colunas opcionais em `resellers` e tabelas novas.
+- Testes: integração 13/13 (portal + expositores), unitários 190/190, typecheck/lint/build ok.
+  Teste visual local do portal (login, painel, catálogo, pedido, logout, isolamento do painel da loja)
+  com dados temporários no `dev-local`, apagados ao final.

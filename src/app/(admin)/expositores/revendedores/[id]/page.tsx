@@ -1,13 +1,17 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { headers } from "next/headers";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
-import { formatBRL, formatDate } from "@/lib/format";
+import { formatBRL, formatDate, formatDateTime } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { listPricedProducts } from "@/modules/displays/display-service";
+import { listRestockRequests } from "@/modules/reseller-portal/portal-service";
+import { PortalAccessForm } from "../../portal-access-form";
+import { RestockRequestList } from "../../restock-request-list";
 import { NoDisplayPermission } from "../../no-permission";
 import { PriceTableEditor } from "../../price-table-editor";
 import { ResellerForm } from "../../reseller-form";
@@ -34,6 +38,12 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
   const showCost = canViewProductCost(user.role);
   const products = await listPricedProducts(user.tenantId, { resellerId: reseller.id });
   const customPrices = products.filter((p) => p.resellerPrice !== null).length;
+  const requests = await listRestockRequests(user.tenantId, { resellerId: reseller.id });
+
+  const headerList = await headers();
+  const host = headerList.get("host") ?? "app.eficazbr.com.br";
+  const proto = headerList.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
+  const loginUrl = `${proto}://${host}/representante/entrar`;
 
   const totalNet = reseller.settlements.reduce((acc, s) => acc + Number(s.netAmount), 0);
   const pending = reseller.settlements
@@ -76,6 +86,27 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
         </Card>
 
         <div className="space-y-6">
+          <Card>
+            <CardTitle>Portal do Representante</CardTitle>
+            <PortalAccessForm
+              resellerId={reseller.id}
+              resellerName={reseller.name}
+              phone={reseller.phone}
+              loginUrl={loginUrl}
+              current={{
+                username: reseller.portalUsername,
+                enabled: reseller.portalEnabled,
+                hasPassword: !!reseller.portalPasswordHash,
+                lastLoginAt: reseller.portalLastLoginAt ? formatDateTime(reseller.portalLastLoginAt) : null,
+              }}
+            />
+          </Card>
+
+          <Card>
+            <CardTitle>Pedidos de reposição</CardTitle>
+            <RestockRequestList requests={requests.slice(0, 10)} showReseller={false} />
+          </Card>
+
           <Card>
             <CardTitle>Expositores neste ponto</CardTitle>
             {reseller.displays.length === 0 ? (
