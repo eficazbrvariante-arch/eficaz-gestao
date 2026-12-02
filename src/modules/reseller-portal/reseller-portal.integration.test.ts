@@ -12,11 +12,11 @@ import {
   changeResellerPassword,
   createRestockRequest,
   getPortalCatalog,
-  getPortalOverview,
   listRestockRequests,
   setResellerPortalAccess,
   setRestockRequestStatus,
 } from "./portal-service";
+import { getResellerAdminOverview } from "./pdv-service";
 
 const SUBDOMAIN = "qa-reseller-portal-test";
 const USERNAME = `qa_portal_${Date.now().toString(36)}`.slice(0, 20);
@@ -93,12 +93,12 @@ describe("Portal do Representante", () => {
     expect(await authenticateReseller(USERNAME, "nova-senha-123", "10.0.0.2")).not.toBeNull();
   });
 
-  it("4) catálogo mostra só o preço combinado deste revendedor, nunca custo", async () => {
-    await setDefaultResellerPrice(tenantId, fone, 15);
-    await setResellerProductPrice(tenantId, resellerId, fone, 14);
+  it("4) catálogo mostra preço, repasse e ganho combinados com este revendedor, nunca custo", async () => {
+    await setDefaultResellerPrice(tenantId, fone, { price: 15, transferPrice: 8 });
+    await setResellerProductPrice(tenantId, resellerId, fone, { price: 14 });
     const mine = await getPortalCatalog(tenantId, resellerId);
     const other = await getPortalCatalog(tenantId, otherResellerId);
-    expect(mine.find((p) => p.id === fone)?.price).toBe(14);
+    expect(mine.find((p) => p.id === fone)).toMatchObject({ price: 14, transferPrice: 8, gain: 6 });
     expect(other.find((p) => p.id === fone)?.price).toBe(15);
     expect(mine.find((p) => p.id === cabo)).toMatchObject({ price: 24.9, available: false });
     expect(Object.keys(mine[0])).not.toContain("costPrice");
@@ -124,7 +124,7 @@ describe("Portal do Representante", () => {
 
     const [request] = await listRestockRequests(tenantId, { status: "OPEN" });
     expect(request.items[0]).toMatchObject({ quantity: 3, unitPrice: 14 });
-    expect((await getPortalOverview(tenantId, resellerId)).requests[0].status).toBe("OPEN");
+    expect((await getResellerAdminOverview(tenantId, resellerId)).requests[0].status).toBe("OPEN");
 
     expect((await setRestockRequestStatus(tenantId, created.requestId, "DONE", adminId)).ok).toBe(true);
     expect((await setRestockRequestStatus(tenantId, created.requestId, "CANCELED", adminId)).ok).toBe(false);

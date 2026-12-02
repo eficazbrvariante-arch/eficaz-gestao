@@ -73,7 +73,7 @@ export default async function ExpositoresPage() {
         <StatCard
           label="A receber dos revendedores"
           value={formatBRL(totals.pendingAmount)}
-          hint={`${totals.pendingCount} acerto(s) pendente(s)`}
+          hint={`${totals.pendingCount} acerto(s) pendente(s)${totals.unsettledPdvSales > 0 ? ` · + ${formatBRL(totals.unsettledPdvTransfer)} de repasse em ${totals.unsettledPdvSales} venda(s) do portal ainda sem acerto` : ""}`}
           tone={totals.pendingAmount > 0 ? "negative" : "default"}
         />
         <StatCard

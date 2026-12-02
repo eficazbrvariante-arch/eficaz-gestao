@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/session";
-import { formatCommissionRule, resellerGeneralRule } from "@/modules/displays/commission";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays } from "@/lib/permissions";
 import { buildWhatsappLink } from "@/lib/whatsapp";
@@ -85,7 +84,6 @@ export default async function RevendedoresPage({
               <th className="px-4 py-3 font-medium">Responsável</th>
               <th className="px-4 py-3 font-medium">Contato</th>
               <th className="px-4 py-3 font-medium">Cidade</th>
-              <th className="px-4 py-3 text-right font-medium">Comissão</th>
               <th className="px-4 py-3 text-right font-medium">Expositores</th>
               <th className="px-4 py-3 font-medium">Situação</th>
               <th className="px-4 py-3" />
@@ -111,9 +109,6 @@ export default async function RevendedoresPage({
                   )}
                 </td>
                 <td className="px-4 py-3 text-text-secondary">{r.addressCity ?? "—"}</td>
-                <td className="px-4 py-3 text-right text-text-secondary">
-                  {formatCommissionRule(resellerGeneralRule(r))}
-                </td>
                 <td className="px-4 py-3 text-right text-text-secondary">{r._count.displays}</td>
                 <td className="px-4 py-3">
                   <Badge variant={RESELLER_STATUS_BADGE[r.status]}>{RESELLER_STATUS_LABELS[r.status]}</Badge>
@@ -130,7 +125,7 @@ export default async function RevendedoresPage({
             ))}
             {resellers.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-text-muted">
+                <td colSpan={7} className="px-4 py-8 text-center text-text-muted">
                   Nenhum revendedor {status ? "nesta situação" : "cadastrado ainda"}.
                 </td>
               </tr>

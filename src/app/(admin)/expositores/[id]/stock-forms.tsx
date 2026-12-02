@@ -18,7 +18,7 @@ import {
   updateDisplayItemPriceAction,
 } from "../actions";
 import { PAYMENT_LABELS } from "../labels";
-import { formatCommissionRule, lineCommission, type CommissionRule } from "@/modules/displays/commission";
+import { gainMargin, parseMoneyInput, round2, summarizeLines, unitGain } from "@/modules/displays/transfer";
 
 type Feedback = { error?: string; success?: string };
 
@@ -30,14 +30,16 @@ export type LoadableProduct = {
   salePrice: number;
   stockQty: number;
   defaultPrice: number | null;
+  defaultTransfer: number | null;
   resellerPrice: number | null;
+  resellerTransfer: number | null;
 };
 
+const toText = (value: number) => value.toFixed(2).replace(".", ",");
+
 function parseMoney(raw: string) {
-  const text = raw.trim();
-  const normalized = text.includes(",") ? text.replace(/\./g, "").replace(",", ".") : text;
-  const value = Number(normalized);
-  return Number.isFinite(value) && value > 0 ? Math.round(value * 100) / 100 : null;
+  const value = parseMoneyInput(raw);
+  return value !== null && value > 0 ? value : null;
 }
 
 function PriceInfo({ label, value, highlight }: { label: string; value: string; highlight?: boolean }) {
@@ -69,6 +71,7 @@ export function LoadForm({
   const [productId, setProductId] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [unitPrice, setUnitPrice] = useState("");
+  const [transferPrice, setTransferPrice] = useState("");
   const [saveAsResellerPrice, setSaveAsResellerPrice] = useState(true);
   const [feedback, setFeedback] = useState<Feedback>({});
   const [isPending, startTransition] = useTransition();
@@ -83,31 +86,40 @@ export function LoadForm({
   );
   const product = products.find((p) => p.id === productId) ?? null;
   const typedPrice = parseMoney(unitPrice);
+  const typedTransfer = parseMoneyInput(transferPrice);
+  const transferInvalid =
+    transferPrice.trim() === "" || typedTransfer === null || (typedPrice !== null && typedTransfer > typedPrice);
   const showCost = products.some((p) => p.costPrice !== null);
   const margin =
     product && product.costPrice && typedPrice
       ? Math.round(((typedPrice - product.costPrice) / typedPrice) * 1000) / 10
       : null;
   const changesResellerPrice =
-    !!resellerName && !!product && typedPrice !== null && typedPrice !== product.resellerPrice;
+    !!resellerName &&
+    !!product &&
+    typedPrice !== null &&
+    (typedPrice !== product.resellerPrice || typedTransfer !== product.resellerTransfer);
 
   function pick(id: string) {
     setProductId(id);
     const p = products.find((x) => x.id === id);
     if (p) {
       const suggested = p.resellerPrice ?? p.defaultPrice ?? p.salePrice;
-      setUnitPrice(suggested.toFixed(2).replace(".", ","));
+      setUnitPrice(toText(suggested));
+      const transfer = p.resellerTransfer ?? p.defaultTransfer;
+      setTransferPrice(transfer !== null ? toText(transfer) : "");
     }
   }
 
   function submit() {
-    if (typedPrice === null) return;
+    if (typedPrice === null || typedTransfer === null) return;
     setFeedback({});
     startTransition(async () => {
       const result = await loadDisplayAction(displayId, {
         productId,
         quantity: Number(quantity),
         unitPrice: typedPrice,
+        transferPrice: typedTransfer,
         saveAsResellerPrice: changesResellerPrice && saveAsResellerPrice,
       });
       setFeedback(result);
@@ -115,6 +127,7 @@ export function LoadForm({
         setProductId("");
         setQuantity("1");
         setUnitPrice("");
+        setTransferPrice("");
         router.refresh();
       }
     });
@@ -136,21 +149,21 @@ export function LoadForm({
           )}
           <PriceInfo label="Preço na loja" value={formatBRL(product.salePrice)} />
           <PriceInfo
-            label="Padrão revendedor"
-            value={product.defaultPrice !== null ? formatBRL(product.defaultPrice) : "—"}
+            label="Padrão (venda / repasse)"
+            value={`${product.defaultPrice !== null ? formatBRL(product.defaultPrice) : "—"} / ${product.defaultTransfer !== null ? formatBRL(product.defaultTransfer) : "—"}`}
             highlight={product.resellerPrice === null && product.defaultPrice !== null}
           />
           {resellerName && (
             <PriceInfo
-              label={`Preço ${resellerName}`}
-              value={product.resellerPrice !== null ? formatBRL(product.resellerPrice) : "—"}
-              highlight={product.resellerPrice !== null}
+              label={`${resellerName} (venda / repasse)`}
+              value={`${product.resellerPrice !== null ? formatBRL(product.resellerPrice) : "—"} / ${product.resellerTransfer !== null ? formatBRL(product.resellerTransfer) : "—"}`}
+              highlight={product.resellerPrice !== null || product.resellerTransfer !== null}
             />
           )}
         </div>
       )}
 
-      <div className="mb-3 grid grid-cols-2 gap-3">
+      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div>
           <Label htmlFor="load-qty">Quantidade</Label>
           <Input
@@ -163,7 +176,7 @@ export function LoadForm({
           />
         </div>
         <div>
-          <Label htmlFor="load-price">Valor para {resellerName ?? "o revendedor"}</Label>
+          <Label htmlFor="load-price">Preço de venda</Label>
           <Input
             id="load-price"
             inputMode="decimal"
@@ -177,6 +190,26 @@ export function LoadForm({
             </p>
           )}
         </div>
+        <div>
+          <Label htmlFor="load-transfer">Repasse à loja</Label>
+          <Input
+            id="load-transfer"
+            inputMode="decimal"
+            value={transferPrice}
+            placeholder="R$ por unidade"
+            onChange={(e) => setTransferPrice(e.target.value)}
+            className={transferPrice && transferInvalid ? "border-danger" : undefined}
+          />
+          {typedPrice !== null && typedTransfer !== null && typedTransfer <= typedPrice && (
+            <p className="mt-1 text-xs text-success">
+              Ganho do revendedor: {formatBRL(unitGain(typedPrice, typedTransfer))} (
+              {gainMargin(typedPrice, typedTransfer).toLocaleString("pt-BR")}%)
+            </p>
+          )}
+          {typedPrice !== null && typedTransfer !== null && typedTransfer > typedPrice && (
+            <p className="mt-1 text-xs text-danger">O repasse não pode passar do preço de venda.</p>
+          )}
+        </div>
       </div>
 
       {changesResellerPrice && (
@@ -188,8 +221,8 @@ export function LoadForm({
             onChange={(e) => setSaveAsResellerPrice(e.target.checked)}
           />
           <span>
-            Guardar {unitPrice} como preço de {resellerName} para este produto (próximas cargas já vêm com
-            ele)
+            Guardar preço de venda e repasse como os de {resellerName} para este produto (próximas cargas já
+            vêm com eles)
           </span>
         </label>
       )}
@@ -198,7 +231,7 @@ export function LoadForm({
         type="button"
         variant="brand"
         onClick={submit}
-        disabled={isPending || !productId || !quantity || typedPrice === null}
+        disabled={isPending || !productId || !quantity || typedPrice === null || transferInvalid}
       >
         {isPending ? "Enviando..." : "Enviar para o expositor"}
       </Button>
@@ -214,20 +247,26 @@ export type DisplayItemRow = {
   name: string;
   quantity: number;
   unitPrice: number;
-  /** Regra de comissão que vale para este produto (ver `commission.ts`). */
-  commission: CommissionRule;
+  /** Repasse que vale hoje (ver `transfer.ts`). */
+  transferPrice: number;
 };
 
+export type PendingPdvSummary = { count: number; units: number; total: number; transfer: number; gain: number };
+
 /**
- * Visita: o operador conta o que sobrou de cada produto. A diferença é o que
- * vendeu; o valor líquido já sai com a comissão do revendedor descontada.
+ * Visita / acerto. Entra no acerto:
+ *   - o que o revendedor vendeu no PDV do portal desde o último acerto;
+ *   - o que faltar na contagem sem venda registrada (cobrado pelo repasse).
+ * O valor a receber é o repasse; o ganho do revendedor fica com ele.
  */
 export function SettlementForm({
   displayId,
   items,
+  pendingPdv,
 }: {
   displayId: string;
   items: DisplayItemRow[];
+  pendingPdv: PendingPdvSummary;
 }) {
   const router = useRouter();
   const [counts, setCounts] = useState<Record<string, string>>({});
@@ -239,16 +278,24 @@ export function SettlementForm({
   const rows = items.map((item) => {
     const raw = counts[item.productId];
     const remaining = raw === undefined || raw === "" ? item.quantity : Number(raw);
-    const sold = Number.isFinite(remaining) ? Math.max(0, item.quantity - remaining) : 0;
-    return { ...item, raw, remaining, sold, invalid: !Number.isFinite(remaining) || remaining < 0 || remaining > item.quantity };
+    const missing = Number.isFinite(remaining) ? Math.max(0, item.quantity - remaining) : 0;
+    return {
+      ...item,
+      raw,
+      remaining,
+      missing,
+      invalid: !Number.isFinite(remaining) || remaining < 0 || remaining > item.quantity,
+    };
   });
-  const gross = rows.reduce((acc, r) => acc + r.sold * r.unitPrice, 0);
-  // Mesma conta do servidor (`settleDisplay`): produto a produto.
-  const commission =
-    Math.round(rows.reduce((acc, r) => acc + lineCommission(r.commission, r.unitPrice, r.sold), 0) * 100) / 100;
-  const net = gross - commission;
-  const soldUnits = rows.reduce((acc, r) => acc + r.sold, 0);
+  // Mesma conta do servidor (`settleDisplay`).
+  const unregistered = summarizeLines(
+    rows.map((r) => ({ quantity: r.missing, unitPrice: r.unitPrice, transferPrice: r.transferPrice }))
+  );
+  const gross = round2(pendingPdv.total + unregistered.total);
+  const transfer = round2(pendingPdv.transfer + unregistered.transfer);
+  const gain = round2(gross - transfer);
   const hasInvalid = rows.some((r) => r.invalid);
+  const nothing = pendingPdv.count === 0 && unregistered.units === 0;
 
   function submit() {
     setFeedback({});
@@ -268,7 +315,7 @@ export function SettlementForm({
     });
   }
 
-  if (items.length === 0) {
+  if (items.length === 0 && pendingPdv.count === 0) {
     return <p className="text-sm text-text-muted">O expositor está vazio — faça uma carga primeiro.</p>;
   }
 
@@ -276,57 +323,79 @@ export function SettlementForm({
     <div>
       <FormBanner message={feedback.error} variant="error" />
       <FormBanner message={feedback.success} variant="success" />
-      <div className="mb-4 overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="border-b border-border text-left text-text-muted">
-            <tr>
-              <th className="py-2 pr-2 font-medium">Produto</th>
-              <th className="py-2 pr-2 text-right font-medium">Deveria ter</th>
-              <th className="py-2 pr-2 text-right font-medium">Contei</th>
-              <th className="py-2 text-right font-medium">Vendeu</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.productId} className="border-b border-border last:border-0">
-                <td className="py-2 pr-2 text-foreground">
-                  {r.name}
-                  <span className="block text-xs text-text-muted">
-                    {formatBRL(r.unitPrice)} · comissão {formatCommissionRule(r.commission)}
-                  </span>
-                </td>
-                <td className="py-2 pr-2 text-right text-text-secondary">{r.quantity}</td>
-                <td className="py-2 pr-2 text-right">
-                  <Input
-                    type="number"
-                    min="0"
-                    max={r.quantity}
-                    placeholder={String(r.quantity)}
-                    value={r.raw ?? ""}
-                    onChange={(e) => setCounts((c) => ({ ...c, [r.productId]: e.target.value }))}
-                    className={r.invalid ? "ml-auto w-20 border-danger text-right" : "ml-auto w-20 text-right"}
-                    aria-label={`Contagem de ${r.name}`}
-                  />
-                </td>
-                <td className="py-2 text-right font-medium text-foreground">{r.sold}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+
+      <div className="mb-4 rounded-lg border border-border p-3 text-sm">
+        <p className="font-medium text-foreground">Vendas no PDV do portal desde o último acerto</p>
+        {pendingPdv.count === 0 ? (
+          <p className="text-text-muted">Nenhuma.</p>
+        ) : (
+          <p className="text-text-secondary">
+            {pendingPdv.count} venda(s) · {pendingPdv.units} un. · {formatBRL(pendingPdv.total)} vendido · repasse{" "}
+            <span className="font-medium text-foreground">{formatBRL(pendingPdv.transfer)}</span>
+          </p>
+        )}
       </div>
+
+      {items.length > 0 && (
+        <div className="mb-4 overflow-x-auto">
+          <p className="mb-1 text-sm font-medium text-foreground">Conferência do expositor</p>
+          <table className="w-full text-sm">
+            <thead className="border-b border-border text-left text-text-muted">
+              <tr>
+                <th className="py-2 pr-2 font-medium">Produto</th>
+                <th className="py-2 pr-2 text-right font-medium">Sistema</th>
+                <th className="py-2 pr-2 text-right font-medium">Contei</th>
+                <th className="py-2 text-right font-medium">Sem registro</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.productId} className="border-b border-border last:border-0">
+                  <td className="py-2 pr-2 text-foreground">
+                    {r.name}
+                    <span className="block text-xs text-text-muted">
+                      venda {formatBRL(r.unitPrice)} · repasse {formatBRL(r.transferPrice)}
+                    </span>
+                  </td>
+                  <td className="py-2 pr-2 text-right text-text-secondary">{r.quantity}</td>
+                  <td className="py-2 pr-2 text-right">
+                    <Input
+                      type="number"
+                      min="0"
+                      max={r.quantity}
+                      placeholder={String(r.quantity)}
+                      value={r.raw ?? ""}
+                      onChange={(e) => setCounts((c) => ({ ...c, [r.productId]: e.target.value }))}
+                      className={r.invalid ? "ml-auto w-20 border-danger text-right" : "ml-auto w-20 text-right"}
+                      aria-label={`Contagem de ${r.name}`}
+                    />
+                  </td>
+                  <td className={r.missing > 0 ? "py-2 text-right font-medium text-warning" : "py-2 text-right text-text-muted"}>
+                    {r.missing}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-1 text-xs text-text-muted">
+            O sistema já desconta as vendas do PDV. Se faltar produto na contagem, a diferença entra como vendida sem
+            registro, pelo valor de repasse.
+          </p>
+        </div>
+      )}
 
       <div className="mb-4 rounded-lg bg-surface-hover p-3 text-sm">
         <div className="flex justify-between">
-          <span className="text-text-muted">Vendido ({soldUnits} un.)</span>
+          <span className="text-text-muted">Vendido ({pendingPdv.units + unregistered.units} un.)</span>
           <span className="text-foreground">{formatBRL(gross)}</span>
         </div>
         <div className="flex justify-between">
-          <span className="text-text-muted">Comissão do revendedor</span>
-          <span className="text-foreground">− {formatBRL(commission)}</span>
+          <span className="text-text-muted">Ganho do revendedor</span>
+          <span className="text-foreground">− {formatBRL(gain)}</span>
         </div>
         <div className="mt-1 flex justify-between border-t border-border pt-1 font-semibold">
-          <span className="text-foreground">A receber</span>
-          <span className="text-success">{formatBRL(net)}</span>
+          <span className="text-foreground">Repasse a receber</span>
+          <span className="text-success">{formatBRL(transfer)}</span>
         </div>
       </div>
 
@@ -351,11 +420,13 @@ export function SettlementForm({
         </div>
       </div>
 
-      <Button type="button" variant="brand" onClick={submit} disabled={isPending || hasInvalid}>
+      <Button type="button" variant="brand" onClick={submit} disabled={isPending || hasInvalid || nothing}>
         {isPending ? "Registrando..." : "Registrar acerto"}
       </Button>
       <p className="mt-2 text-xs text-text-muted">
-        Deixe em branco o que não mexeu. Para repor, registre o acerto e depois faça uma nova carga.
+        {nothing
+          ? "Nada para acertar: nenhuma venda no PDV e a contagem bate com o sistema."
+          : "Deixe em branco o que bate com o sistema. Para repor, registre o acerto e depois faça uma nova carga."}
       </p>
     </div>
   );
@@ -402,47 +473,55 @@ export function ReturnItemButton({
 }
 
 /**
- * Editar o preço de um produto que já está no expositor: aumenta ou diminui o
- * valor cobrado do revendedor no próximo acerto. Pode guardar como o preço
- * combinado com ele, para as próximas cargas.
+ * Editar preço de venda e repasse de um produto que já está no expositor —
+ * vale para as próximas vendas. Pode guardar como os valores combinados com o
+ * revendedor, para as próximas cargas.
  */
 export function EditItemPriceButton({
   displayId,
   productId,
   productName,
   unitPrice,
+  transferPrice,
   resellerName,
 }: {
   displayId: string;
   productId: string;
   productName: string;
   unitPrice: number;
+  /** Nulo = ainda sem repasse definido. */
+  transferPrice: number | null;
   resellerName: string | null;
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState("");
+  const [price, setPrice] = useState("");
+  const [transfer, setTransfer] = useState("");
   const [saveAsResellerPrice, setSaveAsResellerPrice] = useState(true);
   const [error, setError] = useState<string>();
   const [isPending, startTransition] = useTransition();
 
-  const text = value.trim();
-  const parsed = Number(text.includes(",") ? text.replace(/./g, "").replace(",", ".") : text);
-  const price = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) / 100 : null;
+  const typedPrice = parseMoney(price);
+  const typedTransfer = parseMoneyInput(transfer);
+  const invalid =
+    typedPrice === null || typedTransfer === null || transfer.trim() === "" || typedTransfer > typedPrice;
+  const unchanged = typedPrice === unitPrice && typedTransfer === transferPrice;
 
   function open() {
-    setValue(unitPrice.toFixed(2).replace(".", ","));
+    setPrice(toText(unitPrice));
+    setTransfer(transferPrice !== null ? toText(transferPrice) : "");
     setError(undefined);
     setEditing(true);
   }
 
   function save() {
-    if (price === null) return;
+    if (invalid || typedPrice === null || typedTransfer === null) return;
     setError(undefined);
     startTransition(async () => {
       const result = await updateDisplayItemPriceAction(displayId, {
         productId,
-        unitPrice: price,
+        unitPrice: typedPrice,
+        transferPrice: typedTransfer,
         saveAsResellerPrice: !!resellerName && saveAsResellerPrice,
       });
       if (result.error) {
@@ -462,37 +541,56 @@ export function EditItemPriceButton({
     );
   }
 
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") save();
+    if (e.key === "Escape") setEditing(false);
+  };
+
   return (
     <div className="flex flex-col items-end gap-1">
-      <div className="flex items-center gap-2">
-        <Input
-          inputMode="decimal"
-          value={value}
-          autoFocus
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") save();
-            if (e.key === "Escape") setEditing(false);
-          }}
-          className={text && price === null ? "w-24 border-danger py-1 text-right" : "w-24 py-1 text-right"}
-          aria-label={`Novo preço de ${productName}`}
-        />
+      <div className="flex flex-wrap items-end justify-end gap-2">
+        <label className="text-left text-xs text-text-muted">
+          Venda
+          <Input
+            inputMode="decimal"
+            value={price}
+            autoFocus
+            onChange={(e) => setPrice(e.target.value)}
+            onKeyDown={onKeyDown}
+            className={price && typedPrice === null ? "w-24 border-danger py-1 text-right" : "w-24 py-1 text-right"}
+            aria-label={`Novo preço de venda de ${productName}`}
+          />
+        </label>
+        <label className="text-left text-xs text-text-muted">
+          Repasse
+          <Input
+            inputMode="decimal"
+            value={transfer}
+            onChange={(e) => setTransfer(e.target.value)}
+            onKeyDown={onKeyDown}
+            className={transfer && invalid ? "w-24 border-danger py-1 text-right" : "w-24 py-1 text-right"}
+            aria-label={`Novo repasse de ${productName}`}
+          />
+        </label>
         <button
           type="button"
           onClick={save}
-          disabled={isPending || price === null || price === unitPrice}
-          className="text-sm font-medium text-brand hover:underline disabled:text-text-muted disabled:no-underline"
+          disabled={isPending || invalid || unchanged}
+          className="pb-1.5 text-sm font-medium text-brand hover:underline disabled:text-text-muted disabled:no-underline"
         >
           {isPending ? "..." : "Salvar"}
         </button>
         <button
           type="button"
           onClick={() => setEditing(false)}
-          className="text-sm text-text-secondary hover:underline"
+          className="pb-1.5 text-sm text-text-secondary hover:underline"
         >
           Cancelar
         </button>
       </div>
+      {!invalid && typedPrice !== null && typedTransfer !== null && (
+        <span className="text-xs text-success">Ganho do revendedor: {formatBRL(unitGain(typedPrice, typedTransfer))}</span>
+      )}
       {resellerName && (
         <label className="flex items-center gap-1 text-xs text-text-muted">
           <input
@@ -500,7 +598,7 @@ export function EditItemPriceButton({
             checked={saveAsResellerPrice}
             onChange={(e) => setSaveAsResellerPrice(e.target.checked)}
           />
-          Guardar como preço de {resellerName} nas próximas cargas
+          Guardar como valores de {resellerName} nas próximas cargas
         </label>
       )}
       {error && <span className="text-xs text-danger">{error}</span>}

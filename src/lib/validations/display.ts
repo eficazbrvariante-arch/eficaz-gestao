@@ -4,7 +4,6 @@ import { passwordSchema, usernameSchema } from "./customer-auth";
 const optionalText = z.string().trim().optional().or(z.literal(""));
 
 export const RESELLER_STATUSES = ["PROSPECT", "NEGOTIATING", "ACTIVE", "INACTIVE"] as const;
-export const COMMISSION_TYPES = ["PERCENT", "FIXED"] as const;
 
 export const resellerSchema = z.object({
   name: z.string().trim().min(2, "Informe o nome do revendedor"),
@@ -14,16 +13,6 @@ export const resellerSchema = z.object({
   email: z.string().trim().email("Informe um e-mail válido").optional().or(z.literal("")),
   addressStreet: optionalText,
   addressCity: optionalText,
-  commissionPercent: z.coerce
-    .number({ message: "Informe a comissão" })
-    .min(0, "A comissão não pode ser negativa")
-    .max(100, "A comissão não pode passar de 100%"),
-  /** PERCENT usa `commissionPercent`; FIXED usa `commissionFixed` (R$ por unidade vendida). */
-  commissionType: z.enum(COMMISSION_TYPES),
-  commissionFixed: z.coerce
-    .number({ message: "Informe a comissão em reais" })
-    .min(0, "A comissão não pode ser negativa")
-    .max(100000, "Valor de comissão alto demais"),
   status: z.enum(RESELLER_STATUSES),
   notes: optionalText,
 });
@@ -38,45 +27,46 @@ export const displaySchema = z.object({
 });
 export type DisplayInput = z.input<typeof displaySchema>;
 
-export const displayLoadSchema = z.object({
-  productId: z.string().trim().min(1, "Escolha o produto"),
-  quantity: z.coerce.number().int("Quantidade inteira").positive("Informe a quantidade"),
-  unitPrice: z.coerce.number().positive("Informe o preço para este revendedor"),
-  /** Grava o preço como o combinado com o revendedor do expositor, para as próximas cargas. */
-  saveAsResellerPrice: z.boolean().optional(),
-});
+const transferField = z.coerce.number().min(0, "O repasse não pode ser negativo");
+const transferNotAbovePrice = {
+  message: "O repasse não pode ser maior que o preço de venda",
+  path: ["transferPrice"],
+};
 
-/** `price` nulo apaga o preço (volta a valer o padrão / preço da loja). */
-export const resellerPriceSchema = z.object({
-  productId: z.string().trim().min(1, "Escolha o produto"),
-  price: z.coerce.number().positive("Informe um preço maior que zero").nullable(),
-});
+export const displayLoadSchema = z
+  .object({
+    productId: z.string().trim().min(1, "Escolha o produto"),
+    quantity: z.coerce.number().int("Quantidade inteira").positive("Informe a quantidade"),
+    /** Preço de venda ao consumidor no expositor. */
+    unitPrice: z.coerce.number().positive("Informe o preço de venda"),
+    /** Repasse à loja por unidade vendida. */
+    transferPrice: transferField,
+    /** Grava preço e repasse como os combinados com o revendedor, para as próximas cargas. */
+    saveAsResellerPrice: z.boolean().optional(),
+  })
+  .refine((d) => d.transferPrice <= d.unitPrice, transferNotAbovePrice);
 
 /**
- * Comissão de um produto (padrão ou combinada com um revendedor). `rule`
- * nula apaga — volta a valer a regra de cima (padrão do produto / geral do
- * revendedor).
+ * Preço de venda e/ou repasse de um produto na tabela (padrão ou de um
+ * revendedor). Campo ausente = não mexe; nulo = apaga (volta a valer o de
+ * cima: padrão / preço da loja).
  */
-export const commissionRuleSchema = z.object({
+export const resellerPriceSchema = z.object({
   productId: z.string().trim().min(1, "Escolha o produto"),
-  rule: z
-    .object({
-      type: z.enum(COMMISSION_TYPES),
-      value: z.coerce.number().positive("Informe uma comissão maior que zero"),
-    })
-    .refine((r) => r.type === "FIXED" || r.value <= 100, {
-      message: "A comissão não pode passar de 100%",
-    })
-    .nullable(),
+  price: z.coerce.number().positive("Informe um preço maior que zero").nullable().optional(),
+  transferPrice: transferField.nullable().optional(),
 });
 
 /** Novo preço de um produto que já está no expositor. */
-export const displayItemPriceSchema = z.object({
-  productId: z.string().trim().min(1, "Escolha o produto"),
-  unitPrice: z.coerce.number().positive("Informe um preço maior que zero"),
-  /** Grava também como o preço combinado com o revendedor, para as próximas cargas. */
-  saveAsResellerPrice: z.boolean().optional(),
-});
+export const displayItemPriceSchema = z
+  .object({
+    productId: z.string().trim().min(1, "Escolha o produto"),
+    unitPrice: z.coerce.number().positive("Informe um preço maior que zero"),
+    transferPrice: transferField,
+    /** Grava também como os valores combinados com o revendedor, para as próximas cargas. */
+    saveAsResellerPrice: z.boolean().optional(),
+  })
+  .refine((d) => d.transferPrice <= d.unitPrice, transferNotAbovePrice);
 
 export const displayReturnSchema = z.object({
   productId: z.string().trim().min(1),
@@ -94,7 +84,8 @@ export const displaySettlementSchema = z.object({
         remaining: z.coerce.number().int().min(0, "Contagem não pode ser negativa"),
       })
     )
-    .min(1, "O expositor está vazio"),
+    // Vazio é válido: o expositor pode ter zerado só com vendas do PDV do portal.
+    .max(500),
   /** Vazio = fica "a receber". */
   paymentMethod: z.enum(SETTLEMENT_PAYMENT_METHODS).optional().or(z.literal("")),
   notes: optionalText,
@@ -121,3 +112,21 @@ export const restockItemsSchema = z.object({
     .min(1, "Escolha pelo menos um produto")
     .max(100),
 });
+
+// ---------------------------------------------------------------- Portal: PDV e administrativo
+
+export const PDV_PAYMENT_METHODS = ["PIX", "CASH", "DEBIT", "CREDIT"] as const;
+
+export const resellerSaleSchema = z.object({
+  displayId: z.string().trim().min(1, "Escolha o expositor"),
+  /** Gerado no navegador a cada carrinho — o mesmo envio repetido não vira duas vendas. */
+  clientRequestId: z.string().trim().min(8).max(64),
+  paymentMethod: z.enum(PDV_PAYMENT_METHODS, { message: "Escolha a forma de pagamento" }),
+  items: z
+    .array(z.object({ productId: z.string().min(1), quantity: z.coerce.number().int().min(1).max(999) }))
+    .min(1, "O carrinho está vazio")
+    .max(100),
+});
+export type ResellerSaleInput = z.input<typeof resellerSaleSchema>;
+
+export const pinSchema = z.string().trim().regex(/^[0-9]{4,6}$/,"O PIN deve ter de 4 a 6 números");

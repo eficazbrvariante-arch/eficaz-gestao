@@ -3,10 +3,10 @@ import { prisma } from "@/lib/prisma";
 import { normalizeUsername } from "@/lib/validations/customer-auth";
 import {
   listPricedProducts,
-  resolveDisplayCommissionRules,
   suggestedResellerPrice,
+  suggestedTransferPrice,
 } from "@/modules/displays/display-service";
-import { formatCommissionRule, resellerGeneralRule, resolveCommissionRule } from "@/modules/displays/commission";
+import { resolveTransferPrice, unitGain } from "@/modules/displays/transfer";
 import { revokeAllResellerSessions } from "./portal-session";
 
 /** Mesmo custo da senha de cliente da loja (`customer-service.ts`). */
@@ -15,9 +15,10 @@ const LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS_PER_USERNAME = 5;
 const MAX_ATTEMPTS_PER_IP = 20;
 
-function round2(value: number) {
-  return Math.round(value * 100) / 100;
-}
+/** PIN tem poucas combinações: custo menor, mas bloqueio depois de 5 erros. */
+const PIN_COST = 10;
+const MAX_PIN_ATTEMPTS = 5;
+const pinAttemptKey = (resellerId: string) => `pin:${resellerId}`;
 
 // ---------------------------------------------------------------- Acesso (lado da loja)
 
@@ -109,111 +110,94 @@ export async function changeResellerPassword(resellerId: string, currentPassword
   return { ok: true } as const;
 }
 
-// ---------------------------------------------------------------- Dados do portal
+// ---------------------------------------------------------------- PIN do administrativo
+
+/** Loja cria/troca o PIN (e zera os erros, se estava bloqueado). */
+export async function setResellerPin(tenantId: string, resellerId: string, pin: string) {
+  const reseller = await prisma.reseller.findFirst({ where: { id: resellerId, tenantId }, select: { id: true } });
+  if (!reseller) return { ok: false, error: "Revendedor não encontrado." } as const;
+  await prisma.reseller.update({
+    where: { id: reseller.id },
+    data: { portalPinHash: await bcrypt.hash(pin, PIN_COST) },
+  });
+  await prisma.resellerLoginAttempt.deleteMany({ where: { username: pinAttemptKey(reseller.id) } });
+  return { ok: true } as const;
+}
+
+/** Erros de PIN recentes (para bloquear depois de 5). */
+async function pinLocked(resellerId: string) {
+  const cutoff = new Date(Date.now() - LOGIN_ATTEMPT_WINDOW_MS);
+  const failures = await prisma.resellerLoginAttempt.count({
+    where: { username: pinAttemptKey(resellerId), createdAt: { gte: cutoff } },
+  });
+  return failures >= MAX_PIN_ATTEMPTS;
+}
+
+const LOCKED_MESSAGE = "Muitas tentativas erradas. Espere 15 minutos e tente de novo.";
+
+/** Confere o PIN no servidor. Erro conta para o bloqueio. */
+export async function verifyResellerPin(resellerId: string, pin: string) {
+  if (await pinLocked(resellerId)) return { ok: false, error: LOCKED_MESSAGE } as const;
+  const reseller = await prisma.reseller.findUnique({ where: { id: resellerId }, select: { portalPinHash: true } });
+  if (!reseller?.portalPinHash) return { ok: false, error: "Você ainda não criou o PIN." } as const;
+  if (!(await bcrypt.compare(pin, reseller.portalPinHash))) {
+    await prisma.resellerLoginAttempt.create({ data: { username: pinAttemptKey(resellerId), ipAddress: null } });
+    return {
+      ok: false,
+      error: "PIN incorreto. Depois de 5 erros, o administrativo fica bloqueado por 15 minutos.",
+    } as const;
+  }
+  return { ok: true } as const;
+}
 
 /**
- * Tudo que o representante vê no painel. Só o preço combinado com ele —
- * nunca custo nem preço da loja.
+ * Revendedor cria o primeiro PIN (confirmando com a senha do portal) ou troca
+ * (confirmando com o PIN atual).
  */
-const RESELLER_COMMISSION_SELECT = {
-  id: true,
-  commissionType: true,
-  commissionPercent: true,
-  commissionFixed: true,
-} as const;
-
-export async function getPortalOverview(tenantId: string, resellerId: string) {
-  const [reseller, displays, settlements, requests] = await Promise.all([
-    prisma.reseller.findFirst({ where: { id: resellerId, tenantId }, select: RESELLER_COMMISSION_SELECT }),
-    prisma.display.findMany({
-      where: { tenantId, resellerId, status: { not: "RETIRED" } },
-      include: {
-        items: {
-          where: { quantity: { gt: 0 } },
-          include: { product: { select: { name: true } } },
-          orderBy: { product: { name: "asc" } },
-        },
-      },
-      orderBy: { code: "asc" },
-    }),
-    prisma.displaySettlement.findMany({
-      where: { tenantId, resellerId },
-      orderBy: { createdAt: "desc" },
-      take: 30,
-      include: { display: { select: { code: true } } },
-    }),
-    prisma.restockRequest.findMany({
-      where: { tenantId, resellerId },
-      orderBy: { createdAt: "desc" },
-      take: 10,
-      include: { items: { include: { product: { select: { name: true } } } } },
-    }),
-  ]);
-
-  // Comissão que vale hoje para cada produto nos expositores dele (a mesma do acerto).
-  const commissionRules = await resolveDisplayCommissionRules(
-    tenantId,
-    reseller,
-    [...new Set(displays.flatMap((d) => d.items.map((i) => i.productId)))]
-  );
-  const displayRows = displays.map((d) => {
-    const items = d.items.map((i) => {
-      const rule = commissionRules.get(i.productId)?.rule;
-      return {
-        productId: i.productId,
-        name: i.product.name,
-        quantity: i.quantity,
-        unitPrice: Number(i.unitPrice),
-        commissionLabel: rule ? formatCommissionRule(rule) : "—",
-      };
-    });
-    return {
-      id: d.id,
-      code: d.code,
-      location: d.location,
-      items,
-      units: items.reduce((acc, i) => acc + i.quantity, 0),
-      value: round2(items.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0)),
-    };
+export async function changeResellerPinBySelf(
+  resellerId: string,
+  input: { password?: string; currentPin?: string; newPin: string }
+) {
+  const reseller = await prisma.reseller.findUnique({
+    where: { id: resellerId },
+    select: { portalPinHash: true, portalPasswordHash: true },
   });
-
-  const pending = settlements.filter((s) => !s.paidAt);
-  return {
-    displays: displayRows,
-    settlements: settlements.map((s) => ({
-      id: s.id,
-      createdAt: s.createdAt,
-      displayCode: s.display.code,
-      itemsSold: s.itemsSold,
-      netAmount: Number(s.netAmount),
-      paidAt: s.paidAt,
-      paymentMethod: s.paymentMethod,
-    })),
-    pendingAmount: round2(pending.reduce((acc, s) => acc + Number(s.netAmount), 0)),
-    requests: requests.map((r) => ({
-      id: r.id,
-      createdAt: r.createdAt,
-      status: r.status,
-      notes: r.notes,
-      items: r.items.map((i) => ({ name: i.product.name, quantity: i.quantity })),
-    })),
-  };
+  if (!reseller) return { ok: false, error: "Revendedor não encontrado." } as const;
+  if (reseller.portalPinHash) {
+    const check = await verifyResellerPin(resellerId, input.currentPin ?? "");
+    if (!check.ok) return check;
+  } else {
+    if (await pinLocked(resellerId)) return { ok: false, error: LOCKED_MESSAGE } as const;
+    if (!reseller.portalPasswordHash || !(await bcrypt.compare(input.password ?? "", reseller.portalPasswordHash))) {
+      await prisma.resellerLoginAttempt.create({ data: { username: pinAttemptKey(resellerId), ipAddress: null } });
+      return { ok: false, error: "Senha do portal incorreta." } as const;
+    }
+  }
+  await prisma.reseller.update({
+    where: { id: resellerId },
+    data: { portalPinHash: await bcrypt.hash(input.newPin, PIN_COST) },
+  });
+  return { ok: true } as const;
 }
+
+// ---------------------------------------------------------------- Catálogo para reposição
 
 export type PortalCatalogItem = {
   id: string;
   name: string;
+  /** Preço de venda ao consumidor combinado. */
   price: number;
-  /** Comissão do revendedor neste produto: "20%" ou "R$ 5,00/un.". */
-  commissionLabel: string;
+  /** Repasse à loja por unidade. */
+  transferPrice: number;
+  /** Ganho do revendedor por unidade. */
+  gain: number;
   imageUrl: string | null;
   available: boolean;
 };
 
-/** Catálogo com o preço que a loja cobra deste revendedor. */
+/** Catálogo da loja com preço de venda, repasse e ganho combinados com este revendedor. */
 export async function getPortalCatalog(tenantId: string, resellerId: string): Promise<PortalCatalogItem[]> {
-  const [reseller, priced, images] = await Promise.all([
-    prisma.reseller.findFirst({ where: { id: resellerId, tenantId }, select: RESELLER_COMMISSION_SELECT }),
+  const [priced, images] = await Promise.all([
     listPricedProducts(tenantId, { resellerId }),
     prisma.productImage.findMany({
       where: { product: { tenantId, active: true } },
@@ -223,24 +207,22 @@ export async function getPortalCatalog(tenantId: string, resellerId: string): Pr
   ]);
   const firstImage = new Map<string, string>();
   for (const img of images) if (!firstImage.has(img.productId)) firstImage.set(img.productId, img.url);
-  const generalRule = resellerGeneralRule(reseller);
 
   return priced
     .filter((p) => p.salePrice > 0)
-    .map((p) => ({
-      id: p.id,
-      name: p.name,
-      price: suggestedResellerPrice(p),
-      commissionLabel: formatCommissionRule(
-        resolveCommissionRule({
-          resellerProduct: p.resellerCommission,
-          defaultProduct: p.defaultCommission,
-          reseller: generalRule,
-        }).rule
-      ),
-      imageUrl: firstImage.get(p.id) ?? null,
-      available: p.stockQty > 0,
-    }));
+    .map((p) => {
+      const price = suggestedResellerPrice(p);
+      const transferPrice = resolveTransferPrice({ unitPrice: price, resellerTransfer: suggestedTransferPrice(p) });
+      return {
+        id: p.id,
+        name: p.name,
+        price,
+        transferPrice,
+        gain: unitGain(price, transferPrice),
+        imageUrl: firstImage.get(p.id) ?? null,
+        available: p.stockQty > 0,
+      };
+    });
 }
 
 export async function createRestockRequest(

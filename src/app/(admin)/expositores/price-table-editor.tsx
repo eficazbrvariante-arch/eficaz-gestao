@@ -5,13 +5,8 @@ import { useRouter } from "next/navigation";
 import { formatBRL } from "@/lib/format";
 import { clsx } from "@/lib/clsx";
 import { Input } from "@/components/ui/input";
-import { formatCommissionRule, type CommissionKind, type CommissionRule } from "@/modules/displays/commission";
-import {
-  setDefaultResellerCommissionAction,
-  setDefaultResellerPriceAction,
-  setResellerCommissionAction,
-  setResellerPriceAction,
-} from "./actions";
+import { gainMargin, parseMoneyInput, unitGain } from "@/modules/displays/transfer";
+import { setDefaultResellerPriceAction, setResellerPriceAction } from "./actions";
 
 export type PriceRow = {
   id: string;
@@ -21,40 +16,26 @@ export type PriceRow = {
   salePrice: number;
   stockQty: number;
   defaultPrice: number | null;
+  defaultTransfer: number | null;
   resellerPrice: number | null;
-  defaultCommission: CommissionRule | null;
-  resellerCommission: CommissionRule | null;
+  resellerTransfer: number | null;
 };
 
-function parsePrice(raw: string) {
-  const text = raw.trim();
-  // "1.234,56" / "19,90" no padrão brasileiro; "19.90" também aceito.
-  const normalized = text.includes(",") ? text.replace(/\./g, "").replace(",", ".") : text;
-  const value = Number(normalized);
-  return Number.isFinite(value) && value > 0 ? Math.round(value * 100) / 100 : null;
-}
-
-function marginLabel(price: number, cost: number | null) {
-  if (cost === null || cost <= 0 || price <= 0) return null;
-  return Math.round(((price - cost) / price) * 1000) / 10;
-}
+const toText = (value: number | null) => (value !== null ? value.toFixed(2).replace(".", ",") : "");
 
 /**
- * Tabela de preço de revenda editável linha a linha. Sem `resellerId`, edita
- * o preço PADRÃO de revendedor; com `resellerId`, o preço combinado com
- * aquele revendedor (que vence o padrão na carga do expositor).
+ * Tabela de revenda editável linha a linha: preço de venda ao consumidor e
+ * repasse à loja. Sem `resellerId`, edita o PADRÃO; com `resellerId`, os
+ * valores combinados com aquele revendedor (vencem o padrão na carga).
  */
 export function PriceTableEditor({
   rows,
   resellerId,
   resellerName,
-  generalCommission,
 }: {
   rows: PriceRow[];
   resellerId?: string;
   resellerName?: string;
-  /** Comissão geral do revendedor (só na ficha dele) — vale quando o produto não tem a sua. */
-  generalCommission?: CommissionRule;
 }) {
   const [query, setQuery] = useState("");
   const [onlyPriced, setOnlyPriced] = useState(false);
@@ -64,7 +45,11 @@ export function PriceTableEditor({
     const q = query.trim().toLowerCase();
     return rows.filter((r) => {
       if (q && !r.name.toLowerCase().includes(q)) return false;
-      if (onlyPriced) return resellerId ? r.resellerPrice !== null : r.defaultPrice !== null;
+      if (onlyPriced) {
+        return resellerId
+          ? r.resellerPrice !== null || r.resellerTransfer !== null
+          : r.defaultPrice !== null || r.defaultTransfer !== null;
+      }
       return true;
     });
   }, [rows, query, onlyPriced, resellerId]);
@@ -80,7 +65,9 @@ export function PriceTableEditor({
         />
         <label className="flex items-center gap-2 text-sm text-text-secondary">
           <input type="checkbox" checked={onlyPriced} onChange={(e) => setOnlyPriced(e.target.checked)} />
-          {resellerId ? `Só os que têm preço próprio para ${resellerName ?? "este revendedor"}` : "Só os que já têm preço padrão"}
+          {resellerId
+            ? `Só os que têm valor próprio para ${resellerName ?? "este revendedor"}`
+            : "Só os que já têm valor padrão"}
         </label>
         <span className="text-xs text-text-muted">{filtered.length} produto(s)</span>
       </div>
@@ -92,24 +79,16 @@ export function PriceTableEditor({
               <th className="px-3 py-2 font-medium">Produto</th>
               {showCost && <th className="px-3 py-2 text-right font-medium">Custo</th>}
               <th className="px-3 py-2 text-right font-medium">Loja</th>
-              <th className="px-3 py-2 text-right font-medium">{resellerId ? "Padrão revend." : "Preço padrão revendedor"}</th>
-              {resellerId && <th className="px-3 py-2 text-right font-medium">Preço deste revendedor</th>}
-              {showCost && <th className="px-3 py-2 text-right font-medium">Margem</th>}
+              {resellerId && <th className="px-3 py-2 text-right font-medium">Padrão (venda / repasse)</th>}
+              <th className="px-3 py-2 text-right font-medium">Preço de venda</th>
+              <th className="px-3 py-2 text-right font-medium">Repasse à loja</th>
+              <th className="px-3 py-2 text-right font-medium">Ganho do revendedor</th>
               <th className="px-3 py-2" />
-              <th className="px-3 py-2 font-medium">
-                {resellerId ? "Comissão deste revendedor" : "Comissão padrão"}
-              </th>
             </tr>
           </thead>
           <tbody>
             {filtered.slice(0, 300).map((row) => (
-              <PriceTableRow
-                key={row.id}
-                row={row}
-                resellerId={resellerId}
-                showCost={showCost}
-                generalCommission={generalCommission}
-              />
+              <PriceTableRow key={row.id} row={row} resellerId={resellerId} showCost={showCost} />
             ))}
             {filtered.length === 0 && (
               <tr>
@@ -128,43 +107,52 @@ export function PriceTableEditor({
   );
 }
 
-function PriceTableRow({
-  row,
-  resellerId,
-  showCost,
-  generalCommission,
-}: {
-  row: PriceRow;
-  resellerId?: string;
-  showCost: boolean;
-  generalCommission?: CommissionRule;
-}) {
+function PriceTableRow({ row, resellerId, showCost }: { row: PriceRow; resellerId?: string; showCost: boolean }) {
   const router = useRouter();
-  const current = resellerId ? row.resellerPrice : row.defaultPrice;
-  const [value, setValue] = useState(current !== null ? current.toFixed(2).replace(".", ",") : "");
+  const currentPrice = resellerId ? row.resellerPrice : row.defaultPrice;
+  const currentTransfer = resellerId ? row.resellerTransfer : row.defaultTransfer;
+  const [price, setPrice] = useState(toText(currentPrice));
+  const [transfer, setTransfer] = useState(toText(currentTransfer));
   const [message, setMessage] = useState<{ error?: string; success?: string }>({});
   const [isPending, startTransition] = useTransition();
 
-  const typed = parsePrice(value);
-  // O que vale de fato na carga, se salvar o que está digitado.
-  const effective = typed ?? (resellerId ? row.defaultPrice ?? row.salePrice : row.salePrice);
-  const margin = marginLabel(effective, row.costPrice);
-  const dirty = value.trim() === "" ? current !== null : typed !== null && typed !== current;
+  const typedPrice = parseMoneyInput(price);
+  const typedTransfer = parseMoneyInput(transfer);
+  const priceInvalid = price.trim() !== "" && (typedPrice === null || typedPrice <= 0);
+  const transferInvalid = transfer.trim() !== "" && typedTransfer === null;
 
-  function save(price: number | null) {
+  // O que vale de fato se salvar o que está digitado (em branco = o de cima).
+  const fallbackPrice = resellerId ? (row.defaultPrice ?? row.salePrice) : row.salePrice;
+  const fallbackTransfer = resellerId ? row.defaultTransfer : null;
+  const effectivePrice = typedPrice ?? fallbackPrice;
+  const effectiveTransfer = typedTransfer ?? fallbackTransfer;
+  const overPrice = effectiveTransfer !== null && effectiveTransfer > effectivePrice;
+
+  const nextPrice = price.trim() === "" ? null : typedPrice;
+  const nextTransfer = transfer.trim() === "" ? null : typedTransfer;
+  const dirty = nextPrice !== currentPrice || nextTransfer !== currentTransfer;
+  const hasAny = currentPrice !== null || currentTransfer !== null;
+
+  function save(fields: { price: number | null; transferPrice: number | null }) {
     setMessage({});
     startTransition(async () => {
-      const input = { productId: row.id, price };
+      const input = { productId: row.id, ...fields };
       const result = resellerId
         ? await setResellerPriceAction(resellerId, input)
         : await setDefaultResellerPriceAction(input);
       setMessage(result);
       if (result.success) {
-        if (price === null) setValue("");
+        setPrice(toText(fields.price));
+        setTransfer(toText(fields.transferPrice));
         router.refresh();
       }
     });
   }
+
+  const canSave = dirty && !isPending && !priceInvalid && !transferInvalid && !overPrice;
+  const onEnter = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && canSave) save({ price: nextPrice, transferPrice: nextTransfer });
+  };
 
   return (
     <tr className="border-b border-border last:border-0">
@@ -178,49 +166,63 @@ function PriceTableRow({
         </td>
       )}
       <td className="px-3 py-2 text-right text-text-secondary">{formatBRL(row.salePrice)}</td>
-      {resellerId ? (
+      {resellerId && (
         <td className="px-3 py-2 text-right text-text-secondary">
-          {row.defaultPrice !== null ? formatBRL(row.defaultPrice) : "—"}
+          {row.defaultPrice !== null ? formatBRL(row.defaultPrice) : "—"} /{" "}
+          {row.defaultTransfer !== null ? formatBRL(row.defaultTransfer) : "—"}
         </td>
-      ) : null}
+      )}
       <td className="px-3 py-2 text-right">
         <Input
           inputMode="decimal"
-          value={value}
-          placeholder={formatBRL(resellerId ? row.defaultPrice ?? row.salePrice : row.salePrice)}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && dirty) save(typed);
-          }}
-          className={clsx("ml-auto w-28 text-right", value && typed === null && "border-danger")}
-          aria-label={`Preço de ${row.name}`}
+          value={price}
+          placeholder={formatBRL(fallbackPrice)}
+          onChange={(e) => setPrice(e.target.value)}
+          onKeyDown={onEnter}
+          className={clsx("ml-auto w-28 text-right", priceInvalid && "border-danger")}
+          aria-label={`Preço de venda de ${row.name}`}
         />
       </td>
-      {showCost && (
-        <td
-          className={clsx(
-            "px-3 py-2 text-right",
-            margin === null ? "text-text-muted" : margin < 0 ? "text-danger" : "text-success"
-          )}
-        >
-          {margin === null ? "—" : `${margin.toLocaleString("pt-BR")}%`}
-        </td>
-      )}
+      <td className="px-3 py-2 text-right">
+        <Input
+          inputMode="decimal"
+          value={transfer}
+          placeholder={fallbackTransfer !== null ? formatBRL(fallbackTransfer) : "—"}
+          onChange={(e) => setTransfer(e.target.value)}
+          onKeyDown={onEnter}
+          className={clsx("ml-auto w-28 text-right", (transferInvalid || overPrice) && "border-danger")}
+          aria-label={`Repasse de ${row.name}`}
+        />
+      </td>
+      <td className="px-3 py-2 text-right">
+        {effectiveTransfer === null ? (
+          <span className="text-xs text-text-muted">defina o repasse</span>
+        ) : overPrice ? (
+          <span className="text-xs text-danger">repasse maior que a venda</span>
+        ) : (
+          <span className="font-medium text-success">
+            {formatBRL(unitGain(effectivePrice, effectiveTransfer))}
+            <span className="block text-xs font-normal">
+              {gainMargin(effectivePrice, effectiveTransfer).toLocaleString("pt-BR")}%
+            </span>
+          </span>
+        )}
+      </td>
       <td className="whitespace-nowrap px-3 py-2 text-right">
         <button
           type="button"
-          disabled={!dirty || isPending || (value.trim() !== "" && typed === null)}
-          onClick={() => save(value.trim() === "" ? null : typed)}
+          disabled={!canSave}
+          onClick={() => save({ price: nextPrice, transferPrice: nextTransfer })}
           className="text-sm font-medium text-brand hover:underline disabled:text-text-muted disabled:no-underline"
         >
           {isPending ? "..." : "Salvar"}
         </button>
-        {current !== null && !isPending && (
+        {hasAny && !isPending && (
           <button
             type="button"
-            onClick={() => save(null)}
+            onClick={() => save({ price: null, transferPrice: null })}
             className="ml-3 text-sm text-text-secondary hover:underline"
-            title={resellerId ? "Volta a valer o preço padrão" : "Volta a valer o preço da loja"}
+            title={resellerId ? "Volta a valer o padrão" : "Volta a valer o preço da loja"}
           >
             Limpar
           </button>
@@ -228,106 +230,6 @@ function PriceTableRow({
         {message.error && <span className="block text-xs text-danger">{message.error}</span>}
         {message.success && <span className="block text-xs text-success">Salvo</span>}
       </td>
-      <td className="whitespace-nowrap px-3 py-2">
-        <CommissionCell row={row} resellerId={resellerId} generalCommission={generalCommission} />
-      </td>
     </tr>
-  );
-}
-
-/**
- * Comissão do produto: % do valor vendido ou R$ fixo por unidade. Vazio =
- * vale a regra de cima (padrão do produto → geral do revendedor).
- */
-function CommissionCell({
-  row,
-  resellerId,
-  generalCommission,
-}: {
-  row: PriceRow;
-  resellerId?: string;
-  generalCommission?: CommissionRule;
-}) {
-  const router = useRouter();
-  const current = resellerId ? row.resellerCommission : row.defaultCommission;
-  const [type, setType] = useState<CommissionKind>(current?.type ?? "PERCENT");
-  const [value, setValue] = useState(current ? current.value.toFixed(2).replace(".", ",") : "");
-  const [message, setMessage] = useState<{ error?: string; success?: string }>({});
-  const [isPending, startTransition] = useTransition();
-
-  const typed = parsePrice(value);
-  const invalid = value.trim() !== "" && (typed === null || (type === "PERCENT" && typed > 100));
-  const dirty =
-    value.trim() === ""
-      ? current !== null
-      : typed !== null && (current === null || typed !== current.value || type !== current.type);
-
-  // O que vale hoje quando este campo fica vazio.
-  const fallback = resellerId
-    ? row.defaultCommission
-      ? `padrão: ${formatCommissionRule(row.defaultCommission)}`
-      : generalCommission
-        ? `geral: ${formatCommissionRule(generalCommission)}`
-        : null
-    : "geral do revendedor";
-
-  function save(rule: CommissionRule | null) {
-    setMessage({});
-    startTransition(async () => {
-      const input = { productId: row.id, rule };
-      const result = resellerId
-        ? await setResellerCommissionAction(resellerId, input)
-        : await setDefaultResellerCommissionAction(input);
-      setMessage(result);
-      if (result.success) {
-        if (rule === null) setValue("");
-        router.refresh();
-      }
-    });
-  }
-
-  return (
-    <div className="flex items-center gap-2">
-      <select
-        value={type}
-        onChange={(e) => setType(e.target.value as CommissionKind)}
-        className="rounded-md border border-border bg-surface px-2 py-2 text-sm text-foreground"
-        aria-label={`Tipo de comissão de ${row.name}`}
-      >
-        <option value="PERCENT">%</option>
-        <option value="FIXED">R$/un.</option>
-      </select>
-      <Input
-        inputMode="decimal"
-        value={value}
-        placeholder={fallback ?? "—"}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && dirty && !invalid && typed !== null) save({ type, value: typed });
-        }}
-        className={clsx("w-36 text-right", invalid && "border-danger")}
-        aria-label={`Comissão de ${row.name}`}
-      />
-      <button
-        type="button"
-        disabled={!dirty || isPending || invalid}
-        onClick={() => save(value.trim() === "" || typed === null ? null : { type, value: typed })}
-        className="text-sm font-medium text-brand hover:underline disabled:text-text-muted disabled:no-underline"
-      >
-        {isPending ? "..." : "Salvar"}
-      </button>
-      {current !== null && !isPending && (
-        <button
-          type="button"
-          onClick={() => save(null)}
-          className="text-sm text-text-secondary hover:underline"
-          title={resellerId ? "Volta a valer a comissão padrão do produto ou a geral do revendedor" : "Volta a valer a comissão geral de cada revendedor"}
-        >
-          Limpar
-        </button>
-      )}
-      {message.error && <span className="text-xs text-danger">{message.error}</span>}
-      {message.success && <span className="text-xs text-success">Salvo</span>}
-    </div>
   );
 }

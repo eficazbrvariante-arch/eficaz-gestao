@@ -8,7 +8,7 @@ import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { FormBanner } from "@/components/ui/form-banner";
 import type { PortalCatalogItem } from "@/modules/reseller-portal/portal-service";
-import { createRestockRequestAction } from "../../actions";
+import { createRestockRequestAction } from "../../../actions";
 
 export function CatalogCart({
   catalog,
@@ -69,7 +69,7 @@ export function CatalogCart({
           {filtered.map((p) => {
             const qty = cart[p.id] ?? 0;
             return (
-              <div key={p.id} className="flex flex-col rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+              <div key={p.id} className="flex flex-col rounded-2xl border border-neutral-200 bg-white p-3 shadow-sm">
                 <div className="mb-2 flex aspect-square items-center justify-center overflow-hidden rounded-lg bg-slate-100">
                   {p.imageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -79,8 +79,9 @@ export function CatalogCart({
                   )}
                 </div>
                 <p className="line-clamp-2 flex-1 text-sm text-slate-900">{p.name}</p>
-                <p className="mt-1 font-semibold text-emerald-700">{formatBRL(p.price)}</p>
-                <p className="text-xs text-slate-500">Sua comissão: {p.commissionLabel}</p>
+                <p className="mt-1 font-semibold text-neutral-900">{formatBRL(p.price)}</p>
+                <p className="text-xs text-slate-500">Repasse {formatBRL(p.transferPrice)}</p>
+                <p className="text-xs font-semibold text-green-700">Seu ganho {formatBRL(p.gain)}</p>
                 {!p.available && <p className="text-xs text-amber-600">Sem estoque na loja agora</p>}
                 <div className="mt-2 flex items-center gap-2">
                   <button
@@ -96,7 +97,7 @@ export function CatalogCart({
                   <button
                     type="button"
                     onClick={() => setQty(p.id, qty + 1)}
-                    className="h-8 w-8 rounded-md bg-emerald-600 text-white hover:bg-emerald-700"
+                    className="h-8 w-8 rounded-md bg-green-600 text-white hover:bg-green-700"
                     aria-label={`Aumentar ${p.name}`}
                   >
                     +

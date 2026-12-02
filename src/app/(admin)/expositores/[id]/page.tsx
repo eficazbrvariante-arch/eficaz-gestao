@@ -4,8 +4,8 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
-import { listPricedProducts, resolveDisplayCommissionRules } from "@/modules/displays/display-service";
-import { formatCommissionRule, resellerGeneralRule } from "@/modules/displays/commission";
+import { getPendingPdvSales, listPricedProducts, resolveItemTransfers } from "@/modules/displays/display-service";
+import { unitGain } from "@/modules/displays/transfer";
 import { formatBRL, formatDate, formatDateTime } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardTitle } from "@/components/ui/card";
@@ -69,21 +69,27 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
         }),
       ]);
 
-  const commissionRules = await resolveDisplayCommissionRules(
-    user.tenantId,
-    display.reseller,
-    display.items.map((i) => i.productId)
-  );
+  const [transfers, pendingPdv, pdvSales] = await Promise.all([
+    resolveItemTransfers(prisma, user.tenantId, display.resellerId, display.items),
+    getPendingPdvSales(user.tenantId, display.id),
+    prisma.resellerSale.findMany({
+      where: { tenantId: user.tenantId, displayId: display.id },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+      include: { items: { select: { name: true, quantity: true } } },
+    }),
+  ]);
   const items = display.items.map((i) => ({
     productId: i.productId,
     name: i.product.name,
     quantity: i.quantity,
     unitPrice: Number(i.unitPrice),
-    commission: commissionRules.get(i.productId)?.rule ?? { type: "PERCENT" as const, value: 0 },
+    transferPrice: transfers.get(i.productId) ?? Number(i.unitPrice),
+    /** Sem repasse gravado no item nem em tabela: vale o preço inteiro (ganho zero). */
+    transferMissing: i.transferPrice === null && transfers.get(i.productId) === Number(i.unitPrice),
   }));
   const units = items.reduce((acc, i) => acc + i.quantity, 0);
   const value = items.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0);
-  const generalCommission = resellerGeneralRule(display.reseller);
 
   // Mesmo link do card "Portal do Representante" na ficha do revendedor.
   const headerList = await headers();
@@ -112,7 +118,7 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
         }
         description={
           display.reseller
-            ? `${display.reseller.name}${display.installedAt ? ` · instalado em ${formatDate(display.installedAt)}` : ""} · comissão ${formatCommissionRule(generalCommission)}${commissionRules.size > 0 && [...commissionRules.values()].some((r) => r.source !== "RESELLER") ? " (alguns produtos têm comissão própria)" : ""}`
+            ? `${display.reseller.name}${display.installedAt ? ` · instalado em ${formatDate(display.installedAt)}` : ""}`
             : "Ainda na loja — escolha o ponto em “Dados do expositor”."
         }
         actions={
@@ -142,7 +148,9 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                   <tr>
                     <th className="py-2 pr-2 font-medium">Produto</th>
                     <th className="py-2 pr-2 text-right font-medium">Qtd.</th>
-                    <th className="py-2 pr-2 text-right font-medium">Preço</th>
+                    <th className="py-2 pr-2 text-right font-medium">Venda</th>
+                    <th className="py-2 pr-2 text-right font-medium">Repasse</th>
+                    <th className="py-2 pr-2 text-right font-medium">Ganho rev.</th>
                     <th className="py-2 pr-2 text-right font-medium">Total</th>
                     <th className="py-2" />
                   </tr>
@@ -153,6 +161,18 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                       <td className="py-2 pr-2 text-foreground">{i.name}</td>
                       <td className="py-2 pr-2 text-right text-text-secondary">{i.quantity}</td>
                       <td className="py-2 pr-2 text-right text-text-secondary">{formatBRL(i.unitPrice)}</td>
+                      <td className="py-2 pr-2 text-right text-text-secondary">
+                        {i.transferMissing ? (
+                          <span className="text-xs text-warning" title="Sem repasse definido: o ganho do revendedor fica zero. Use Editar.">
+                            não definido
+                          </span>
+                        ) : (
+                          formatBRL(i.transferPrice)
+                        )}
+                      </td>
+                      <td className="py-2 pr-2 text-right text-success">
+                        {formatBRL(unitGain(i.unitPrice, i.transferPrice))}
+                      </td>
                       <td className="py-2 pr-2 text-right text-foreground">
                         {formatBRL(i.quantity * i.unitPrice)}
                       </td>
@@ -164,6 +184,7 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                               productId={i.productId}
                               productName={i.name}
                               unitPrice={i.unitPrice}
+                              transferPrice={i.transferMissing ? null : i.transferPrice}
                               resellerName={display.reseller?.name ?? null}
                             />
                             <ReturnItemButton displayId={display.id} productId={i.productId} max={i.quantity} />
@@ -180,9 +201,39 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
           {!retired && (
             <Card>
               <CardTitle>Visita / acerto</CardTitle>
-              <SettlementForm displayId={display.id} items={items} />
+              <SettlementForm displayId={display.id} items={items} pendingPdv={pendingPdv} />
             </Card>
           )}
+
+          <Card>
+            <CardTitle>Vendas no PDV do portal</CardTitle>
+            {pdvSales.length === 0 ? (
+              <p className="text-sm text-text-muted">
+                Nenhuma venda registrada pelo revendedor no portal ainda.
+              </p>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {pdvSales.map((s) => (
+                  <li key={s.id} className="flex flex-wrap justify-between gap-2">
+                    <span className={s.status === "CANCELED" ? "text-text-muted line-through" : "text-text-secondary"}>
+                      nº {s.number} · {s.items.map((i) => `${i.quantity}x ${i.name}`).join(", ")}
+                    </span>
+                    <span className="shrink-0 text-xs text-text-muted">
+                      {formatDateTime(s.createdAt)} · {formatBRL(Number(s.total))} · repasse{" "}
+                      {formatBRL(Number(s.transferTotal))}{" "}
+                      {s.status === "CANCELED" ? (
+                        <Badge variant="neutral">Cancelada</Badge>
+                      ) : s.settlementId ? (
+                        <Badge variant="success">Acertada</Badge>
+                      ) : (
+                        <Badge variant="warning">Próximo acerto</Badge>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
 
           <Card>
             <CardTitle>Acertos</CardTitle>
@@ -196,8 +247,8 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                       <th className="py-2 pr-2 font-medium">Data</th>
                       <th className="py-2 pr-2 text-right font-medium">Un.</th>
                       <th className="py-2 pr-2 text-right font-medium">Bruto</th>
-                      <th className="py-2 pr-2 text-right font-medium">Comissão</th>
-                      <th className="py-2 pr-2 text-right font-medium">Líquido</th>
+                      <th className="py-2 pr-2 text-right font-medium">Ganho rev.</th>
+                      <th className="py-2 pr-2 text-right font-medium">Repasse</th>
                       <th className="py-2 text-right font-medium">Recebimento</th>
                     </tr>
                   </thead>
@@ -208,7 +259,12 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                           {formatDateTime(s.createdAt)}
                           <span className="block text-xs text-text-muted">{s.user.name}</span>
                         </td>
-                        <td className="py-2 pr-2 text-right text-text-secondary">{s.itemsSold}</td>
+                        <td className="py-2 pr-2 text-right text-text-secondary">
+                          {s.itemsSold}
+                          {s.unregisteredItems > 0 && (
+                            <span className="block text-xs text-warning">{s.unregisteredItems} sem registro</span>
+                          )}
+                        </td>
                         <td className="py-2 pr-2 text-right text-text-secondary">
                           {formatBRL(Number(s.grossAmount))}
                         </td>

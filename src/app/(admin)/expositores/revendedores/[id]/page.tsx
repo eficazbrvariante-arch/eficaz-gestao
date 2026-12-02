@@ -14,7 +14,7 @@ import { PortalAccessForm } from "../../portal-access-form";
 import { RestockRequestList } from "../../restock-request-list";
 import { NoDisplayPermission } from "../../no-permission";
 import { PriceTableEditor } from "../../price-table-editor";
-import { formatCommissionRule, resellerGeneralRule } from "@/modules/displays/commission";
+import { PortalPinForm } from "../../portal-pin-form";
 import { ResellerForm } from "../../reseller-form";
 import { DISPLAY_STATUS_BADGE, DISPLAY_STATUS_LABELS, PAYMENT_LABELS } from "../../labels";
 
@@ -38,7 +38,7 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
 
   const showCost = canViewProductCost(user.role);
   const products = await listPricedProducts(user.tenantId, { resellerId: reseller.id });
-  const customPrices = products.filter((p) => p.resellerPrice !== null).length;
+  const customPrices = products.filter((p) => p.resellerPrice !== null || p.resellerTransfer !== null).length;
   const requests = await listRestockRequests(user.tenantId, { resellerId: reseller.id });
 
   const headerList = await headers();
@@ -79,9 +79,6 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
               email: reseller.email ?? "",
               addressStreet: reseller.addressStreet ?? "",
               addressCity: reseller.addressCity ?? "",
-              commissionType: reseller.commissionType,
-              commissionPercent: Number(reseller.commissionPercent),
-              commissionFixed: Number(reseller.commissionFixed),
               status: reseller.status,
               notes: reseller.notes ?? "",
             }}
@@ -103,6 +100,11 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
                 lastLoginAt: reseller.portalLastLoginAt ? formatDateTime(reseller.portalLastLoginAt) : null,
               }}
             />
+          </Card>
+
+          <Card>
+            <CardTitle>PIN do administrativo do portal</CardTitle>
+            <PortalPinForm resellerId={reseller.id} hasPin={!!reseller.portalPinHash} />
           </Card>
 
           <Card>
@@ -161,17 +163,15 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
       </div>
 
       <Card className="mt-6">
-        <CardTitle>Preços e comissões para {reseller.name} · {customPrices} produto(s) com preço próprio</CardTitle>
+        <CardTitle>Preço de venda e repasse para {reseller.name} · {customPrices} produto(s) com valor próprio</CardTitle>
         <p className="mb-3 text-sm text-text-muted">
-          O preço daqui vale no lugar do padrão de revendedor nas cargas dos expositores deste ponto. Deixe em branco
-          para seguir o padrão (ou o preço da loja, se não houver padrão). A comissão de cada produto pode ser em
-          % ou R$ fixo por unidade; em branco, vale a comissão padrão do produto ou, sem ela, a geral do revendedor
-          ({formatCommissionRule(resellerGeneralRule(reseller))}).
+          Preço de venda ao consumidor e repasse à loja combinados com este revendedor — valem no lugar do padrão nas
+          cargas dos expositores deste ponto. Em branco, segue o padrão. O ganho do revendedor é a diferença entre os
+          dois.
         </p>
         <PriceTableEditor
           resellerId={reseller.id}
           resellerName={reseller.name}
-          generalCommission={resellerGeneralRule(reseller)}
           rows={products.map((p) => ({ ...p, costPrice: showCost ? p.costPrice : null }))}
         />
       </Card>
