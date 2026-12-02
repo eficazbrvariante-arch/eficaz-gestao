@@ -104,7 +104,7 @@ export function SearchableSelect({
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
         className={clsx(
-          "w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500",
+          "w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-text-muted focus:border-border-active focus:outline-none focus:ring-1 focus:ring-border-active",
           selected && !open && "pr-8"
         )}
       />
@@ -115,7 +115,7 @@ export function SearchableSelect({
           onMouseDown={(e) => e.preventDefault()}
           onClick={handleClear}
           aria-label="Limpar seleção"
-          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+          className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-foreground"
         >
           ×
         </button>
@@ -125,10 +125,10 @@ export function SearchableSelect({
         <ul
           id={listboxId}
           role="listbox"
-          className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg"
+          className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-surface-elevated py-1 text-foreground shadow-lg"
         >
           {filtered.length === 0 && (
-            <li className="px-3 py-2 text-sm text-slate-400">{emptyLabel}</li>
+            <li className="px-3 py-2 text-sm text-text-muted">{emptyLabel}</li>
           )}
           {filtered.map((option, index) => (
             <li key={option.value} role="option" aria-selected={option.value === value}>
@@ -137,9 +137,9 @@ export function SearchableSelect({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => handleSelect(option)}
                 className={clsx(
-                  "block w-full px-3 py-2 text-left text-sm",
-                  index === highlighted ? "bg-slate-100" : "hover:bg-slate-50",
-                  option.value === value && "font-medium text-slate-900"
+                  "block w-full px-3 py-2 text-left text-sm text-foreground",
+                  index === highlighted ? "bg-surface-hover" : "hover:bg-surface-hover",
+                  option.value === value && "font-medium"
                 )}
               >
                 {option.label}
