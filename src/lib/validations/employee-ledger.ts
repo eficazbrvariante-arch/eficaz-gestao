@@ -66,13 +66,6 @@ export const createSelfServiceLedgerEntrySchema = z.object({
 });
 export type CreateSelfServiceLedgerEntryInput = z.infer<typeof createSelfServiceLedgerEntrySchema>;
 
-export const confirmEmployeeLedgerEntrySchema = z.object({
-  entryId: z.string().trim().min(1),
-  userId: z.string().trim().min(1),
-  selfieUrl: z.string().trim().url("Selfie obrigatória"),
-});
-export type ConfirmEmployeeLedgerEntryInput = z.infer<typeof confirmEmployeeLedgerEntrySchema>;
-
 export const setHourlyRateSchema = z.object({
   userId: z.string().trim().min(1),
   hourlyRate: z.coerce.number().min(0, "Informe um valor válido"),

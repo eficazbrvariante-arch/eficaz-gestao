@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { requireUser, getCurrentUser } from "@/lib/session";
 import { canCorrectAttendance, canWaiveAttendanceSelfie } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
-import { formatBRL, todayRange } from "@/lib/format";
+import { todayRange } from "@/lib/format";
 import { recordAudit } from "@/modules/audit/audit-service";
 import {
   addMissingAttendanceEntry,
@@ -15,11 +15,6 @@ import {
   punchAttendance,
   type EffectiveAttendanceEntry,
 } from "@/modules/attendance/attendance-service";
-import {
-  confirmEmployeeLedgerEntryBySelfie,
-  listPendingLedgerEntriesForEmployee,
-  type PendingLedgerEntry,
-} from "@/modules/employees/employee-ledger-service";
 import type { AttendanceEntryType } from "@/generated/prisma/enums";
 import {
   addMissingAttendanceEntrySchema,
@@ -29,10 +24,6 @@ import {
   type CorrectAttendanceEntryInput,
   type PunchAttendanceInput,
 } from "@/lib/validations/attendance";
-import {
-  confirmEmployeeLedgerEntrySchema,
-  type ConfirmEmployeeLedgerEntryInput,
-} from "@/lib/validations/employee-ledger";
 
 /**
  * Confere que `userId` é um colaborador ativo do mesmo tenant de quem está
@@ -199,60 +190,9 @@ export async function addMissingAttendanceEntryAction(input: AddMissingAttendanc
   return { ok: true as const };
 }
 
-/** Lançamentos pendentes do colaborador selecionado — pra confirmar recebimento com selfie no Ponto. */
-export async function getPendingLedgerEntriesAction(
-  userId: string
-): Promise<PendingLedgerEntry[] | { error: string }> {
-  const user = await requireUser();
-
-  const employee = await requireActiveTenantEmployee(user.tenantId, userId);
-  if (!employee) {
-    return { error: "Selecione um colaborador válido." };
-  }
-
-  return listPendingLedgerEntriesForEmployee(user.tenantId, userId);
-}
-
-export async function confirmEmployeeLedgerEntryAction(input: ConfirmEmployeeLedgerEntryInput) {
-  const user = await requireUser();
-
-  const parsed = confirmEmployeeLedgerEntrySchema.safeParse(input);
-  if (!parsed.success) {
-    return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
-  }
-
-  const employee = await requireActiveTenantEmployee(user.tenantId, parsed.data.userId);
-  if (!employee) {
-    return { error: "Selecione um colaborador válido." };
-  }
-
-  const result = await confirmEmployeeLedgerEntryBySelfie(
-    user.tenantId,
-    parsed.data.userId,
-    parsed.data.entryId,
-    parsed.data.selfieUrl
-  );
-  if (!result.ok) return { error: result.error };
-
-  await recordAudit({
-    tenantId: user.tenantId,
-    userId: user.id,
-    userName: user.name,
-    action: "employee_ledger.confirm_paid",
-    entity: "EmployeeLedgerEntry",
-    entityId: result.id,
-    description: `${employee.name} confirmou o recebimento de um pagamento com selfie no Ponto.${
-      result.deducted > 0
-        ? ` ${formatBRL(result.deducted)} de adiantamento/mercadoria descontado(s) automaticamente.`
-        : ""
-    }`,
-  });
-
-  revalidatePath("/colaboradores");
-  revalidatePath(`/colaboradores/${parsed.data.userId}/horas`);
-
-  return { ok: true as const, deducted: result.deducted };
-}
+// Pagamentos do colaborador NÃO aparecem no Ponto: a tela é compartilhada no
+// caixa, e um colaborador não pode ver quanto o outro recebe. Confirmar e
+// marcar como pago fica só em Colaboradores (Admin/Gerente).
 
 export type ActiveEmployeeOption = { id: string; name: string; role: string };
 
