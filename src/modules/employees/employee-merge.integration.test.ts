@@ -112,7 +112,10 @@ describe("mergeEmployees", () => {
     // Campo novo apontando para User: decidir se a unificação copia, passa ou deixa onde está.
     const schema = readFileSync("prisma/schema.prisma", "utf8");
     const relations = schema.match(/^\s+\w+\s+User\??\s+@relation\(/gm) ?? [];
-    expect(relations).toHaveLength(43);
+    // 43 → 46 (Expositores): DisplayMovement.user, DisplaySettlement.user e
+    // RestockRequest.handledBy registram quem operou — ficam no cadastro antigo,
+    // como as movimentações de caixa (a unificação não apaga o cadastro).
+    expect(relations).toHaveLength(46);
   });
 
   it("copia ponto e lançamentos e deixa os dados dos cadastros antigos iguais", async () => {
