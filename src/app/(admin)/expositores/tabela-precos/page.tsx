@@ -18,7 +18,7 @@ export default async function TabelaPrecosPage() {
     <div>
       <PageHeader
         title="Tabela de preço dos revendedores"
-        description="Preço padrão cobrado dos revendedores por produto. Cada revendedor pode ter um preço próprio, que vale no lugar deste. Sem preço aqui, vale o preço da loja."
+        description="Preço e comissão padrão dos revendedores por produto. Cada revendedor pode ter preço e comissão próprios, que valem no lugar destes. Sem preço aqui, vale o preço da loja; sem comissão aqui, vale a comissão geral do cadastro de cada revendedor. A comissão pode ser em % do valor vendido ou R$ fixo por unidade."
         actions={
           <Link
             href="/expositores"

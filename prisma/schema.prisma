@@ -187,6 +187,8 @@ model Tenant {
   displaySettlements             DisplaySettlement[]
   resellerDefaultPrices          ResellerDefaultPrice[]
   resellerProductPrices          ResellerProductPrice[]
+  resellerDefaultCommissions     ResellerDefaultCommission[]
+  resellerProductCommissions     ResellerProductCommission[]
   restockRequests                RestockRequest[]
 
   // Central de Atendimento WhatsApp (ver bloco "Fase 9" no fim do arquivo).
@@ -601,23 +603,25 @@ model Product {
   createdAt             DateTime       @default(now())
   updatedAt             DateTime       @updatedAt
 
-  tenant               Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  category             Category?                 @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  brand                Brand?                    @relation(fields: [brandId], references: [id], onDelete: SetNull)
-  supplier             Supplier?                 @relation(fields: [supplierId], references: [id], onDelete: SetNull)
-  images               ProductImage[]
-  variants             ProductVariant[]
-  displayItems         DisplayItem[]
-  displayMovements     DisplayMovement[]
-  resellerDefaultPrice ResellerDefaultPrice?
-  resellerPrices       ResellerProductPrice[]
-  restockRequestItems  RestockRequestItem[]
-  stockMovements       StockMovement[]
-  saleItems            SaleItem[]
-  orderItems           OrderItem[]
-  priceHistory         ProductPriceHistory[]
-  reviews              ProductReview[]
-  convenioDiscounts    ConvenioProductDiscount[]
+  tenant                    Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category                  Category?                   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  brand                     Brand?                      @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  supplier                  Supplier?                   @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  images                    ProductImage[]
+  variants                  ProductVariant[]
+  displayItems              DisplayItem[]
+  displayMovements          DisplayMovement[]
+  resellerDefaultPrice      ResellerDefaultPrice?
+  resellerPrices            ResellerProductPrice[]
+  resellerDefaultCommission ResellerDefaultCommission?
+  resellerCommissions       ResellerProductCommission[]
+  restockRequestItems       RestockRequestItem[]
+  stockMovements            StockMovement[]
+  saleItems                 SaleItem[]
+  orderItems                OrderItem[]
+  priceHistory              ProductPriceHistory[]
+  reviews                   ProductReview[]
+  convenioDiscounts         ConvenioProductDiscount[]
 
   @@unique([tenantId, internalCode])
   @@index([tenantId, active, showInCatalog, catalogPrice])
@@ -2813,6 +2817,12 @@ model Reseller {
   /// descontada no acerto. Copiada para o acerto no momento em que ele é
   /// feito, então mudar aqui não reescreve acertos antigos.
   commissionPercent  Decimal        @default(0) @db.Decimal(5, 2)
+  /// Comissão geral do revendedor: PERCENT usa `commissionPercent` (% do
+  /// valor vendido); FIXED usa `commissionFixed` (R$ por unidade vendida).
+  /// Vale para os produtos sem comissão própria (ver
+  /// `ResellerProductCommission` / `ResellerDefaultCommission`).
+  commissionType     CommissionType @default(PERCENT)
+  commissionFixed    Decimal        @default(0) @db.Decimal(10, 2)
   status             ResellerStatus @default(PROSPECT)
   notes              String?
   /// Login do Portal do Representante (criado pela loja), único no sistema.
@@ -2824,10 +2834,11 @@ model Reseller {
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
 
-  tenant          Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant          Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   displays        Display[]
   settlements     DisplaySettlement[]
   prices          ResellerProductPrice[]
+  commissions     ResellerProductCommission[]
   sessions        ResellerSession[]
   restockRequests RestockRequest[]
 
@@ -2897,16 +2908,22 @@ enum DisplayMovementType {
 }
 
 model DisplayMovement {
-  id           String              @id @default(cuid())
-  tenantId     String
-  displayId    String
-  productId    String
-  type         DisplayMovementType
-  quantity     Int
-  unitPrice    Decimal             @db.Decimal(10, 2)
-  settlementId String?
-  userId       String
-  createdAt    DateTime            @default(now())
+  id               String              @id @default(cuid())
+  tenantId         String
+  displayId        String
+  productId        String
+  type             DisplayMovementType
+  quantity         Int
+  unitPrice        Decimal             @db.Decimal(10, 2)
+  /// Só em SOLD: a regra de comissão que valeu para este produto no acerto
+  /// (tipo e valor) e a comissão da linha inteira, já calculada. Nulos em
+  /// acertos feitos antes da comissão por produto existir.
+  commissionType   CommissionType?
+  commissionValue  Decimal?            @db.Decimal(10, 2)
+  commissionAmount Decimal?            @db.Decimal(12, 2)
+  settlementId     String?
+  userId           String
+  createdAt        DateTime            @default(now())
 
   tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   display    Display            @relation(fields: [displayId], references: [id], onDelete: Cascade)
@@ -2985,6 +3002,44 @@ model ResellerProductPrice {
   @@unique([resellerId, productId])
   @@index([tenantId])
   @@map("reseller_product_prices")
+}
+
+/// Comissão padrão de um produto para todos os revendedores — % do preço
+/// vendido ou R$ fixo por unidade. Vence a comissão geral do revendedor.
+model ResellerDefaultCommission {
+  id        String         @id @default(cuid())
+  tenantId  String
+  productId String
+  type      CommissionType
+  value     Decimal        @db.Decimal(10, 2)
+  updatedAt DateTime       @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId])
+  @@index([tenantId])
+  @@map("reseller_default_commissions")
+}
+
+/// Comissão combinada com um revendedor específico para um produto — vence
+/// a comissão padrão do produto e a geral do revendedor.
+model ResellerProductCommission {
+  id         String         @id @default(cuid())
+  tenantId   String
+  resellerId String
+  productId  String
+  type       CommissionType
+  value      Decimal        @db.Decimal(10, 2)
+  updatedAt  DateTime       @updatedAt
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reseller Reseller @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([resellerId, productId])
+  @@index([tenantId])
+  @@map("reseller_product_commissions")
 }
 
 // ---------------------------------------------------------------------------

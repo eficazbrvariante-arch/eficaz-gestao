@@ -13,7 +13,7 @@ export default async function NovoRevendedorPage() {
     <div>
       <PageHeader
         title="Novo revendedor"
-        description="Cadastre mesmo quem ainda é só um possível parceiro — o funil mostra em que pé está cada um."
+        description="Cadastre mesmo quem ainda é só um possível parceiro — o funil mostra em que pé está cada um. Depois de salvar, a ficha do revendedor abre com o card “Portal do Representante”, onde você cria o usuário e a senha."
       />
       <Card className="max-w-3xl">
         <ResellerForm />

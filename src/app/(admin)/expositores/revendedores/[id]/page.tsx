@@ -14,6 +14,7 @@ import { PortalAccessForm } from "../../portal-access-form";
 import { RestockRequestList } from "../../restock-request-list";
 import { NoDisplayPermission } from "../../no-permission";
 import { PriceTableEditor } from "../../price-table-editor";
+import { formatCommissionRule, resellerGeneralRule } from "@/modules/displays/commission";
 import { ResellerForm } from "../../reseller-form";
 import { DISPLAY_STATUS_BADGE, DISPLAY_STATUS_LABELS, PAYMENT_LABELS } from "../../labels";
 
@@ -78,7 +79,9 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
               email: reseller.email ?? "",
               addressStreet: reseller.addressStreet ?? "",
               addressCity: reseller.addressCity ?? "",
+              commissionType: reseller.commissionType,
               commissionPercent: Number(reseller.commissionPercent),
+              commissionFixed: Number(reseller.commissionFixed),
               status: reseller.status,
               notes: reseller.notes ?? "",
             }}
@@ -158,14 +161,17 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
       </div>
 
       <Card className="mt-6">
-        <CardTitle>Preços para {reseller.name} · {customPrices} produto(s) com preço próprio</CardTitle>
+        <CardTitle>Preços e comissões para {reseller.name} · {customPrices} produto(s) com preço próprio</CardTitle>
         <p className="mb-3 text-sm text-text-muted">
           O preço daqui vale no lugar do padrão de revendedor nas cargas dos expositores deste ponto. Deixe em branco
-          para seguir o padrão (ou o preço da loja, se não houver padrão).
+          para seguir o padrão (ou o preço da loja, se não houver padrão). A comissão de cada produto pode ser em
+          % ou R$ fixo por unidade; em branco, vale a comissão padrão do produto ou, sem ela, a geral do revendedor
+          ({formatCommissionRule(resellerGeneralRule(reseller))}).
         </p>
         <PriceTableEditor
           resellerId={reseller.id}
           resellerName={reseller.name}
+          generalCommission={resellerGeneralRule(reseller)}
           rows={products.map((p) => ({ ...p, costPrice: showCost ? p.costPrice : null }))}
         />
       </Card>

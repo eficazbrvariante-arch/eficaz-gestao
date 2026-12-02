@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/session";
+import { formatCommissionRule, resellerGeneralRule } from "@/modules/displays/commission";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays } from "@/lib/permissions";
 import { buildWhatsappLink } from "@/lib/whatsapp";
@@ -111,7 +112,7 @@ export default async function RevendedoresPage({
                 </td>
                 <td className="px-4 py-3 text-text-secondary">{r.addressCity ?? "—"}</td>
                 <td className="px-4 py-3 text-right text-text-secondary">
-                  {Number(r.commissionPercent).toLocaleString("pt-BR")}%
+                  {formatCommissionRule(resellerGeneralRule(r))}
                 </td>
                 <td className="px-4 py-3 text-right text-text-secondary">{r._count.displays}</td>
                 <td className="px-4 py-3">

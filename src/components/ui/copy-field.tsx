@@ -23,15 +23,15 @@ export function CopyField({ value, label }: { value: string; label?: string }) {
 
   return (
     <div>
-      {label && <p className="mb-1 text-xs font-medium text-slate-500">{label}</p>}
+      {label && <p className="mb-1 text-xs font-medium text-text-muted">{label}</p>}
       <div className="flex items-stretch gap-2">
-        <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800">
+        <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-md border border-border bg-surface-hover px-3 py-2 text-xs text-foreground">
           {value}
         </code>
         <button
           type="button"
           onClick={copy}
-          className="shrink-0 rounded-md border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          className="shrink-0 rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-hover"
         >
           {copied ? "Copiado" : "Copiar"}
         </button>

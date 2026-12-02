@@ -1,7 +1,12 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { normalizeUsername } from "@/lib/validations/customer-auth";
-import { listPricedProducts, suggestedResellerPrice } from "@/modules/displays/display-service";
+import {
+  listPricedProducts,
+  resolveDisplayCommissionRules,
+  suggestedResellerPrice,
+} from "@/modules/displays/display-service";
+import { formatCommissionRule, resellerGeneralRule, resolveCommissionRule } from "@/modules/displays/commission";
 import { revokeAllResellerSessions } from "./portal-session";
 
 /** Mesmo custo da senha de cliente da loja (`customer-service.ts`). */
@@ -110,8 +115,16 @@ export async function changeResellerPassword(resellerId: string, currentPassword
  * Tudo que o representante vê no painel. Só o preço combinado com ele —
  * nunca custo nem preço da loja.
  */
+const RESELLER_COMMISSION_SELECT = {
+  id: true,
+  commissionType: true,
+  commissionPercent: true,
+  commissionFixed: true,
+} as const;
+
 export async function getPortalOverview(tenantId: string, resellerId: string) {
-  const [displays, settlements, requests] = await Promise.all([
+  const [reseller, displays, settlements, requests] = await Promise.all([
+    prisma.reseller.findFirst({ where: { id: resellerId, tenantId }, select: RESELLER_COMMISSION_SELECT }),
     prisma.display.findMany({
       where: { tenantId, resellerId, status: { not: "RETIRED" } },
       include: {
@@ -137,13 +150,23 @@ export async function getPortalOverview(tenantId: string, resellerId: string) {
     }),
   ]);
 
+  // Comissão que vale hoje para cada produto nos expositores dele (a mesma do acerto).
+  const commissionRules = await resolveDisplayCommissionRules(
+    tenantId,
+    reseller,
+    [...new Set(displays.flatMap((d) => d.items.map((i) => i.productId)))]
+  );
   const displayRows = displays.map((d) => {
-    const items = d.items.map((i) => ({
-      productId: i.productId,
-      name: i.product.name,
-      quantity: i.quantity,
-      unitPrice: Number(i.unitPrice),
-    }));
+    const items = d.items.map((i) => {
+      const rule = commissionRules.get(i.productId)?.rule;
+      return {
+        productId: i.productId,
+        name: i.product.name,
+        quantity: i.quantity,
+        unitPrice: Number(i.unitPrice),
+        commissionLabel: rule ? formatCommissionRule(rule) : "—",
+      };
+    });
     return {
       id: d.id,
       code: d.code,
@@ -181,13 +204,16 @@ export type PortalCatalogItem = {
   id: string;
   name: string;
   price: number;
+  /** Comissão do revendedor neste produto: "20%" ou "R$ 5,00/un.". */
+  commissionLabel: string;
   imageUrl: string | null;
   available: boolean;
 };
 
 /** Catálogo com o preço que a loja cobra deste revendedor. */
 export async function getPortalCatalog(tenantId: string, resellerId: string): Promise<PortalCatalogItem[]> {
-  const [priced, images] = await Promise.all([
+  const [reseller, priced, images] = await Promise.all([
+    prisma.reseller.findFirst({ where: { id: resellerId, tenantId }, select: RESELLER_COMMISSION_SELECT }),
     listPricedProducts(tenantId, { resellerId }),
     prisma.productImage.findMany({
       where: { product: { tenantId, active: true } },
@@ -197,6 +223,7 @@ export async function getPortalCatalog(tenantId: string, resellerId: string): Pr
   ]);
   const firstImage = new Map<string, string>();
   for (const img of images) if (!firstImage.has(img.productId)) firstImage.set(img.productId, img.url);
+  const generalRule = resellerGeneralRule(reseller);
 
   return priced
     .filter((p) => p.salePrice > 0)
@@ -204,6 +231,13 @@ export async function getPortalCatalog(tenantId: string, resellerId: string): Pr
       id: p.id,
       name: p.name,
       price: suggestedResellerPrice(p),
+      commissionLabel: formatCommissionRule(
+        resolveCommissionRule({
+          resellerProduct: p.resellerCommission,
+          defaultProduct: p.defaultCommission,
+          reseller: generalRule,
+        }).rule
+      ),
       imageUrl: firstImage.get(p.id) ?? null,
       available: p.stockQty > 0,
     }));

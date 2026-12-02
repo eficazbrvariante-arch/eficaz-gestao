@@ -81,6 +81,7 @@ export type AuditAction =
   | "convenio.member_reject"
   | "display.load"
   | "display.return"
+  | "display.item_price"
   | "display.settlement"
   | "display.settlement_paid"
   | "reseller.portal_access"
@@ -159,6 +160,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "convenio.member_reject": "Cadastro de colaborador de convênio recusado",
   "display.load": "Mercadoria enviada para expositor",
   "display.return": "Mercadoria recolhida de expositor",
+  "display.item_price": "Preço de produto alterado no expositor",
   "display.settlement": "Acerto de expositor registrado",
   "display.settlement_paid": "Acerto de expositor recebido",
   "reseller.portal_access": "Acesso ao Portal do Representante alterado",

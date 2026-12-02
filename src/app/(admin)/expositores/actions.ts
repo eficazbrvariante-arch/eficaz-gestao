@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays } from "@/lib/permissions";
 import {
+  commissionRuleSchema,
   displaySchema,
   portalAccessSchema,
   resellerPriceSchema,
@@ -21,9 +22,12 @@ import {
   loadDisplay,
   receiveSettlement,
   returnFromDisplay,
+  setDefaultResellerCommission,
   setDefaultResellerPrice,
+  setResellerProductCommission,
   setResellerProductPrice,
   settleDisplay,
+  updateDisplayItemPrice,
 } from "@/modules/displays/display-service";
 import {
   setResellerPortalAccess,
@@ -58,6 +62,8 @@ function normalizeReseller(data: ReturnType<typeof resellerSchema.parse>) {
     addressStreet: data.addressStreet || null,
     addressCity: data.addressCity || null,
     commissionPercent: data.commissionPercent,
+    commissionType: data.commissionType,
+    commissionFixed: data.commissionFixed,
     status: data.status,
     notes: data.notes || null,
   };
@@ -69,11 +75,13 @@ export async function createResellerAction(input: ResellerInput): Promise<Action
   const parsed = resellerSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
-  await prisma.reseller.create({
+  const reseller = await prisma.reseller.create({
     data: { tenantId: user.tenantId, ...normalizeReseller(parsed.data) },
+    select: { id: true },
   });
   revalidateDisplays();
-  redirect("/expositores/revendedores");
+  // Abre a ficha: é lá que fica o card de usuário e senha do Portal do Representante.
+  redirect(`/expositores/revendedores/${reseller.id}`);
 }
 
 export async function updateResellerAction(id: string, input: ResellerInput): Promise<ActionResult> {
@@ -235,6 +243,27 @@ export async function loadDisplayAction(
   return { success: "Mercadoria enviada para o expositor." };
 }
 
+export async function updateDisplayItemPriceAction(
+  displayId: string,
+  input: { productId: string; unitPrice: number; saveAsResellerPrice?: boolean }
+): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  const result = await updateDisplayItemPrice(user, displayId, input);
+  if (!result.ok) return { error: result.error };
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name,
+    action: "display.item_price",
+    entity: "display",
+    entityId: displayId,
+    description: result.data.description,
+  });
+  revalidateDisplays(displayId);
+  return { success: "Preço atualizado." };
+}
+
 export async function returnFromDisplayAction(
   displayId: string,
   input: { productId: string; quantity: number }
@@ -337,6 +366,41 @@ export async function setResellerPriceAction(
   if (!result.ok) return { error: result.error };
   revalidatePath(`/expositores/revendedores/${resellerId}`);
   return { success: parsed.data.price === null ? "Preço do revendedor removido." : "Preço do revendedor salvo." };
+}
+
+export async function setDefaultResellerCommissionAction(input: {
+  productId: string;
+  rule: { type: "PERCENT" | "FIXED"; value: number } | null;
+}): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  const parsed = commissionRuleSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  const result = await setDefaultResellerCommission(user.tenantId, parsed.data.productId, parsed.data.rule);
+  if (!result.ok) return { error: result.error };
+  revalidatePath("/expositores/tabela-precos");
+  return { success: parsed.data.rule === null ? "Comissão padrão removida." : "Comissão padrão salva." };
+}
+
+export async function setResellerCommissionAction(
+  resellerId: string,
+  input: { productId: string; rule: { type: "PERCENT" | "FIXED"; value: number } | null }
+): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  const parsed = commissionRuleSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  const result = await setResellerProductCommission(
+    user.tenantId,
+    resellerId,
+    parsed.data.productId,
+    parsed.data.rule
+  );
+  if (!result.ok) return { error: result.error };
+  revalidatePath(`/expositores/revendedores/${resellerId}`);
+  return {
+    success: parsed.data.rule === null ? "Comissão do revendedor removida." : "Comissão do revendedor salva.",
+  };
 }
 
 // ---------------------------------------------------------------- Portal do Representante

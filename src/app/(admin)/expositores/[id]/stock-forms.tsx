@@ -15,8 +15,10 @@ import {
   returnFromDisplayAction,
   setDisplayRetiredAction,
   settleDisplayAction,
+  updateDisplayItemPriceAction,
 } from "../actions";
 import { PAYMENT_LABELS } from "../labels";
+import { formatCommissionRule, lineCommission, type CommissionRule } from "@/modules/displays/commission";
 
 type Feedback = { error?: string; success?: string };
 
@@ -212,6 +214,8 @@ export type DisplayItemRow = {
   name: string;
   quantity: number;
   unitPrice: number;
+  /** Regra de comissão que vale para este produto (ver `commission.ts`). */
+  commission: CommissionRule;
 };
 
 /**
@@ -221,11 +225,9 @@ export type DisplayItemRow = {
 export function SettlementForm({
   displayId,
   items,
-  commissionPercent,
 }: {
   displayId: string;
   items: DisplayItemRow[];
-  commissionPercent: number;
 }) {
   const router = useRouter();
   const [counts, setCounts] = useState<Record<string, string>>({});
@@ -241,7 +243,9 @@ export function SettlementForm({
     return { ...item, raw, remaining, sold, invalid: !Number.isFinite(remaining) || remaining < 0 || remaining > item.quantity };
   });
   const gross = rows.reduce((acc, r) => acc + r.sold * r.unitPrice, 0);
-  const commission = Math.round(gross * commissionPercent) / 100;
+  // Mesma conta do servidor (`settleDisplay`): produto a produto.
+  const commission =
+    Math.round(rows.reduce((acc, r) => acc + lineCommission(r.commission, r.unitPrice, r.sold), 0) * 100) / 100;
   const net = gross - commission;
   const soldUnits = rows.reduce((acc, r) => acc + r.sold, 0);
   const hasInvalid = rows.some((r) => r.invalid);
@@ -287,7 +291,9 @@ export function SettlementForm({
               <tr key={r.productId} className="border-b border-border last:border-0">
                 <td className="py-2 pr-2 text-foreground">
                   {r.name}
-                  <span className="block text-xs text-text-muted">{formatBRL(r.unitPrice)}</span>
+                  <span className="block text-xs text-text-muted">
+                    {formatBRL(r.unitPrice)} · comissão {formatCommissionRule(r.commission)}
+                  </span>
                 </td>
                 <td className="py-2 pr-2 text-right text-text-secondary">{r.quantity}</td>
                 <td className="py-2 pr-2 text-right">
@@ -315,7 +321,7 @@ export function SettlementForm({
           <span className="text-foreground">{formatBRL(gross)}</span>
         </div>
         <div className="flex justify-between">
-          <span className="text-text-muted">Comissão do revendedor ({commissionPercent}%)</span>
+          <span className="text-text-muted">Comissão do revendedor</span>
           <span className="text-foreground">− {formatBRL(commission)}</span>
         </div>
         <div className="mt-1 flex justify-between border-t border-border pt-1 font-semibold">
@@ -392,6 +398,113 @@ export function ReturnItemButton({
     >
       {isPending ? "..." : "Recolher"}
     </button>
+  );
+}
+
+/**
+ * Editar o preço de um produto que já está no expositor: aumenta ou diminui o
+ * valor cobrado do revendedor no próximo acerto. Pode guardar como o preço
+ * combinado com ele, para as próximas cargas.
+ */
+export function EditItemPriceButton({
+  displayId,
+  productId,
+  productName,
+  unitPrice,
+  resellerName,
+}: {
+  displayId: string;
+  productId: string;
+  productName: string;
+  unitPrice: number;
+  resellerName: string | null;
+}) {
+  const router = useRouter();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const [saveAsResellerPrice, setSaveAsResellerPrice] = useState(true);
+  const [error, setError] = useState<string>();
+  const [isPending, startTransition] = useTransition();
+
+  const text = value.trim();
+  const parsed = Number(text.includes(",") ? text.replace(/./g, "").replace(",", ".") : text);
+  const price = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) / 100 : null;
+
+  function open() {
+    setValue(unitPrice.toFixed(2).replace(".", ","));
+    setError(undefined);
+    setEditing(true);
+  }
+
+  function save() {
+    if (price === null) return;
+    setError(undefined);
+    startTransition(async () => {
+      const result = await updateDisplayItemPriceAction(displayId, {
+        productId,
+        unitPrice: price,
+        saveAsResellerPrice: !!resellerName && saveAsResellerPrice,
+      });
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      setEditing(false);
+      router.refresh();
+    });
+  }
+
+  if (!editing) {
+    return (
+      <button type="button" onClick={open} className="text-sm font-medium text-brand hover:underline">
+        Editar
+      </button>
+    );
+  }
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex items-center gap-2">
+        <Input
+          inputMode="decimal"
+          value={value}
+          autoFocus
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+            if (e.key === "Escape") setEditing(false);
+          }}
+          className={text && price === null ? "w-24 border-danger py-1 text-right" : "w-24 py-1 text-right"}
+          aria-label={`Novo preço de ${productName}`}
+        />
+        <button
+          type="button"
+          onClick={save}
+          disabled={isPending || price === null || price === unitPrice}
+          className="text-sm font-medium text-brand hover:underline disabled:text-text-muted disabled:no-underline"
+        >
+          {isPending ? "..." : "Salvar"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setEditing(false)}
+          className="text-sm text-text-secondary hover:underline"
+        >
+          Cancelar
+        </button>
+      </div>
+      {resellerName && (
+        <label className="flex items-center gap-1 text-xs text-text-muted">
+          <input
+            type="checkbox"
+            checked={saveAsResellerPrice}
+            onChange={(e) => setSaveAsResellerPrice(e.target.checked)}
+          />
+          Guardar como preço de {resellerName} nas próximas cargas
+        </label>
+      )}
+      {error && <span className="text-xs text-danger">{error}</span>}
+    </div>
   );
 }
 
