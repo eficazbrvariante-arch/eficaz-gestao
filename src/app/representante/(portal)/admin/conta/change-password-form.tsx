@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { FormBanner } from "@/components/ui/form-banner";
-import { changeResellerPasswordAction } from "../../actions";
+import { changeResellerPasswordAction } from "../../../actions";
 
 export function ChangePasswordForm() {
   const [form, setForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });

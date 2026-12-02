@@ -1,6 +1,6 @@
 /**
  * Expositores em consignação: carga (sai do estoque da loja), recolhimento
- * (volta), acerto (vendido = saldo − contagem, comissão descontada) e
+ * (volta), acerto (vendido = saldo − contagem, cobrado pelo repasse) e
  * recebimento — em dinheiro, entra como suprimento no caixa aberto. Banco
  * `dev-local`, fixture própria (mesmo padrão dos demais testes de integração).
  */
@@ -13,14 +13,14 @@ import {
   loadDisplay,
   receiveSettlement,
   returnFromDisplay,
-  setDefaultResellerCommission,
+  resolveItemTransfers,
   setDefaultResellerPrice,
-  setResellerProductCommission,
   setResellerProductPrice,
   settleDisplay,
   suggestNextDisplayCode,
   updateDisplayItemPrice,
   suggestedResellerPrice,
+  suggestedTransferPrice,
 } from "./display-service";
 
 const SUBDOMAIN = "qa-display-consignment-test";
@@ -49,7 +49,7 @@ beforeAll(async () => {
   cabo = (await prisma.product.create({ data: { tenantId, name: "Cabo QA", salePrice: 24.9, costPrice: 9, stockQty: 3 } })).id;
 
   const reseller = await prisma.reseller.create({
-    data: { tenantId, name: "Mercado QA", commissionPercent: 20, status: "ACTIVE" },
+    data: { tenantId, name: "Mercado QA", status: "ACTIVE" },
   });
   resellerId = reseller.id;
   expect(await suggestNextDisplayCode(tenantId)).toBe("EXP-001");
@@ -71,14 +71,19 @@ async function stockOf(productId: string) {
 
 describe("Expositores em consignação", () => {
   it("1) carga baixa o estoque da loja e soma no expositor; sem estoque é recusada", async () => {
-    expect((await loadDisplay(actor, displayId, { productId: fone, quantity: 6, unitPrice: 19.9 })).ok).toBe(true);
-    expect((await loadDisplay(actor, displayId, { productId: cabo, quantity: 3, unitPrice: 24.9 })).ok).toBe(true);
+    expect((await loadDisplay(actor, displayId, { productId: fone, quantity: 6, unitPrice: 19.9, transferPrice: 12 })).ok).toBe(true);
+    expect((await loadDisplay(actor, displayId, { productId: cabo, quantity: 3, unitPrice: 24.9, transferPrice: 15 })).ok).toBe(true);
     expect(await stockOf(fone)).toBe(4);
     expect(await stockOf(cabo)).toBe(0);
 
-    const tooMuch = await loadDisplay(actor, displayId, { productId: cabo, quantity: 1, unitPrice: 24.9 });
+    const tooMuch = await loadDisplay(actor, displayId, { productId: cabo, quantity: 1, unitPrice: 24.9, transferPrice: 15 });
     expect(tooMuch.ok).toBe(false);
+    // Repasse acima do preço de venda é recusado.
+    expect(
+      (await loadDisplay(actor, displayId, { productId: fone, quantity: 1, unitPrice: 10, transferPrice: 11 })).ok
+    ).toBe(false);
     expect(await stockOf(cabo)).toBe(0);
+    expect(await stockOf(fone)).toBe(4);
 
     const { totals } = await getDisplaysOverview(tenantId);
     expect(totals.units).toBe(9);
@@ -91,7 +96,7 @@ describe("Expositores em consignação", () => {
     expect((await returnFromDisplay(actor, displayId, { productId: fone, quantity: 99 })).ok).toBe(false);
   });
 
-  it("3) acerto apura o vendido, desconta a comissão e fica a receber", async () => {
+  it("3) acerto sem PDV: o que faltou na contagem entra sem registro, cobrado pelo repasse", async () => {
     // Expositor tem 5 fones e 3 cabos. Contei 2 fones; cabos não informados (não mexeu).
     const result = await settleDisplay(actor, displayId, { counts: [{ productId: fone, remaining: 2 }] });
     expect(result.ok).toBe(true);
@@ -99,9 +104,10 @@ describe("Expositores em consignação", () => {
 
     const s = await prisma.displaySettlement.findUniqueOrThrow({ where: { id: result.data.settlementId } });
     expect(s.itemsSold).toBe(3);
+    expect(s.unregisteredItems).toBe(3);
     expect(Number(s.grossAmount)).toBeCloseTo(59.7, 2);
-    expect(Number(s.commissionAmount)).toBeCloseTo(11.94, 2);
-    expect(Number(s.netAmount)).toBeCloseTo(47.76, 2);
+    expect(Number(s.commissionAmount)).toBeCloseTo(23.7, 2); // ganho do revendedor: 3 × (19,90 − 12)
+    expect(Number(s.netAmount)).toBeCloseTo(36, 2); // repasse: 3 × 12
     expect(s.paidAt).toBeNull();
 
     const item = await prisma.displayItem.findFirstOrThrow({ where: { displayId, productId: fone } });
@@ -124,7 +130,7 @@ describe("Expositores em consignação", () => {
     const before = await getCashSummary(tenantId, registerId);
     expect((await receiveSettlement(actor, pending.id, "CASH")).ok).toBe(true);
     const after = await getCashSummary(tenantId, registerId);
-    expect(after.expectedInDrawer).toBeCloseTo(before.expectedInDrawer + 47.76, 2);
+    expect(after.expectedInDrawer).toBeCloseTo(before.expectedInDrawer + 36, 2);
 
     expect((await receiveSettlement(actor, pending.id, "PIX")).ok).toBe(false);
     const { totals } = await getDisplaysOverview(tenantId);
@@ -147,111 +153,103 @@ describe("Expositores em consignação", () => {
     expect(totals.monthItems).toBe(5);
   });
 
-  it("7) preço: revendedor vence o padrão, que vence o preço da loja; carga pode guardar o preço", async () => {
+  it("7) preço e repasse: revendedor vence o padrão, que vence a loja; carga pode guardar os dois", async () => {
     const pick = async () => {
       const list = await listPricedProducts(tenantId, { resellerId });
       return list.find((p) => p.id === fone)!;
     };
     expect(suggestedResellerPrice(await pick())).toBeCloseTo(19.9, 2);
+    expect(suggestedTransferPrice(await pick())).toBeNull();
 
-    expect((await setDefaultResellerPrice(tenantId, fone, 15)).ok).toBe(true);
+    expect((await setDefaultResellerPrice(tenantId, fone, { price: 15, transferPrice: 7 })).ok).toBe(true);
     expect(suggestedResellerPrice(await pick())).toBe(15);
+    expect(suggestedTransferPrice(await pick())).toBe(7);
 
-    expect((await setResellerProductPrice(tenantId, resellerId, fone, 17.5)).ok).toBe(true);
+    // Só o repasse do revendedor: o preço continua o padrão.
+    expect((await setResellerProductPrice(tenantId, resellerId, fone, { transferPrice: 6 })).ok).toBe(true);
+    expect(suggestedResellerPrice(await pick())).toBe(15);
+    expect(suggestedTransferPrice(await pick())).toBe(6);
+    expect((await setResellerProductPrice(tenantId, resellerId, fone, { price: 17.5 })).ok).toBe(true);
     expect(suggestedResellerPrice(await pick())).toBe(17.5);
+    expect(suggestedTransferPrice(await pick())).toBe(6);
+    // Repasse maior que o preço é recusado.
+    expect((await setResellerProductPrice(tenantId, resellerId, fone, { transferPrice: 20 })).ok).toBe(false);
 
-    // Outro revendedor não enxerga o preço combinado com o primeiro.
+    // Outro revendedor não enxerga os valores combinados com o primeiro.
     const other = await prisma.reseller.create({ data: { tenantId, name: "Mercado B" } });
     const forOther = (await listPricedProducts(tenantId, { resellerId: other.id })).find((p) => p.id === fone)!;
     expect(suggestedResellerPrice(forOther)).toBe(15);
+    expect(suggestedTransferPrice(forOther)).toBe(7);
 
     const load = await loadDisplay(actor, displayId, {
       productId: fone,
       quantity: 1,
       unitPrice: 18,
+      transferPrice: 8,
       saveAsResellerPrice: true,
     });
     expect(load.ok).toBe(true);
-    expect((await pick()).resellerPrice).toBe(18);
+    expect(await pick()).toMatchObject({ resellerPrice: 18, resellerTransfer: 8 });
     const item = await prisma.displayItem.findFirstOrThrow({ where: { displayId, productId: fone } });
     expect(Number(item.unitPrice)).toBe(18);
+    expect(Number(item.transferPrice)).toBe(8);
 
-    expect((await setResellerProductPrice(tenantId, resellerId, fone, null)).ok).toBe(true);
+    // Limpar os dois apaga a linha e volta ao padrão.
+    expect((await setResellerProductPrice(tenantId, resellerId, fone, { price: null, transferPrice: null })).ok).toBe(true);
+    expect(await prisma.resellerProductPrice.count({ where: { resellerId, productId: fone } })).toBe(0);
     expect(suggestedResellerPrice(await pick())).toBe(15);
   });
 
-  it("8) comissão por produto: combinada com o revendedor → padrão do produto → geral (% ou R$/un.)", async () => {
-    // Expositor agora: 3 fones a R$ 18 e 1 cabo a R$ 24,90. Geral do revendedor: 20%.
-    expect((await setDefaultResellerCommission(tenantId, cabo, { type: "FIXED", value: 5 })).ok).toBe(true);
-    expect((await setResellerProductCommission(tenantId, resellerId, fone, { type: "PERCENT", value: 10 })).ok).toBe(
-      true
-    );
-    const listed = await listPricedProducts(tenantId, { resellerId });
-    expect(listed.find((p) => p.id === cabo)!.defaultCommission).toEqual({ type: "FIXED", value: 5 });
-    expect(listed.find((p) => p.id === fone)!.resellerCommission).toEqual({ type: "PERCENT", value: 10 });
+  it("8) repasse que vale: item → revendedor → padrão → preço inteiro (ganho zero)", async () => {
+    const items = [
+      { productId: fone, unitPrice: 20, transferPrice: 9 },
+      { productId: cabo, unitPrice: 30, transferPrice: null },
+    ];
+    let map = await resolveItemTransfers(prisma, tenantId, resellerId, items);
+    expect(map.get(fone)).toBe(9);
+    expect(map.get(cabo)).toBe(30); // sem nada definido: o revendedor não ganha
 
-    // Vende 2 fones (36,00 × 10% = 3,60) e 1 cabo (R$ 5 fixo) → comissão 8,60.
-    const result = await settleDisplay(actor, displayId, {
-      counts: [
-        { productId: fone, remaining: 1 },
-        { productId: cabo, remaining: 0 },
-      ],
-    });
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    const s = await prisma.displaySettlement.findUniqueOrThrow({ where: { id: result.data.settlementId } });
-    expect(Number(s.grossAmount)).toBeCloseTo(60.9, 2);
-    expect(Number(s.commissionAmount)).toBeCloseTo(8.6, 2);
-    expect(Number(s.netAmount)).toBeCloseTo(52.3, 2);
-
-    const lines = await prisma.displayMovement.findMany({ where: { settlementId: s.id } });
-    const foneLine = lines.find((l) => l.productId === fone)!;
-    const caboLine = lines.find((l) => l.productId === cabo)!;
-    expect(foneLine.commissionType).toBe("PERCENT");
-    expect(Number(foneLine.commissionAmount)).toBeCloseTo(3.6, 2);
-    expect(caboLine.commissionType).toBe("FIXED");
-    expect(Number(caboLine.commissionValue)).toBe(5);
-    expect(Number(caboLine.commissionAmount)).toBe(5);
-
-    // Sem regra no produto, vale a geral — agora em R$ fixo por unidade.
-    expect((await setResellerProductCommission(tenantId, resellerId, fone, null)).ok).toBe(true);
-    await prisma.reseller.update({ where: { id: resellerId }, data: { commissionType: "FIXED", commissionFixed: 3 } });
-    expect((await loadDisplay(actor, displayId, { productId: fone, quantity: 2, unitPrice: 18 })).ok).toBe(true);
-    const second = await settleDisplay(actor, displayId, { counts: [{ productId: fone, remaining: 0 }] });
-    expect(second.ok).toBe(true);
-    if (!second.ok) return;
-    const s2 = await prisma.displaySettlement.findUniqueOrThrow({ where: { id: second.data.settlementId } });
-    expect(Number(s2.grossAmount)).toBeCloseTo(54, 2); // 3 × 18
-    expect(Number(s2.commissionAmount)).toBeCloseTo(9, 2); // 3 × R$ 3
-    expect(Number(s2.commissionPercent)).toBe(0);
-
-    // Acertos antigos não mudam quando a regra muda.
-    const old = await prisma.displaySettlement.findUniqueOrThrow({ where: { id: s.id } });
-    expect(Number(old.commissionAmount)).toBeCloseTo(8.6, 2);
+    await setDefaultResellerPrice(tenantId, cabo, { transferPrice: 18 });
+    map = await resolveItemTransfers(prisma, tenantId, resellerId, items);
+    expect(map.get(cabo)).toBe(18);
+    await setResellerProductPrice(tenantId, resellerId, cabo, { transferPrice: 16 });
+    map = await resolveItemTransfers(prisma, tenantId, resellerId, items);
+    expect(map.get(cabo)).toBe(16);
   });
 
-  it("9) editar o preço de um produto no expositor vale no próximo acerto e pode virar o preço combinado", async () => {
-    // Expositor vazio depois do teste 8: carrega 2 fones a R$ 18.
-    expect((await loadDisplay(actor, displayId, { productId: fone, quantity: 2, unitPrice: 18 })).ok).toBe(true);
+  it("9) editar preço e repasse no expositor vale para o próximo acerto e pode virar o combinado", async () => {
+    expect(
+      (await updateDisplayItemPrice(actor, displayId, { productId: fone, unitPrice: 0, transferPrice: 0 })).ok
+    ).toBe(false);
+    expect(
+      (await updateDisplayItemPrice(actor, displayId, { productId: fone, unitPrice: 10, transferPrice: 12 })).ok
+    ).toBe(false);
 
-    expect((await updateDisplayItemPrice(actor, displayId, { productId: fone, unitPrice: 0 })).ok).toBe(false);
-    expect((await updateDisplayItemPrice(actor, displayId, { productId: cabo, unitPrice: 30 })).ok).toBe(false); // não está no expositor
-
+    const before = await prisma.displayItem.findFirstOrThrow({ where: { displayId, productId: fone } });
     const edit = await updateDisplayItemPrice(actor, displayId, {
       productId: fone,
       unitPrice: 21.5,
+      transferPrice: 10,
       saveAsResellerPrice: true,
     });
     expect(edit.ok).toBe(true);
     const item = await prisma.displayItem.findFirstOrThrow({ where: { displayId, productId: fone } });
     expect(Number(item.unitPrice)).toBe(21.5);
-    expect(item.quantity).toBe(2); // editar preço não mexe na quantidade
-    expect((await listPricedProducts(tenantId, { resellerId })).find((p) => p.id === fone)!.resellerPrice).toBe(21.5);
+    expect(Number(item.transferPrice)).toBe(10);
+    expect(item.quantity).toBe(before.quantity); // editar preço não mexe na quantidade
+    expect((await listPricedProducts(tenantId, { resellerId })).find((p) => p.id === fone)).toMatchObject({
+      resellerPrice: 21.5,
+      resellerTransfer: 10,
+    });
 
-    const result = await settleDisplay(actor, displayId, { counts: [{ productId: fone, remaining: 1 }] });
+    const result = await settleDisplay(actor, displayId, {
+      counts: [{ productId: fone, remaining: before.quantity - 1 }],
+    });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const s = await prisma.displaySettlement.findUniqueOrThrow({ where: { id: result.data.settlementId } });
     expect(Number(s.grossAmount)).toBeCloseTo(21.5, 2);
+    expect(Number(s.netAmount)).toBeCloseTo(10, 2);
+    expect(Number(s.commissionAmount)).toBeCloseTo(11.5, 2);
   });
 });

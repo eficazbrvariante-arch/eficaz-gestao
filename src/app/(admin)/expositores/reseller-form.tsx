@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useForm, useWatch } from "react-hook-form";
+import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { resellerSchema, type ResellerInput } from "@/lib/validations/display";
 import { createResellerAction, updateResellerAction } from "./actions";
@@ -28,19 +28,14 @@ export function ResellerForm({
   const {
     register,
     handleSubmit,
-    control,
     formState: { errors },
   } = useForm<ResellerInput>({
     resolver: zodResolver(resellerSchema),
     defaultValues: {
       status: "PROSPECT",
-      commissionType: "PERCENT",
-      commissionPercent: 0,
-      commissionFixed: 0,
       ...defaultValues,
     },
   });
-  const commissionType = useWatch({ control, name: "commissionType" });
 
   const onSubmit = (data: ResellerInput) => {
     setServerError(undefined);
@@ -108,40 +103,10 @@ export function ResellerForm({
         </div>
       </div>
 
-      <div className="mb-4 grid max-w-xl grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
-          <Label htmlFor="commissionType">Comissão do revendedor</Label>
-          <Select id="commissionType" {...register("commissionType")}>
-            <option value="PERCENT">Porcentagem (%)</option>
-            <option value="FIXED">Valor fixo (R$ por unidade)</option>
-          </Select>
-        </div>
-        {commissionType === "FIXED" ? (
-          <div>
-            <Label htmlFor="commissionFixed">Valor por unidade vendida (R$)</Label>
-            <Input id="commissionFixed" type="number" step="0.01" min="0" {...register("commissionFixed")} />
-            <FieldError message={errors.commissionFixed?.message} />
-          </div>
-        ) : (
-          <div>
-            <Label htmlFor="commissionPercent">Porcentagem (%)</Label>
-            <Input
-              id="commissionPercent"
-              type="number"
-              step="0.01"
-              min="0"
-              max="100"
-              {...register("commissionPercent")}
-            />
-            <FieldError message={errors.commissionPercent?.message} />
-          </div>
-        )}
-        <p className="text-xs text-text-muted sm:col-span-2">
-          Descontada do valor vendido em cada acerto. Ex.: 20% → a cada R$ 100 vendidos, R$ 80 voltam
-          para a loja; R$ 5 por unidade → 10 itens vendidos, R$ 50 de comissão. Vale para os produtos
-          sem comissão própria — a de cada produto se define na tabela de preços.
-        </p>
-      </div>
+      <p className="mb-4 max-w-xl text-xs text-text-muted">
+        O ganho do revendedor é a diferença entre o preço de venda e o repasse à loja de cada produto — os dois
+        valores ficam na tabela de preços (padrão) e na tabela deste revendedor, mais abaixo.
+      </p>
 
       <div className="mb-6">
         <Label htmlFor="notes">Observações</Label>

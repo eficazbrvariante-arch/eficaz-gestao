@@ -12,6 +12,8 @@ import { hashToken } from "@/lib/tokens";
 const COOKIE_NAME = "eg_reseller_session";
 const COOKIE_PATH = "/representante";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 dias
+/** Administrativo liberado pelo PIN fecha sozinho depois deste tempo parado. */
+export const ADMIN_IDLE_MS = 15 * 60 * 1000;
 
 async function readToken() {
   return (await cookies()).get(COOKIE_NAME)?.value ?? null;
@@ -49,10 +51,15 @@ export async function startResellerSession(tenantId: string, resellerId: string)
 }
 
 export type ResellerPortalSession = {
+  sessionId: string;
   resellerId: string;
   tenantId: string;
   name: string;
   tenantName: string;
+  /** Administrativo liberado pelo PIN agora. */
+  adminUnlocked: boolean;
+  /** O revendedor já tem PIN criado. */
+  hasPin: boolean;
 };
 
 /**
@@ -70,6 +77,7 @@ export async function getResellerSession(): Promise<ResellerPortalSession | null
       id: true,
       expiresAt: true,
       revokedAt: true,
+      adminUntil: true,
       reseller: {
         select: {
           id: true,
@@ -77,6 +85,7 @@ export async function getResellerSession(): Promise<ResellerPortalSession | null
           name: true,
           status: true,
           portalEnabled: true,
+          portalPinHash: true,
           tenant: { select: { name: true, tradeName: true } },
         },
       },
@@ -88,11 +97,40 @@ export async function getResellerSession(): Promise<ResellerPortalSession | null
 
   await prisma.resellerSession.update({ where: { id: session.id }, data: { lastUsedAt: new Date() } });
   return {
+    sessionId: session.id,
     resellerId: reseller.id,
     tenantId: reseller.tenantId,
     name: reseller.name,
     tenantName: reseller.tenant.tradeName || reseller.tenant.name,
+    adminUnlocked: !!session.adminUntil && session.adminUntil.getTime() > Date.now(),
+    hasPin: !!reseller.portalPinHash,
   };
+}
+
+/**
+ * Sessão com o administrativo liberado (PIN conferido no servidor há menos de
+ * 15 minutos parado). Cada uso renova o prazo. Toda página e action do
+ * administrativo passa por aqui — esconder na tela não basta.
+ */
+export async function requireResellerAdmin(): Promise<ResellerPortalSession | null> {
+  const session = await getResellerSession();
+  if (!session || !session.adminUnlocked) return null;
+  await prisma.resellerSession.update({
+    where: { id: session.sessionId },
+    data: { adminUntil: new Date(Date.now() + ADMIN_IDLE_MS) },
+  });
+  return session;
+}
+
+export async function unlockResellerAdmin(sessionId: string) {
+  await prisma.resellerSession.update({
+    where: { id: sessionId },
+    data: { adminUntil: new Date(Date.now() + ADMIN_IDLE_MS) },
+  });
+}
+
+export async function lockResellerAdmin(sessionId: string) {
+  await prisma.resellerSession.update({ where: { id: sessionId }, data: { adminUntil: null } });
 }
 
 /** Logout: revoga no servidor e limpa o cookie. */

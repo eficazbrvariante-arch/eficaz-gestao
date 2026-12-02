@@ -3578,3 +3578,40 @@ Robson2 arquivado e duplicado (criado em 01/11/2026, 14:14) continua no banco; o
   e `build:app` OK. Não aberto no navegador (sem login local).
 - **Atenção:** estas mudanças estão no mesmo diretório de trabalho da branch
   `feat/expositor-atalho-portal` (sem commit); no commit, separar em branch própria.
+
+## 03/12/2026 — Portal do Representante: PDV de atendimento, administrativo com PIN e repasse
+
+Branch `feat/portal-pdv-revendedor` (sem commit ainda).
+
+**O que mudou**
+- **Repasse no lugar da comissão**: cada produto tem preço de venda e repasse à Eficaz BR; ganho do
+  revendedor = venda − repasse (ex.: 20 − 9 = 11, 55%). Tabela de preços (padrão e por revendedor),
+  carga e "Editar" do expositor passam a ter os dois valores. A comissão % / R$ por unidade saiu das
+  telas e do cálculo (colunas e tabelas antigas ficam no banco; acertos antigos intactos).
+- **PDV de atendimento** (`/representante`): busca por nome/código de barras (e câmera), foto, preço,
+  carrinho com limite de estoque, Pix/dinheiro/débito/crédito, baixa na hora no expositor e
+  comprovante para imprimir. Sem custo, repasse ou ganho na tela.
+- **Administrativo com PIN** (`/representante/admin/*`): painel (estoque, potencial de vendas e de
+  ganho, ganhos realizados, valor a repassar), histórico de vendas com cancelamento do dia, fechamento
+  de caixa, reposição, acertos e senha/PIN. PIN conferido no servidor, bloqueio após 5 erros, fecha
+  sozinho após 15 min parado. Loja cria/troca o PIN na ficha do revendedor.
+- **Fechamento de caixa**: totais por forma de pagamento, repasse e ganho; não quita nada.
+- **Acerto da loja**: junta vendas do PDV ainda não acertadas + o que faltou na contagem sem registro
+  (cobrado pelo repasse). Painel de Expositores mostra o repasse de vendas do portal ainda sem acerto.
+- **Visual**: menu lateral preto com marca Eficaz BR em verde, barra inferior no celular, botão fixo
+  de carrinho no celular, ganhos em verde, login no mesmo visual.
+- **Correção**: o botão "Editar" preço do expositor (publicado em 02/12) não salvava valores com
+  vírgula — refeito.
+- Migration aditiva `20261203120000_portal_pdv_repasse` (aplicada no dev-local).
+
+**Testes**: typecheck ok; lint 9 avisos (mesmo número de antes); unitários 197/197; integração
+displays + portal + PDV + colaboradores 63/63; `build:app` ok. Conferido no navegador local com
+dados de teste (apagados depois): login, venda com limite de estoque, comprovante, PIN, painel,
+fechamento e layout de celular. Telas da loja (tabela de preços, ficha, expositor) só por
+typecheck/build — sem login local da equipe.
+
+**Riscos / pendências**
+- Itens já pendurados nos expositores ficam sem repasse definido (ganho zero) até a loja preencher
+  a tabela ou usar "Editar" — a tela do expositor mostra "não definido".
+- Comprovante não é documento fiscal.
+- Publicar só depois de conferir; a migration roda no build da Vercel.

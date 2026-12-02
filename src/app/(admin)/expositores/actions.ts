@@ -6,8 +6,8 @@ import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays } from "@/lib/permissions";
 import {
-  commissionRuleSchema,
   displaySchema,
+  pinSchema,
   portalAccessSchema,
   resellerPriceSchema,
   resellerSchema,
@@ -22,14 +22,13 @@ import {
   loadDisplay,
   receiveSettlement,
   returnFromDisplay,
-  setDefaultResellerCommission,
   setDefaultResellerPrice,
-  setResellerProductCommission,
   setResellerProductPrice,
   settleDisplay,
   updateDisplayItemPrice,
 } from "@/modules/displays/display-service";
 import {
+  setResellerPin,
   setResellerPortalAccess,
   setRestockRequestStatus,
 } from "@/modules/reseller-portal/portal-service";
@@ -61,9 +60,6 @@ function normalizeReseller(data: ReturnType<typeof resellerSchema.parse>) {
     email: data.email || null,
     addressStreet: data.addressStreet || null,
     addressCity: data.addressCity || null,
-    commissionPercent: data.commissionPercent,
-    commissionType: data.commissionType,
-    commissionFixed: data.commissionFixed,
     status: data.status,
     notes: data.notes || null,
   };
@@ -223,7 +219,13 @@ export async function setDisplayRetiredAction(id: string, retired: boolean): Pro
 
 export async function loadDisplayAction(
   displayId: string,
-  input: { productId: string; quantity: number; unitPrice: number; saveAsResellerPrice?: boolean }
+  input: {
+    productId: string;
+    quantity: number;
+    unitPrice: number;
+    transferPrice: number;
+    saveAsResellerPrice?: boolean;
+  }
 ): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
@@ -245,7 +247,7 @@ export async function loadDisplayAction(
 
 export async function updateDisplayItemPriceAction(
   displayId: string,
-  input: { productId: string; unitPrice: number; saveAsResellerPrice?: boolean }
+  input: { productId: string; unitPrice: number; transferPrice: number; saveAsResellerPrice?: boolean }
 ): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
@@ -261,7 +263,7 @@ export async function updateDisplayItemPriceAction(
     description: result.data.description,
   });
   revalidateDisplays(displayId);
-  return { success: "Preço atualizado." };
+  return { success: "Preço e repasse atualizados." };
 }
 
 export async function returnFromDisplayAction(
@@ -335,72 +337,36 @@ export async function receiveSettlementAction(
 
 // ---------------------------------------------------------------- Tabelas de preço
 
-export async function setDefaultResellerPriceAction(input: {
-  productId: string;
-  price: number | null;
-}): Promise<ActionResult> {
+type PriceInput = { productId: string; price?: number | null; transferPrice?: number | null };
+
+function priceMessage(input: PriceInput, who: string) {
+  return input.price == null && input.transferPrice == null
+    ? `Valores ${who} removidos.`
+    : `Valores ${who} salvos.`;
+}
+
+export async function setDefaultResellerPriceAction(input: PriceInput): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
   const parsed = resellerPriceSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
-  const result = await setDefaultResellerPrice(user.tenantId, parsed.data.productId, parsed.data.price);
+  const { productId, ...fields } = parsed.data;
+  const result = await setDefaultResellerPrice(user.tenantId, productId, fields);
   if (!result.ok) return { error: result.error };
   revalidatePath("/expositores/tabela-precos");
-  return { success: parsed.data.price === null ? "Preço padrão removido." : "Preço padrão salvo." };
+  return { success: priceMessage(parsed.data, "padrão") };
 }
 
-export async function setResellerPriceAction(
-  resellerId: string,
-  input: { productId: string; price: number | null }
-): Promise<ActionResult> {
+export async function setResellerPriceAction(resellerId: string, input: PriceInput): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
   const parsed = resellerPriceSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
-  const result = await setResellerProductPrice(
-    user.tenantId,
-    resellerId,
-    parsed.data.productId,
-    parsed.data.price
-  );
+  const { productId, ...fields } = parsed.data;
+  const result = await setResellerProductPrice(user.tenantId, resellerId, productId, fields);
   if (!result.ok) return { error: result.error };
   revalidatePath(`/expositores/revendedores/${resellerId}`);
-  return { success: parsed.data.price === null ? "Preço do revendedor removido." : "Preço do revendedor salvo." };
-}
-
-export async function setDefaultResellerCommissionAction(input: {
-  productId: string;
-  rule: { type: "PERCENT" | "FIXED"; value: number } | null;
-}): Promise<ActionResult> {
-  const user = await requireDisplayManager();
-  if (!user) return NO_PERMISSION;
-  const parsed = commissionRuleSchema.safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
-  const result = await setDefaultResellerCommission(user.tenantId, parsed.data.productId, parsed.data.rule);
-  if (!result.ok) return { error: result.error };
-  revalidatePath("/expositores/tabela-precos");
-  return { success: parsed.data.rule === null ? "Comissão padrão removida." : "Comissão padrão salva." };
-}
-
-export async function setResellerCommissionAction(
-  resellerId: string,
-  input: { productId: string; rule: { type: "PERCENT" | "FIXED"; value: number } | null }
-): Promise<ActionResult> {
-  const user = await requireDisplayManager();
-  if (!user) return NO_PERMISSION;
-  const parsed = commissionRuleSchema.safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
-  const result = await setResellerProductCommission(
-    user.tenantId,
-    resellerId,
-    parsed.data.productId,
-    parsed.data.rule
-  );
-  if (!result.ok) return { error: result.error };
-  revalidatePath(`/expositores/revendedores/${resellerId}`);
-  return {
-    success: parsed.data.rule === null ? "Comissão do revendedor removida." : "Comissão do revendedor salva.",
-  };
+  return { success: priceMessage(parsed.data, "do revendedor") };
 }
 
 // ---------------------------------------------------------------- Portal do Representante
@@ -435,6 +401,27 @@ export async function setPortalAccessAction(
       ? `Acesso liberado. Login: ${result.username}`
       : "Acesso bloqueado — o representante não consegue mais entrar.",
   };
+}
+
+/** PIN do administrativo do portal — a loja cria ou troca (o revendedor esqueceu, por ex.). */
+export async function setResellerPinAction(resellerId: string, pin: string): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  const parsed = pinSchema.safeParse(pin);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "PIN inválido." };
+  const result = await setResellerPin(user.tenantId, resellerId, parsed.data);
+  if (!result.ok) return { error: result.error };
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name,
+    action: "reseller.portal_access",
+    entity: "reseller",
+    entityId: resellerId,
+    description: "PIN do administrativo do portal definido pela loja",
+  });
+  revalidatePath(`/expositores/revendedores/${resellerId}`);
+  return { success: "PIN definido. Passe para o revendedor — ele pode trocar depois no portal." };
 }
 
 export async function setRestockStatusAction(

@@ -9,21 +9,16 @@ import {
   displaySettlementSchema,
   type DisplaySettlementInput,
 } from "@/lib/validations/display";
-import {
-  lineCommission,
-  resellerGeneralRule,
-  resolveCommissionRule,
-  type CommissionKind,
-  type CommissionRule,
-} from "./commission";
+import { resolveTransferPrice, round2, summarizeLines } from "./transfer";
 
 /**
  * Expositores em consignação.
  *
  * A mercadoria nunca deixa de ser da loja: a carga tira do estoque da loja e
  * passa para o saldo do expositor (`DisplayItem`), o recolhimento devolve, e o
- * acerto apura o que foi vendido no ponto (saldo − contagem da visita),
- * desconta a comissão do revendedor e registra o valor a receber. Recebido em
+ * acerto junta as vendas feitas no PDV do portal (já baixadas do saldo) com o
+ * que faltou na contagem da visita sem venda registrada, e registra o repasse
+ * a receber (ver `transfer.ts`: ganho do revendedor = venda − repasse). Recebido em
  * dinheiro, vira um suprimento no caixa aberto — entra na conferência da gaveta
  * como qualquer outro dinheiro que chega no balcão.
  */
@@ -34,10 +29,6 @@ type Tx = Prisma.TransactionClient;
 export type ServiceResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string };
 
 class DisplayError extends Error {}
-
-function round2(value: number) {
-  return Math.round(value * 100) / 100;
-}
 
 /** Próximo código livre no formato `EXP-001`, a partir do maior já usado. */
 export async function suggestNextDisplayCode(tenantId: string) {
@@ -53,9 +44,7 @@ async function findDisplay(tx: Tx, tenantId: string, displayId: string) {
   const display = await tx.display.findFirst({
     where: { id: displayId, tenantId },
     include: {
-      reseller: {
-        select: { id: true, name: true, commissionType: true, commissionPercent: true, commissionFixed: true },
-      },
+      reseller: { select: { id: true, name: true } },
     },
   });
   if (!display) throw new DisplayError("Expositor não encontrado.");
@@ -110,7 +99,7 @@ export async function loadDisplay(actor: Actor, displayId: string, input: unknow
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." } as const;
   }
-  const { productId, quantity, unitPrice, saveAsResellerPrice } = parsed.data;
+  const { productId, quantity, unitPrice, transferPrice, saveAsResellerPrice } = parsed.data;
 
   return run(() =>
     prisma.$transaction(async (tx) => {
@@ -153,8 +142,9 @@ export async function loadDisplay(actor: Actor, displayId: string, input: unknow
           productId: product.id,
           quantity,
           unitPrice,
+          transferPrice,
         },
-        update: { quantity: { increment: quantity }, unitPrice },
+        update: { quantity: { increment: quantity }, unitPrice, transferPrice },
       });
       if (saveAsResellerPrice && display.reseller) {
         await tx.resellerProductPrice.upsert({
@@ -166,8 +156,9 @@ export async function loadDisplay(actor: Actor, displayId: string, input: unknow
             resellerId: display.reseller.id,
             productId: product.id,
             price: unitPrice,
+            transferPrice,
           },
-          update: { price: unitPrice },
+          update: { price: unitPrice, transferPrice },
         });
       }
       await tx.displayMovement.create({
@@ -187,16 +178,17 @@ export async function loadDisplay(actor: Actor, displayId: string, input: unknow
 }
 
 /**
- * Muda o preço de um produto que já está no expositor (vale para o que ainda
- * não foi vendido — o próximo acerto usa o preço novo). Opcionalmente grava
- * como o preço combinado com o revendedor, para as próximas cargas.
+ * Muda o preço de venda e o repasse de um produto que já está no expositor
+ * (vale para as próximas vendas — o que já foi vendido no PDV fica com os
+ * valores da venda). Opcionalmente grava como os valores combinados com o
+ * revendedor, para as próximas cargas.
  */
 export async function updateDisplayItemPrice(actor: Actor, displayId: string, input: unknown) {
   const parsed = displayItemPriceSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." } as const;
   }
-  const { productId, unitPrice, saveAsResellerPrice } = parsed.data;
+  const { productId, unitPrice, transferPrice, saveAsResellerPrice } = parsed.data;
 
   return run(() =>
     prisma.$transaction(async (tx) => {
@@ -211,16 +203,22 @@ export async function updateDisplayItemPrice(actor: Actor, displayId: string, in
       if (!item || item.quantity <= 0) throw new DisplayError("Este produto não está no expositor.");
 
       const previous = Number(item.unitPrice);
-      await tx.displayItem.update({ where: { id: item.id }, data: { unitPrice } });
+      await tx.displayItem.update({ where: { id: item.id }, data: { unitPrice, transferPrice } });
       if (saveAsResellerPrice && display.reseller) {
         await tx.resellerProductPrice.upsert({
           where: { resellerId_productId: { resellerId: display.reseller.id, productId } },
-          create: { tenantId: actor.tenantId, resellerId: display.reseller.id, productId, price: unitPrice },
-          update: { price: unitPrice },
+          create: {
+            tenantId: actor.tenantId,
+            resellerId: display.reseller.id,
+            productId,
+            price: unitPrice,
+            transferPrice,
+          },
+          update: { price: unitPrice, transferPrice },
         });
       }
       return {
-        description: `${display.code}: preço de ${item.product.name} ${formatBRL(previous)} → ${formatBRL(unitPrice)}`,
+        description: `${display.code}: ${item.product.name} — venda ${formatBRL(previous)} → ${formatBRL(unitPrice)}, repasse ${formatBRL(transferPrice)}`,
       };
     })
   );
@@ -282,8 +280,13 @@ export async function returnFromDisplay(actor: Actor, displayId: string, input: 
 }
 
 /**
- * Acerto da visita. Para cada produto, a contagem do que sobrou no expositor;
- * produto não informado é tratado como "não mexeu" (nada vendido).
+ * Acerto da visita. Junta:
+ *   - as vendas do PDV do portal ainda não acertadas (já saíram do saldo);
+ *   - o que faltou na contagem sem venda registrada ("vendido sem registro"),
+ *     cobrado pelo repasse que vale hoje — e baixado do saldo agora.
+ * Produto não informado na contagem é tratado como "bate com o sistema".
+ * O valor a receber é o repasse; o ganho do revendedor fica em
+ * `commissionAmount` (venda − repasse).
  */
 export async function settleDisplay(
   actor: Actor,
@@ -299,13 +302,19 @@ export async function settleDisplay(
   return run(() =>
     prisma.$transaction(async (tx) => {
       const display = await findDisplay(tx, actor.tenantId, displayId);
-      const items = await tx.displayItem.findMany({
-        where: { displayId: display.id },
-        include: { product: { select: { name: true } } },
-      });
+      const [items, pendingSales] = await Promise.all([
+        tx.displayItem.findMany({
+          where: { displayId: display.id },
+          include: { product: { select: { name: true } } },
+        }),
+        tx.resellerSale.findMany({
+          where: { displayId: display.id, settlementId: null, status: "COMPLETED" },
+          include: { items: true },
+        }),
+      ]);
       const countByProduct = new Map(parsed.data.counts.map((c) => [c.productId, c.remaining]));
 
-      const sold: { item: (typeof items)[number]; quantity: number }[] = [];
+      const unregistered: { item: (typeof items)[number]; quantity: number }[] = [];
       for (const item of items) {
         const remaining = countByProduct.get(item.productId) ?? item.quantity;
         if (remaining > item.quantity) {
@@ -313,35 +322,40 @@ export async function settleDisplay(
             `${item.product.name}: a contagem (${remaining}) é maior que o saldo do expositor (${item.quantity}). Se levou mais mercadoria, registre uma carga antes.`
           );
         }
-        if (remaining < item.quantity) sold.push({ item, quantity: item.quantity - remaining });
+        if (remaining < item.quantity) unregistered.push({ item, quantity: item.quantity - remaining });
       }
 
-      const grossAmount = round2(
-        sold.reduce((acc, s) => acc + s.quantity * Number(s.item.unitPrice), 0)
-      );
-      // Comissão produto a produto (ver `commission.ts`): combinada com o
-      // revendedor → padrão do produto → geral do revendedor.
-      const rules = await loadCommissionRules(
+      const transfers = await resolveItemTransfers(
         tx,
         actor.tenantId,
         display.reseller?.id ?? null,
-        sold.map((s) => s.item.productId)
+        unregistered.map((u) => u.item)
       );
-      const generalRule = resellerGeneralRule(display.reseller);
-      const soldWithCommission = sold.map((s) => {
-        const { rule } = resolveCommissionRule({
-          resellerProduct: rules.resellerProduct.get(s.item.productId) ?? null,
-          defaultProduct: rules.defaultProduct.get(s.item.productId) ?? null,
-          reseller: generalRule,
-        });
-        return { ...s, rule, commission: lineCommission(rule, Number(s.item.unitPrice), s.quantity) };
-      });
-      const commissionAmount = round2(soldWithCommission.reduce((acc, s) => acc + s.commission, 0));
-      // Histórico: % geral do revendedor no momento (0 quando a geral é R$ fixo).
-      // O valor que vale é `commissionAmount`, somado linha a linha.
-      const commissionPercent = generalRule.type === "PERCENT" ? generalRule.value : 0;
-      const netAmount = round2(grossAmount - commissionAmount);
-      const itemsSold = sold.reduce((acc, s) => acc + s.quantity, 0);
+
+      // Uma linha por produto: vendas do PDV + vendido sem registro.
+      const lines = new Map<string, { quantity: number; total: number; transfer: number }>();
+      const add = (productId: string, quantity: number, unitPrice: number, transferPrice: number) => {
+        const line = lines.get(productId) ?? { quantity: 0, total: 0, transfer: 0 };
+        line.quantity += quantity;
+        line.total += quantity * unitPrice;
+        line.transfer += quantity * transferPrice;
+        lines.set(productId, line);
+      };
+      for (const sale of pendingSales) {
+        for (const i of sale.items) add(i.productId, i.quantity, Number(i.unitPrice), Number(i.transferPrice));
+      }
+      for (const u of unregistered) {
+        add(u.item.productId, u.quantity, Number(u.item.unitPrice), transfers.get(u.item.productId) ?? Number(u.item.unitPrice));
+      }
+
+      const summary = summarizeLines(
+        [...lines.values()].map((l) => ({ quantity: 1, unitPrice: l.total, transferPrice: l.transfer }))
+      );
+      const grossAmount = summary.total;
+      const netAmount = summary.transfer;
+      const commissionAmount = summary.gain;
+      const itemsSold = [...lines.values()].reduce((acc, l) => acc + l.quantity, 0);
+      const unregisteredItems = unregistered.reduce((acc, u) => acc + u.quantity, 0);
 
       const paid = !!paymentMethod || netAmount === 0;
       const cashMovementId =
@@ -360,10 +374,11 @@ export async function settleDisplay(
           displayId: display.id,
           resellerId: display.reseller?.id ?? null,
           grossAmount,
-          commissionPercent,
+          commissionPercent: 0,
           commissionAmount,
           netAmount,
           itemsSold,
+          unregisteredItems,
           paymentMethod: netAmount > 0 ? (paymentMethod as PaymentMethod | null) : null,
           paidAt: paid ? new Date() : null,
           cashMovementId,
@@ -372,22 +387,33 @@ export async function settleDisplay(
         },
       });
 
-      for (const s of soldWithCommission) {
-        await tx.displayItem.update({
-          where: { id: s.item.id },
-          data: { quantity: { decrement: s.quantity } },
+      if (pendingSales.length > 0) {
+        // Condicional em `settlementId: null`: dois acertos ao mesmo tempo não pegam a mesma venda.
+        const linked = await tx.resellerSale.updateMany({
+          where: { id: { in: pendingSales.map((s) => s.id) }, settlementId: null, status: "COMPLETED" },
+          data: { settlementId: settlement.id },
         });
+        if (linked.count !== pendingSales.length) {
+          throw new DisplayError("As vendas do portal mudaram durante o acerto. Tente de novo.");
+        }
+      }
+      for (const u of unregistered) {
+        await tx.displayItem.update({
+          where: { id: u.item.id },
+          data: { quantity: { decrement: u.quantity } },
+        });
+      }
+      for (const [productId, line] of lines) {
         await tx.displayMovement.create({
           data: {
             tenantId: actor.tenantId,
             displayId: display.id,
-            productId: s.item.productId,
+            productId,
             type: "SOLD",
-            quantity: s.quantity,
-            unitPrice: s.item.unitPrice,
-            commissionType: s.rule.type,
-            commissionValue: s.rule.value,
-            commissionAmount: s.commission,
+            quantity: line.quantity,
+            unitPrice: round2(line.total / line.quantity),
+            transferPrice: round2(line.transfer / line.quantity),
+            commissionAmount: round2(line.total - line.transfer),
             settlementId: settlement.id,
             userId: actor.id,
           },
@@ -396,57 +422,77 @@ export async function settleDisplay(
 
       return {
         settlementId: settlement.id,
-        description: `${display.code}: ${itemsSold} un. vendidas, ${formatBRL(grossAmount)} bruto, ${formatBRL(netAmount)} líquido${paid ? "" : " (a receber)"}`,
+        description: `${display.code}: ${itemsSold} un. vendidas${unregisteredItems ? ` (${unregisteredItems} sem registro)` : ""}, ${formatBRL(grossAmount)} vendido, ${formatBRL(netAmount)} de repasse${paid ? "" : " (a receber)"}`,
       };
     })
   );
 }
 
-/** Regras de comissão por produto (combinada com o revendedor e padrão). */
-async function loadCommissionRules(
+/** Repasse por produto nas tabelas (combinado com o revendedor e padrão). */
+async function loadTransferTables(
   tx: Tx | typeof prisma,
   tenantId: string,
   resellerId: string | null,
   productIds: string[]
 ) {
   const [defaults, perReseller] = await Promise.all([
-    tx.resellerDefaultCommission.findMany({
-      where: { tenantId, productId: { in: productIds } },
-      select: { productId: true, type: true, value: true },
+    tx.resellerDefaultPrice.findMany({
+      where: { tenantId, productId: { in: productIds }, transferPrice: { not: null } },
+      select: { productId: true, transferPrice: true },
     }),
     resellerId
-      ? tx.resellerProductCommission.findMany({
-          where: { tenantId, resellerId, productId: { in: productIds } },
-          select: { productId: true, type: true, value: true },
+      ? tx.resellerProductPrice.findMany({
+          where: { tenantId, resellerId, productId: { in: productIds }, transferPrice: { not: null } },
+          select: { productId: true, transferPrice: true },
         })
       : Promise.resolve([]),
   ]);
-  const toMap = (rows: { productId: string; type: CommissionKind; value: unknown }[]) =>
-    new Map<string, CommissionRule>(rows.map((r) => [r.productId, { type: r.type, value: Number(r.value) }]));
-  return { defaultProduct: toMap(defaults), resellerProduct: toMap(perReseller) };
+  const toMap = (rows: { productId: string; transferPrice: unknown }[]) =>
+    new Map<string, number>(rows.map((r) => [r.productId, Number(r.transferPrice)]));
+  return { defaults: toMap(defaults), reseller: toMap(perReseller) };
 }
 
 /**
- * Regra de comissão que vale hoje para cada produto de um expositor — a mesma
- * que o acerto vai usar. Para a prévia na tela de visita.
+ * Repasse que vale hoje para cada item de expositor (ver `transfer.ts`) —
+ * o mesmo da venda no PDV e do acerto.
  */
-export async function resolveDisplayCommissionRules(
+export async function resolveItemTransfers(
+  tx: Tx | typeof prisma,
   tenantId: string,
-  reseller: Parameters<typeof resellerGeneralRule>[0] & { id: string } | null,
-  productIds: string[]
+  resellerId: string | null,
+  items: { productId: string; unitPrice: unknown; transferPrice: unknown }[]
 ) {
-  const rules = await loadCommissionRules(prisma, tenantId, reseller?.id ?? null, productIds);
-  const generalRule = resellerGeneralRule(reseller);
+  const tables = await loadTransferTables(tx, tenantId, resellerId, items.map((i) => i.productId));
   return new Map(
-    productIds.map((productId) => [
-      productId,
-      resolveCommissionRule({
-        resellerProduct: rules.resellerProduct.get(productId) ?? null,
-        defaultProduct: rules.defaultProduct.get(productId) ?? null,
-        reseller: generalRule,
+    items.map((i) => [
+      i.productId,
+      resolveTransferPrice({
+        unitPrice: Number(i.unitPrice),
+        itemTransfer: i.transferPrice === null || i.transferPrice === undefined ? null : Number(i.transferPrice),
+        resellerTransfer: tables.reseller.get(i.productId) ?? null,
+        defaultTransfer: tables.defaults.get(i.productId) ?? null,
       }),
     ])
   );
+}
+
+/** Vendas do PDV de um expositor que ainda vão entrar no próximo acerto. */
+export async function getPendingPdvSales(tenantId: string, displayId: string) {
+  const sales = await prisma.resellerSale.findMany({
+    where: { tenantId, displayId, settlementId: null, status: "COMPLETED" },
+    include: { items: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const summary = summarizeLines(
+    sales.flatMap((s) =>
+      s.items.map((i) => ({
+        quantity: i.quantity,
+        unitPrice: Number(i.unitPrice),
+        transferPrice: Number(i.transferPrice),
+      }))
+    )
+  );
+  return { count: sales.length, ...summary };
 }
 
 /** Recebe um acerto que ficou "a receber". */
@@ -495,7 +541,7 @@ export async function getDisplaysOverview(tenantId: string) {
   monthStart.setDate(1);
   monthStart.setHours(0, 0, 0, 0);
 
-  const [displays, pending, monthSales, resellerCounts] = await Promise.all([
+  const [displays, pending, monthSales, resellerCounts, unsettledPdv] = await Promise.all([
     prisma.display.findMany({
       where: { tenantId },
       include: {
@@ -519,6 +565,11 @@ export async function getDisplaysOverview(tenantId: string) {
       _sum: { grossAmount: true, netAmount: true, itemsSold: true },
     }),
     prisma.reseller.groupBy({ by: ["status"], where: { tenantId }, _count: true }),
+    prisma.resellerSale.aggregate({
+      where: { tenantId, settlementId: null, status: "COMPLETED" },
+      _sum: { transferTotal: true, total: true },
+      _count: true,
+    }),
   ]);
 
   const now = Date.now();
@@ -554,6 +605,9 @@ export async function getDisplaysOverview(tenantId: string) {
       units: rows.reduce((acc, r) => acc + r.units, 0),
       pendingAmount: Number(pending._sum.netAmount ?? 0),
       pendingCount: pending._count,
+      /** Repasse das vendas do PDV do portal que ainda não entraram em acerto. */
+      unsettledPdvTransfer: Number(unsettledPdv._sum.transferTotal ?? 0),
+      unsettledPdvSales: unsettledPdv._count,
       monthGross: Number(monthSales._sum.grossAmount ?? 0),
       monthNet: Number(monthSales._sum.netAmount ?? 0),
       monthItems: monthSales._sum.itemsSold ?? 0,
@@ -565,8 +619,9 @@ export async function getDisplaysOverview(tenantId: string) {
 }
 
 // ---------------------------------------------------------------------------
-// Tabelas de preço. Ordem de prioridade na carga: preço combinado com o
-// revendedor → preço padrão de revendedor → preço de venda da loja.
+// Tabelas de preço e repasse. Na carga, vale nesta ordem: o combinado com o
+// revendedor → o padrão de revendedor → (preço) o preço da loja / (repasse)
+// nenhum, a definir na hora.
 // ---------------------------------------------------------------------------
 
 export type PricedProduct = {
@@ -576,19 +631,24 @@ export type PricedProduct = {
   salePrice: number;
   stockQty: number;
   defaultPrice: number | null;
+  defaultTransfer: number | null;
   resellerPrice: number | null;
-  /** Comissão padrão do produto (todos os revendedores). */
-  defaultCommission: CommissionRule | null;
-  /** Comissão combinada com o revendedor pedido em `listPricedProducts`. */
-  resellerCommission: CommissionRule | null;
+  resellerTransfer: number | null;
 };
 
-/** Preço sugerido para a carga, seguindo a prioridade acima. */
+/** Preço de venda sugerido para a carga, seguindo a prioridade acima. */
 export function suggestedResellerPrice(p: Pick<PricedProduct, "salePrice" | "defaultPrice" | "resellerPrice">) {
   return p.resellerPrice ?? p.defaultPrice ?? p.salePrice;
 }
 
-/** Produtos ativos da loja com os preços de revenda já resolvidos. */
+/** Repasse sugerido para a carga (nulo = ainda não definido em tabela). */
+export function suggestedTransferPrice(p: Pick<PricedProduct, "defaultTransfer" | "resellerTransfer">) {
+  return p.resellerTransfer ?? p.defaultTransfer;
+}
+
+const toNumber = (value: unknown) => (value === null || value === undefined ? null : Number(value));
+
+/** Produtos ativos da loja com preços e repasses de revenda já resolvidos. */
 export async function listPricedProducts(
   tenantId: string,
   options: { resellerId?: string | null; onlyInStock?: boolean } = {}
@@ -605,118 +665,94 @@ export async function listPricedProducts(
       costPrice: true,
       salePrice: true,
       stockQty: true,
-      resellerDefaultPrice: { select: { price: true } },
-      resellerDefaultCommission: { select: { type: true, value: true } },
+      resellerDefaultPrice: { select: { price: true, transferPrice: true } },
       ...(options.resellerId && {
-        resellerPrices: { where: { resellerId: options.resellerId }, select: { price: true } },
-        resellerCommissions: {
+        resellerPrices: {
           where: { resellerId: options.resellerId },
-          select: { type: true, value: true },
+          select: { price: true, transferPrice: true },
         },
       }),
     },
     orderBy: { name: "asc" },
   });
-  return products.map((p) => ({
-    id: p.id,
-    name: p.name,
-    costPrice: Number(p.costPrice),
-    salePrice: Number(p.salePrice),
-    stockQty: p.stockQty,
-    defaultPrice: p.resellerDefaultPrice ? Number(p.resellerDefaultPrice.price) : null,
-    resellerPrice:
-      "resellerPrices" in p && Array.isArray(p.resellerPrices) && p.resellerPrices[0]
-        ? Number(p.resellerPrices[0].price)
-        : null,
-    defaultCommission: p.resellerDefaultCommission
-      ? { type: p.resellerDefaultCommission.type, value: Number(p.resellerDefaultCommission.value) }
-      : null,
-    resellerCommission:
-      "resellerCommissions" in p && Array.isArray(p.resellerCommissions) && p.resellerCommissions[0]
-        ? { type: p.resellerCommissions[0].type, value: Number(p.resellerCommissions[0].value) }
-        : null,
-  }));
+  return products.map((p) => {
+    const own =
+      "resellerPrices" in p && Array.isArray(p.resellerPrices)
+        ? (p.resellerPrices[0] as { price: unknown; transferPrice: unknown } | undefined)
+        : undefined;
+    return {
+      id: p.id,
+      name: p.name,
+      costPrice: Number(p.costPrice),
+      salePrice: Number(p.salePrice),
+      stockQty: p.stockQty,
+      defaultPrice: toNumber(p.resellerDefaultPrice?.price),
+      defaultTransfer: toNumber(p.resellerDefaultPrice?.transferPrice),
+      resellerPrice: toNumber(own?.price),
+      resellerTransfer: toNumber(own?.transferPrice),
+    };
+  });
 }
 
-/** Grava (ou apaga, com `price` nulo) o preço padrão de revendedor de um produto. */
-export async function setDefaultResellerPrice(tenantId: string, productId: string, price: number | null) {
+type PriceFields = { price?: number | null; transferPrice?: number | null };
+
+function mergeFields(current: { price: unknown; transferPrice: unknown } | null, fields: PriceFields) {
+  return {
+    price: fields.price !== undefined ? fields.price : toNumber(current?.price),
+    transferPrice: fields.transferPrice !== undefined ? fields.transferPrice : toNumber(current?.transferPrice),
+  };
+}
+
+/**
+ * Grava preço de venda e/ou repasse padrão de revendedor de um produto.
+ * Campo ausente não mexe; nulo apaga. Sem nenhum dos dois, a linha some.
+ */
+export async function setDefaultResellerPrice(tenantId: string, productId: string, fields: PriceFields) {
   const product = await prisma.product.findFirst({ where: { id: productId, tenantId }, select: { id: true } });
   if (!product) return { ok: false, error: "Produto não encontrado." } as const;
-  if (price === null) {
+  const current = await prisma.resellerDefaultPrice.findUnique({ where: { productId } });
+  const next = mergeFields(current, fields);
+  if (next.price !== null && next.transferPrice !== null && next.transferPrice > next.price) {
+    return { ok: false, error: "O repasse não pode ser maior que o preço de venda." } as const;
+  }
+  if (next.price === null && next.transferPrice === null) {
     await prisma.resellerDefaultPrice.deleteMany({ where: { productId, tenantId } });
   } else {
     await prisma.resellerDefaultPrice.upsert({
       where: { productId },
-      create: { tenantId, productId, price },
-      update: { price },
+      create: { tenantId, productId, ...next },
+      update: next,
     });
   }
   return { ok: true } as const;
 }
 
-/** Grava (ou apaga, com `price` nulo) o preço combinado com um revendedor. */
+/** Igual ao padrão, mas combinado com um revendedor. */
 export async function setResellerProductPrice(
   tenantId: string,
   resellerId: string,
   productId: string,
-  price: number | null
+  fields: PriceFields
 ) {
   const [reseller, product] = await Promise.all([
     prisma.reseller.findFirst({ where: { id: resellerId, tenantId }, select: { id: true } }),
     prisma.product.findFirst({ where: { id: productId, tenantId }, select: { id: true } }),
   ]);
   if (!reseller || !product) return { ok: false, error: "Revendedor ou produto não encontrado." } as const;
-  if (price === null) {
+  const current = await prisma.resellerProductPrice.findUnique({
+    where: { resellerId_productId: { resellerId, productId } },
+  });
+  const next = mergeFields(current, fields);
+  if (next.price !== null && next.transferPrice !== null && next.transferPrice > next.price) {
+    return { ok: false, error: "O repasse não pode ser maior que o preço de venda." } as const;
+  }
+  if (next.price === null && next.transferPrice === null) {
     await prisma.resellerProductPrice.deleteMany({ where: { resellerId, productId, tenantId } });
   } else {
     await prisma.resellerProductPrice.upsert({
       where: { resellerId_productId: { resellerId, productId } },
-      create: { tenantId, resellerId, productId, price },
-      update: { price },
-    });
-  }
-  return { ok: true } as const;
-}
-
-/** Grava (ou apaga, com `rule` nula) a comissão padrão de um produto. */
-export async function setDefaultResellerCommission(
-  tenantId: string,
-  productId: string,
-  rule: CommissionRule | null
-) {
-  const product = await prisma.product.findFirst({ where: { id: productId, tenantId }, select: { id: true } });
-  if (!product) return { ok: false, error: "Produto não encontrado." } as const;
-  if (rule === null) {
-    await prisma.resellerDefaultCommission.deleteMany({ where: { productId, tenantId } });
-  } else {
-    await prisma.resellerDefaultCommission.upsert({
-      where: { productId },
-      create: { tenantId, productId, type: rule.type, value: rule.value },
-      update: { type: rule.type, value: rule.value },
-    });
-  }
-  return { ok: true } as const;
-}
-
-/** Grava (ou apaga, com `rule` nula) a comissão combinada com um revendedor para um produto. */
-export async function setResellerProductCommission(
-  tenantId: string,
-  resellerId: string,
-  productId: string,
-  rule: CommissionRule | null
-) {
-  const [reseller, product] = await Promise.all([
-    prisma.reseller.findFirst({ where: { id: resellerId, tenantId }, select: { id: true } }),
-    prisma.product.findFirst({ where: { id: productId, tenantId }, select: { id: true } }),
-  ]);
-  if (!reseller || !product) return { ok: false, error: "Revendedor ou produto não encontrado." } as const;
-  if (rule === null) {
-    await prisma.resellerProductCommission.deleteMany({ where: { resellerId, productId, tenantId } });
-  } else {
-    await prisma.resellerProductCommission.upsert({
-      where: { resellerId_productId: { resellerId, productId } },
-      create: { tenantId, resellerId, productId, type: rule.type, value: rule.value },
-      update: { type: rule.type, value: rule.value },
+      create: { tenantId, resellerId, productId, ...next },
+      update: next,
     });
   }
   return { ok: true } as const;

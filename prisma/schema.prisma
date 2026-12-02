@@ -190,6 +190,8 @@ model Tenant {
   resellerDefaultCommissions     ResellerDefaultCommission[]
   resellerProductCommissions     ResellerProductCommission[]
   restockRequests                RestockRequest[]
+  resellerSales                  ResellerSale[]
+  resellerCashClosings           ResellerCashClosing[]
 
   // Central de Atendimento WhatsApp (ver bloco "Fase 9" no fim do arquivo).
   whatsAppIntegration   WhatsAppIntegration?
@@ -615,6 +617,7 @@ model Product {
   resellerPrices            ResellerProductPrice[]
   resellerDefaultCommission ResellerDefaultCommission?
   resellerCommissions       ResellerProductCommission[]
+  resellerSaleItems         ResellerSaleItem[]
   restockRequestItems       RestockRequestItem[]
   stockMovements            StockMovement[]
   saleItems                 SaleItem[]
@@ -2831,6 +2834,9 @@ model Reseller {
   /// Desligar bloqueia o acesso na hora (sessões abertas também param de valer).
   portalEnabled      Boolean        @default(false)
   portalLastLoginAt  DateTime?
+  /// PIN do administrativo do portal (hash). Separa o atendimento (PDV) da
+  /// área com ganhos, repasses e acertos.
+  portalPinHash      String?
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
 
@@ -2841,6 +2847,8 @@ model Reseller {
   commissions     ResellerProductCommission[]
   sessions        ResellerSession[]
   restockRequests RestockRequest[]
+  sales           ResellerSale[]
+  cashClosings    ResellerCashClosing[]
 
   @@index([tenantId, status])
   @@map("resellers")
@@ -2874,6 +2882,7 @@ model Display {
   movements       DisplayMovement[]
   settlements     DisplaySettlement[]
   restockRequests RestockRequest[]
+  sales           ResellerSale[]
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -2883,13 +2892,17 @@ model Display {
 /// Saldo atual de um produto dentro do expositor (o que deveria estar
 /// pendurado lá agora) e o preço praticado no expositor.
 model DisplayItem {
-  id        String   @id @default(cuid())
-  tenantId  String
-  displayId String
-  productId String
-  quantity  Int      @default(0)
-  unitPrice Decimal  @db.Decimal(10, 2)
-  updatedAt DateTime @updatedAt
+  id            String   @id @default(cuid())
+  tenantId      String
+  displayId     String
+  productId     String
+  quantity      Int      @default(0)
+  unitPrice     Decimal  @db.Decimal(10, 2)
+  /// Repasse à loja por unidade vendida. Ganho do revendedor = unitPrice −
+  /// transferPrice. Nulo = vale a tabela (revendedor → padrão); sem tabela,
+  /// o repasse é o preço inteiro (ganho zero).
+  transferPrice Decimal? @db.Decimal(10, 2)
+  updatedAt     DateTime @updatedAt
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   display Display @relation(fields: [displayId], references: [id], onDelete: Cascade)
@@ -2921,6 +2934,9 @@ model DisplayMovement {
   commissionType   CommissionType?
   commissionValue  Decimal?            @db.Decimal(10, 2)
   commissionAmount Decimal?            @db.Decimal(12, 2)
+  /// Só em SOLD (modelo de repasse): repasse por unidade. Aí
+  /// `commissionAmount` guarda o ganho do revendedor na linha.
+  transferPrice    Decimal?            @db.Decimal(10, 2)
   settlementId     String?
   userId           String
   createdAt        DateTime            @default(now())
@@ -2948,6 +2964,8 @@ model DisplaySettlement {
   commissionAmount  Decimal        @db.Decimal(12, 2)
   netAmount         Decimal        @db.Decimal(12, 2)
   itemsSold         Int
+  /// Unidades que faltaram na contagem sem venda registrada no PDV do portal.
+  unregisteredItems Int            @default(0)
   paymentMethod     PaymentMethod?
   paidAt            DateTime?
   /// Suprimento lançado no caixa aberto quando o acerto foi recebido em
@@ -2962,6 +2980,7 @@ model DisplaySettlement {
   reseller  Reseller?         @relation(fields: [resellerId], references: [id], onDelete: SetNull)
   user      User              @relation("DisplaySettlementUser", fields: [userId], references: [id])
   movements DisplayMovement[]
+  pdvSales  ResellerSale[]
 
   @@index([tenantId, createdAt])
   @@index([displayId, createdAt])
@@ -2972,11 +2991,14 @@ model DisplaySettlement {
 /// produto, sugerido na carga de qualquer expositor quando o revendedor não
 /// tem preço próprio para aquele produto.
 model ResellerDefaultPrice {
-  id        String   @id @default(cuid())
-  tenantId  String
-  productId String
-  price     Decimal  @db.Decimal(10, 2)
-  updatedAt DateTime @updatedAt
+  id            String   @id @default(cuid())
+  tenantId      String
+  productId     String
+  /// Preço de venda ao consumidor no expositor. Nulo = preço da loja.
+  price         Decimal? @db.Decimal(10, 2)
+  /// Repasse à loja por unidade vendida.
+  transferPrice Decimal? @db.Decimal(10, 2)
+  updatedAt     DateTime @updatedAt
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
@@ -2988,12 +3010,15 @@ model ResellerDefaultPrice {
 
 /// Preço combinado com um revendedor específico — vence o padrão.
 model ResellerProductPrice {
-  id         String   @id @default(cuid())
-  tenantId   String
-  resellerId String
-  productId  String
-  price      Decimal  @db.Decimal(10, 2)
-  updatedAt  DateTime @updatedAt
+  id            String   @id @default(cuid())
+  tenantId      String
+  resellerId    String
+  productId     String
+  /// Nulo = vale o padrão (ou o preço da loja).
+  price         Decimal? @db.Decimal(10, 2)
+  /// Repasse combinado com este revendedor. Nulo = vale o padrão.
+  transferPrice Decimal? @db.Decimal(10, 2)
+  updatedAt     DateTime @updatedAt
 
   tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   reseller Reseller @relation(fields: [resellerId], references: [id], onDelete: Cascade)
@@ -3057,6 +3082,8 @@ model ResellerSession {
   createdAt  DateTime  @default(now())
   lastUsedAt DateTime?
   revokedAt  DateTime?
+  /// Administrativo liberado pelo PIN até aqui (renovado a cada uso).
+  adminUntil DateTime?
 
   reseller Reseller @relation(fields: [resellerId], references: [id], onDelete: Cascade)
 
@@ -3119,4 +3146,92 @@ model RestockRequestItem {
   product Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
 
   @@map("restock_request_items")
+}
+
+// ---------------------------------------------------------------------------
+// PDV do Portal do Representante — venda ao consumidor feita no ponto, com
+// baixa na hora no saldo do expositor. O acerto com a loja junta as vendas
+// ainda não acertadas (`settlementId` nulo).
+// ---------------------------------------------------------------------------
+
+enum ResellerSaleStatus {
+  COMPLETED
+  CANCELED
+}
+
+model ResellerSale {
+  id              String             @id @default(cuid())
+  tenantId        String
+  resellerId      String
+  displayId       String
+  /// Número sequencial por revendedor (comprovante).
+  number          Int
+  /// Gerado no navegador a cada carrinho: o mesmo envio repetido não grava duas vendas.
+  clientRequestId String
+  status          ResellerSaleStatus @default(COMPLETED)
+  paymentMethod   PaymentMethod
+  total           Decimal            @db.Decimal(12, 2)
+  transferTotal   Decimal            @db.Decimal(12, 2)
+  itemsCount      Int
+  canceledAt      DateTime?
+  cancelReason    String?
+  closingId       String?
+  settlementId    String?
+  createdAt       DateTime           @default(now())
+
+  tenant     Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reseller   Reseller             @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+  display    Display              @relation(fields: [displayId], references: [id], onDelete: Cascade)
+  closing    ResellerCashClosing? @relation(fields: [closingId], references: [id], onDelete: SetNull)
+  settlement DisplaySettlement?   @relation(fields: [settlementId], references: [id], onDelete: SetNull)
+  items      ResellerSaleItem[]
+
+  @@unique([resellerId, number])
+  @@unique([resellerId, clientRequestId])
+  @@index([tenantId, createdAt])
+  @@index([displayId, settlementId])
+  @@map("reseller_sales")
+}
+
+model ResellerSaleItem {
+  id            String  @id @default(cuid())
+  saleId        String
+  productId     String
+  /// Nome do produto no momento da venda (comprovante).
+  name          String
+  quantity      Int
+  unitPrice     Decimal @db.Decimal(10, 2)
+  transferPrice Decimal @db.Decimal(10, 2)
+
+  sale    ResellerSale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([saleId])
+  @@map("reseller_sale_items")
+}
+
+/// Fechamento de caixa do expediente no portal. Só resume e congela as vendas
+/// do período — não quita nada com a loja (isso é o acerto).
+model ResellerCashClosing {
+  id            String   @id @default(cuid())
+  tenantId      String
+  resellerId    String
+  periodStart   DateTime
+  salesCount    Int
+  itemsSold     Int
+  total         Decimal  @db.Decimal(12, 2)
+  transferTotal Decimal  @db.Decimal(12, 2)
+  gainTotal     Decimal  @db.Decimal(12, 2)
+  cashTotal     Decimal  @db.Decimal(12, 2)
+  pixTotal      Decimal  @db.Decimal(12, 2)
+  debitTotal    Decimal  @db.Decimal(12, 2)
+  creditTotal   Decimal  @db.Decimal(12, 2)
+  createdAt     DateTime @default(now())
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reseller Reseller       @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+  sales    ResellerSale[]
+
+  @@index([resellerId, createdAt])
+  @@map("reseller_cash_closings")
 }
