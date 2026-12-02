@@ -61,6 +61,7 @@ export default async function RepresentantePainelPage() {
                       <th className="py-2 pr-2 font-medium">Produto</th>
                       <th className="py-2 pr-2 text-right font-medium">Qtd.</th>
                       <th className="py-2 pr-2 text-right font-medium">Valor combinado</th>
+                      <th className="py-2 pr-2 text-right font-medium">Sua comissão</th>
                       <th className="py-2 text-right font-medium">Total</th>
                     </tr>
                   </thead>
@@ -70,6 +71,7 @@ export default async function RepresentantePainelPage() {
                         <td className="py-2 pr-2 text-slate-900">{i.name}</td>
                         <td className="py-2 pr-2 text-right text-slate-600">{i.quantity}</td>
                         <td className="py-2 pr-2 text-right text-slate-600">{formatBRL(i.unitPrice)}</td>
+                        <td className="py-2 pr-2 text-right text-slate-600">{i.commissionLabel}</td>
                         <td className="py-2 text-right text-slate-900">{formatBRL(i.quantity * i.unitPrice)}</td>
                       </tr>
                     ))}

@@ -5,7 +5,13 @@ import { useRouter } from "next/navigation";
 import { formatBRL } from "@/lib/format";
 import { clsx } from "@/lib/clsx";
 import { Input } from "@/components/ui/input";
-import { setDefaultResellerPriceAction, setResellerPriceAction } from "./actions";
+import { formatCommissionRule, type CommissionKind, type CommissionRule } from "@/modules/displays/commission";
+import {
+  setDefaultResellerCommissionAction,
+  setDefaultResellerPriceAction,
+  setResellerCommissionAction,
+  setResellerPriceAction,
+} from "./actions";
 
 export type PriceRow = {
   id: string;
@@ -16,6 +22,8 @@ export type PriceRow = {
   stockQty: number;
   defaultPrice: number | null;
   resellerPrice: number | null;
+  defaultCommission: CommissionRule | null;
+  resellerCommission: CommissionRule | null;
 };
 
 function parsePrice(raw: string) {
@@ -40,10 +48,13 @@ export function PriceTableEditor({
   rows,
   resellerId,
   resellerName,
+  generalCommission,
 }: {
   rows: PriceRow[];
   resellerId?: string;
   resellerName?: string;
+  /** Comissão geral do revendedor (só na ficha dele) — vale quando o produto não tem a sua. */
+  generalCommission?: CommissionRule;
 }) {
   const [query, setQuery] = useState("");
   const [onlyPriced, setOnlyPriced] = useState(false);
@@ -85,15 +96,24 @@ export function PriceTableEditor({
               {resellerId && <th className="px-3 py-2 text-right font-medium">Preço deste revendedor</th>}
               {showCost && <th className="px-3 py-2 text-right font-medium">Margem</th>}
               <th className="px-3 py-2" />
+              <th className="px-3 py-2 font-medium">
+                {resellerId ? "Comissão deste revendedor" : "Comissão padrão"}
+              </th>
             </tr>
           </thead>
           <tbody>
             {filtered.slice(0, 300).map((row) => (
-              <PriceTableRow key={row.id} row={row} resellerId={resellerId} showCost={showCost} />
+              <PriceTableRow
+                key={row.id}
+                row={row}
+                resellerId={resellerId}
+                showCost={showCost}
+                generalCommission={generalCommission}
+              />
             ))}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-3 py-6 text-center text-text-muted">
+                <td colSpan={8} className="px-3 py-6 text-center text-text-muted">
                   Nenhum produto encontrado.
                 </td>
               </tr>
@@ -112,10 +132,12 @@ function PriceTableRow({
   row,
   resellerId,
   showCost,
+  generalCommission,
 }: {
   row: PriceRow;
   resellerId?: string;
   showCost: boolean;
+  generalCommission?: CommissionRule;
 }) {
   const router = useRouter();
   const current = resellerId ? row.resellerPrice : row.defaultPrice;
@@ -206,6 +228,106 @@ function PriceTableRow({
         {message.error && <span className="block text-xs text-danger">{message.error}</span>}
         {message.success && <span className="block text-xs text-success">Salvo</span>}
       </td>
+      <td className="whitespace-nowrap px-3 py-2">
+        <CommissionCell row={row} resellerId={resellerId} generalCommission={generalCommission} />
+      </td>
     </tr>
+  );
+}
+
+/**
+ * Comissão do produto: % do valor vendido ou R$ fixo por unidade. Vazio =
+ * vale a regra de cima (padrão do produto → geral do revendedor).
+ */
+function CommissionCell({
+  row,
+  resellerId,
+  generalCommission,
+}: {
+  row: PriceRow;
+  resellerId?: string;
+  generalCommission?: CommissionRule;
+}) {
+  const router = useRouter();
+  const current = resellerId ? row.resellerCommission : row.defaultCommission;
+  const [type, setType] = useState<CommissionKind>(current?.type ?? "PERCENT");
+  const [value, setValue] = useState(current ? current.value.toFixed(2).replace(".", ",") : "");
+  const [message, setMessage] = useState<{ error?: string; success?: string }>({});
+  const [isPending, startTransition] = useTransition();
+
+  const typed = parsePrice(value);
+  const invalid = value.trim() !== "" && (typed === null || (type === "PERCENT" && typed > 100));
+  const dirty =
+    value.trim() === ""
+      ? current !== null
+      : typed !== null && (current === null || typed !== current.value || type !== current.type);
+
+  // O que vale hoje quando este campo fica vazio.
+  const fallback = resellerId
+    ? row.defaultCommission
+      ? `padrão: ${formatCommissionRule(row.defaultCommission)}`
+      : generalCommission
+        ? `geral: ${formatCommissionRule(generalCommission)}`
+        : null
+    : "geral do revendedor";
+
+  function save(rule: CommissionRule | null) {
+    setMessage({});
+    startTransition(async () => {
+      const input = { productId: row.id, rule };
+      const result = resellerId
+        ? await setResellerCommissionAction(resellerId, input)
+        : await setDefaultResellerCommissionAction(input);
+      setMessage(result);
+      if (result.success) {
+        if (rule === null) setValue("");
+        router.refresh();
+      }
+    });
+  }
+
+  return (
+    <div className="flex items-center gap-2">
+      <select
+        value={type}
+        onChange={(e) => setType(e.target.value as CommissionKind)}
+        className="rounded-md border border-border bg-surface px-2 py-2 text-sm text-foreground"
+        aria-label={`Tipo de comissão de ${row.name}`}
+      >
+        <option value="PERCENT">%</option>
+        <option value="FIXED">R$/un.</option>
+      </select>
+      <Input
+        inputMode="decimal"
+        value={value}
+        placeholder={fallback ?? "—"}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && dirty && !invalid && typed !== null) save({ type, value: typed });
+        }}
+        className={clsx("w-36 text-right", invalid && "border-danger")}
+        aria-label={`Comissão de ${row.name}`}
+      />
+      <button
+        type="button"
+        disabled={!dirty || isPending || invalid}
+        onClick={() => save(value.trim() === "" || typed === null ? null : { type, value: typed })}
+        className="text-sm font-medium text-brand hover:underline disabled:text-text-muted disabled:no-underline"
+      >
+        {isPending ? "..." : "Salvar"}
+      </button>
+      {current !== null && !isPending && (
+        <button
+          type="button"
+          onClick={() => save(null)}
+          className="text-sm text-text-secondary hover:underline"
+          title={resellerId ? "Volta a valer a comissão padrão do produto ou a geral do revendedor" : "Volta a valer a comissão geral de cada revendedor"}
+        >
+          Limpar
+        </button>
+      )}
+      {message.error && <span className="text-xs text-danger">{message.error}</span>}
+      {message.success && <span className="text-xs text-success">Salvo</span>}
+    </div>
   );
 }

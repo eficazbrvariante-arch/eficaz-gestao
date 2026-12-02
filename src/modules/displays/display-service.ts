@@ -3,11 +3,19 @@ import { formatBRL } from "@/lib/format";
 import type { PaymentMethod } from "@/generated/prisma/enums";
 import type { Prisma } from "@/generated/prisma/client";
 import {
+  displayItemPriceSchema,
   displayLoadSchema,
   displayReturnSchema,
   displaySettlementSchema,
   type DisplaySettlementInput,
 } from "@/lib/validations/display";
+import {
+  lineCommission,
+  resellerGeneralRule,
+  resolveCommissionRule,
+  type CommissionKind,
+  type CommissionRule,
+} from "./commission";
 
 /**
  * Expositores em consignação.
@@ -44,7 +52,11 @@ export async function suggestNextDisplayCode(tenantId: string) {
 async function findDisplay(tx: Tx, tenantId: string, displayId: string) {
   const display = await tx.display.findFirst({
     where: { id: displayId, tenantId },
-    include: { reseller: { select: { id: true, name: true, commissionPercent: true } } },
+    include: {
+      reseller: {
+        select: { id: true, name: true, commissionType: true, commissionPercent: true, commissionFixed: true },
+      },
+    },
   });
   if (!display) throw new DisplayError("Expositor não encontrado.");
   if (display.status === "RETIRED") throw new DisplayError("Este expositor está aposentado.");
@@ -174,6 +186,46 @@ export async function loadDisplay(actor: Actor, displayId: string, input: unknow
   );
 }
 
+/**
+ * Muda o preço de um produto que já está no expositor (vale para o que ainda
+ * não foi vendido — o próximo acerto usa o preço novo). Opcionalmente grava
+ * como o preço combinado com o revendedor, para as próximas cargas.
+ */
+export async function updateDisplayItemPrice(actor: Actor, displayId: string, input: unknown) {
+  const parsed = displayItemPriceSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." } as const;
+  }
+  const { productId, unitPrice, saveAsResellerPrice } = parsed.data;
+
+  return run(() =>
+    prisma.$transaction(async (tx) => {
+      const display = await findDisplay(tx, actor.tenantId, displayId);
+      if (saveAsResellerPrice && !display.reseller) {
+        throw new DisplayError("Este expositor não está em nenhum revendedor para guardar o preço.");
+      }
+      const item = await tx.displayItem.findUnique({
+        where: { displayId_productId: { displayId: display.id, productId } },
+        include: { product: { select: { name: true } } },
+      });
+      if (!item || item.quantity <= 0) throw new DisplayError("Este produto não está no expositor.");
+
+      const previous = Number(item.unitPrice);
+      await tx.displayItem.update({ where: { id: item.id }, data: { unitPrice } });
+      if (saveAsResellerPrice && display.reseller) {
+        await tx.resellerProductPrice.upsert({
+          where: { resellerId_productId: { resellerId: display.reseller.id, productId } },
+          create: { tenantId: actor.tenantId, resellerId: display.reseller.id, productId, price: unitPrice },
+          update: { price: unitPrice },
+        });
+      }
+      return {
+        description: `${display.code}: preço de ${item.product.name} ${formatBRL(previous)} → ${formatBRL(unitPrice)}`,
+      };
+    })
+  );
+}
+
 /** Recolhimento: volta do expositor para o estoque da loja. */
 export async function returnFromDisplay(actor: Actor, displayId: string, input: unknown) {
   const parsed = displayReturnSchema.safeParse(input);
@@ -267,8 +319,27 @@ export async function settleDisplay(
       const grossAmount = round2(
         sold.reduce((acc, s) => acc + s.quantity * Number(s.item.unitPrice), 0)
       );
-      const commissionPercent = Number(display.reseller?.commissionPercent ?? 0);
-      const commissionAmount = round2((grossAmount * commissionPercent) / 100);
+      // Comissão produto a produto (ver `commission.ts`): combinada com o
+      // revendedor → padrão do produto → geral do revendedor.
+      const rules = await loadCommissionRules(
+        tx,
+        actor.tenantId,
+        display.reseller?.id ?? null,
+        sold.map((s) => s.item.productId)
+      );
+      const generalRule = resellerGeneralRule(display.reseller);
+      const soldWithCommission = sold.map((s) => {
+        const { rule } = resolveCommissionRule({
+          resellerProduct: rules.resellerProduct.get(s.item.productId) ?? null,
+          defaultProduct: rules.defaultProduct.get(s.item.productId) ?? null,
+          reseller: generalRule,
+        });
+        return { ...s, rule, commission: lineCommission(rule, Number(s.item.unitPrice), s.quantity) };
+      });
+      const commissionAmount = round2(soldWithCommission.reduce((acc, s) => acc + s.commission, 0));
+      // Histórico: % geral do revendedor no momento (0 quando a geral é R$ fixo).
+      // O valor que vale é `commissionAmount`, somado linha a linha.
+      const commissionPercent = generalRule.type === "PERCENT" ? generalRule.value : 0;
       const netAmount = round2(grossAmount - commissionAmount);
       const itemsSold = sold.reduce((acc, s) => acc + s.quantity, 0);
 
@@ -301,7 +372,7 @@ export async function settleDisplay(
         },
       });
 
-      for (const s of sold) {
+      for (const s of soldWithCommission) {
         await tx.displayItem.update({
           where: { id: s.item.id },
           data: { quantity: { decrement: s.quantity } },
@@ -314,6 +385,9 @@ export async function settleDisplay(
             type: "SOLD",
             quantity: s.quantity,
             unitPrice: s.item.unitPrice,
+            commissionType: s.rule.type,
+            commissionValue: s.rule.value,
+            commissionAmount: s.commission,
             settlementId: settlement.id,
             userId: actor.id,
           },
@@ -325,6 +399,53 @@ export async function settleDisplay(
         description: `${display.code}: ${itemsSold} un. vendidas, ${formatBRL(grossAmount)} bruto, ${formatBRL(netAmount)} líquido${paid ? "" : " (a receber)"}`,
       };
     })
+  );
+}
+
+/** Regras de comissão por produto (combinada com o revendedor e padrão). */
+async function loadCommissionRules(
+  tx: Tx | typeof prisma,
+  tenantId: string,
+  resellerId: string | null,
+  productIds: string[]
+) {
+  const [defaults, perReseller] = await Promise.all([
+    tx.resellerDefaultCommission.findMany({
+      where: { tenantId, productId: { in: productIds } },
+      select: { productId: true, type: true, value: true },
+    }),
+    resellerId
+      ? tx.resellerProductCommission.findMany({
+          where: { tenantId, resellerId, productId: { in: productIds } },
+          select: { productId: true, type: true, value: true },
+        })
+      : Promise.resolve([]),
+  ]);
+  const toMap = (rows: { productId: string; type: CommissionKind; value: unknown }[]) =>
+    new Map<string, CommissionRule>(rows.map((r) => [r.productId, { type: r.type, value: Number(r.value) }]));
+  return { defaultProduct: toMap(defaults), resellerProduct: toMap(perReseller) };
+}
+
+/**
+ * Regra de comissão que vale hoje para cada produto de um expositor — a mesma
+ * que o acerto vai usar. Para a prévia na tela de visita.
+ */
+export async function resolveDisplayCommissionRules(
+  tenantId: string,
+  reseller: Parameters<typeof resellerGeneralRule>[0] & { id: string } | null,
+  productIds: string[]
+) {
+  const rules = await loadCommissionRules(prisma, tenantId, reseller?.id ?? null, productIds);
+  const generalRule = resellerGeneralRule(reseller);
+  return new Map(
+    productIds.map((productId) => [
+      productId,
+      resolveCommissionRule({
+        resellerProduct: rules.resellerProduct.get(productId) ?? null,
+        defaultProduct: rules.defaultProduct.get(productId) ?? null,
+        reseller: generalRule,
+      }),
+    ])
   );
 }
 
@@ -456,6 +577,10 @@ export type PricedProduct = {
   stockQty: number;
   defaultPrice: number | null;
   resellerPrice: number | null;
+  /** Comissão padrão do produto (todos os revendedores). */
+  defaultCommission: CommissionRule | null;
+  /** Comissão combinada com o revendedor pedido em `listPricedProducts`. */
+  resellerCommission: CommissionRule | null;
 };
 
 /** Preço sugerido para a carga, seguindo a prioridade acima. */
@@ -481,8 +606,13 @@ export async function listPricedProducts(
       salePrice: true,
       stockQty: true,
       resellerDefaultPrice: { select: { price: true } },
+      resellerDefaultCommission: { select: { type: true, value: true } },
       ...(options.resellerId && {
         resellerPrices: { where: { resellerId: options.resellerId }, select: { price: true } },
+        resellerCommissions: {
+          where: { resellerId: options.resellerId },
+          select: { type: true, value: true },
+        },
       }),
     },
     orderBy: { name: "asc" },
@@ -497,6 +627,13 @@ export async function listPricedProducts(
     resellerPrice:
       "resellerPrices" in p && Array.isArray(p.resellerPrices) && p.resellerPrices[0]
         ? Number(p.resellerPrices[0].price)
+        : null,
+    defaultCommission: p.resellerDefaultCommission
+      ? { type: p.resellerDefaultCommission.type, value: Number(p.resellerDefaultCommission.value) }
+      : null,
+    resellerCommission:
+      "resellerCommissions" in p && Array.isArray(p.resellerCommissions) && p.resellerCommissions[0]
+        ? { type: p.resellerCommissions[0].type, value: Number(p.resellerCommissions[0].value) }
         : null,
   }));
 }
@@ -536,6 +673,50 @@ export async function setResellerProductPrice(
       where: { resellerId_productId: { resellerId, productId } },
       create: { tenantId, resellerId, productId, price },
       update: { price },
+    });
+  }
+  return { ok: true } as const;
+}
+
+/** Grava (ou apaga, com `rule` nula) a comissão padrão de um produto. */
+export async function setDefaultResellerCommission(
+  tenantId: string,
+  productId: string,
+  rule: CommissionRule | null
+) {
+  const product = await prisma.product.findFirst({ where: { id: productId, tenantId }, select: { id: true } });
+  if (!product) return { ok: false, error: "Produto não encontrado." } as const;
+  if (rule === null) {
+    await prisma.resellerDefaultCommission.deleteMany({ where: { productId, tenantId } });
+  } else {
+    await prisma.resellerDefaultCommission.upsert({
+      where: { productId },
+      create: { tenantId, productId, type: rule.type, value: rule.value },
+      update: { type: rule.type, value: rule.value },
+    });
+  }
+  return { ok: true } as const;
+}
+
+/** Grava (ou apaga, com `rule` nula) a comissão combinada com um revendedor para um produto. */
+export async function setResellerProductCommission(
+  tenantId: string,
+  resellerId: string,
+  productId: string,
+  rule: CommissionRule | null
+) {
+  const [reseller, product] = await Promise.all([
+    prisma.reseller.findFirst({ where: { id: resellerId, tenantId }, select: { id: true } }),
+    prisma.product.findFirst({ where: { id: productId, tenantId }, select: { id: true } }),
+  ]);
+  if (!reseller || !product) return { ok: false, error: "Revendedor ou produto não encontrado." } as const;
+  if (rule === null) {
+    await prisma.resellerProductCommission.deleteMany({ where: { resellerId, productId, tenantId } });
+  } else {
+    await prisma.resellerProductCommission.upsert({
+      where: { resellerId_productId: { resellerId, productId } },
+      create: { tenantId, resellerId, productId, type: rule.type, value: rule.value },
+      update: { type: rule.type, value: rule.value },
     });
   }
   return { ok: true } as const;

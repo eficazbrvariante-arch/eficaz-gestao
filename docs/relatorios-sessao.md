@@ -3509,3 +3509,72 @@ Robson2 arquivado e duplicado (criado em 01/11/2026, 14:14) continua no banco; o
 - **Testes:** lint (0 erros; os 9 avisos já existiam, nenhum no arquivo alterado), typecheck e
   `build:app` OK. Não aberto no navegador (sem login local).
 - **Pendências:** conferir a tela em produção depois do deploy.
+
+### 02/12/2026 — Atalho do Portal do Representante na tela do expositor
+- **Pedido:** o login e a senha do representante ficavam só na ficha do revendedor; o usuário não
+  achou a opção na tela do expositor.
+- **Mudança:** `src/app/(admin)/expositores/[id]/page.tsx` ganhou o card "Portal do Representante"
+  (coluna da direita): link `/representante/entrar` com botão **Copiar**, situação do acesso
+  (sem acesso criado / liberado / bloqueado), usuário e atalho para criar ou gerenciar usuário e
+  senha na ficha do revendedor. Sem revendedor ligado, o card explica que é preciso ligar um em
+  "Dados do expositor".
+- `src/components/ui/copy-field.tsx` passa a usar os tokens de cor do tema (estava com cores fixas,
+  mesmo problema do tema escuro). Também melhora a tela Configurações → Domínio.
+- **Branch:** `feat/expositor-atalho-portal`.
+- **Testes:** typecheck, lint (0 erros; 9 avisos antigos, nenhum nos arquivos alterados) e
+  `build:app` OK. Não aberto no navegador (sem login local).
+
+### 02/12/2026 (cont.) — Comissão do revendedor em % ou R$ fixo, por produto
+- **Pedido:** comissão não só em %, mas também em valor fixo — e por produto (uns em %, outros em R$).
+- **Regra** (`src/modules/displays/commission.ts`, pura, usada no servidor e na prévia da tela): cada
+  produto vendido usa a 1ª que existir — comissão combinada com o revendedor para o produto → comissão
+  padrão do produto → comissão geral do cadastro do revendedor. % = sobre o valor vendido da linha;
+  R$ = por unidade vendida, nunca acima do valor vendido da linha.
+- **Migration** `20261202120000_expositores_comissao_por_produto` (só acrescenta): `resellers.commissionType`
+  (padrão PERCENT) e `commissionFixed` (padrão 0); `display_movements.commissionType/Value/Amount`
+  (nulos nos acertos antigos); tabelas novas `reseller_default_commissions` e
+  `reseller_product_commissions`. Escrita à mão: o `migrate diff` contra o `dev-local` trazia DROPs de
+  tabelas/colunas de outro trabalho ainda fora do `main` — ficaram de fora. Aplicada no `dev-local`.
+- **Acerto** (`settleDisplay`): comissão somada linha a linha; cada linha SOLD guarda a regra e o valor.
+  `DisplaySettlement.commissionPercent` passa a ser só histórico da % geral (0 quando a geral é R$).
+- **Telas:** cadastro do revendedor com "Porcentagem (%)" ou "Valor fixo (R$ por unidade)"; coluna
+  "Comissão" (% ou R$/un., Salvar/Limpar) na Tabela de preços e na tabela da ficha do revendedor;
+  prévia do acerto calcula produto a produto e mostra a comissão de cada item; lista de revendedores e
+  cabeçalho do expositor mostram a regra geral. Portal do Representante: coluna "Sua comissão" no
+  painel e "Sua comissão" em cada produto do catálogo.
+- **Também nesta branch:** depois de salvar um revendedor novo, abre a ficha dele (onde fica o card de
+  usuário e senha do Portal), com aviso na tela de cadastro.
+- **Testes:** unitários 197/197 (7 novos da regra), integração 14/14 (expositores + portal; caso novo
+  com % combinada, R$ padrão do produto e R$ geral, e acerto antigo intacto), typecheck, lint (9 avisos
+  antigos, nenhum novo) e `build:app` OK. Não aberto no navegador (sem login local).
+- **Riscos/pendências:** a migration roda na production no próximo deploy (`npm run build` da Vercel);
+  conferir as telas em produção depois.
+
+### 02/12/2026 (cont.) — Editar o preço de um produto que já está no expositor
+- **Pedido:** ao lado de "Recolher", na tabela "No expositor agora", um "Editar" para aumentar ou
+  diminuir o valor do produto.
+- **Mudança:** botão **Editar** (campo de preço inline, Salvar/Cancelar, Enter/Esc) com a opção
+  "Guardar como preço de {revendedor} nas próximas cargas" (marcada por padrão). Serviço
+  `updateDisplayItemPrice` (só muda `DisplayItem.unitPrice`; quantidade e estoque não mudam; o próximo
+  acerto usa o preço novo), ação `updateDisplayItemPriceAction` com auditoria `display.item_price`.
+- **Testes:** integração 15/15 (caso novo: preço inválido e produto fora do expositor recusados; preço
+  novo vale no acerto e vira o preço combinado), unitários 197/197, typecheck, lint (sem avisos novos)
+  e `build:app` OK. Não aberto no navegador (sem login local).
+
+### 02/12/2026 (cont.) — Ponto sem valores de pagamento
+- **Pedido:** ao escolher o colaborador no Ponto, aparecia "Pagamentos pendentes" com o valor para
+  confirmar o recebimento com selfie — qualquer colaborador via quanto o outro recebe. Deixar só no
+  administrativo.
+- **Mudança:** removido o bloco "Pagamentos pendentes" de `src/app/(admin)/ponto/clock-widget.tsx` e as
+  server actions `getPendingLedgerEntriesAction` / `confirmEmployeeLedgerEntryAction` de
+  `src/app/(admin)/ponto/actions.ts` (sem elas o servidor também não entrega mais os valores), além do
+  schema `confirmEmployeeLedgerEntrySchema`, que ficou sem uso. Marcar como pago continua em
+  Colaboradores (Admin/Gerente). As funções do serviço ficam (cobertas pelos testes).
+- **Teste corrigido à parte:** `employee-merge.integration.test.ts` ("cobre todos os campos de
+  colaborador") já falhava no `main` desde o módulo Expositores (3 relações novas com User: quem fez a
+  movimentação, o acerto e atendeu o pedido). Decisão: ficam no cadastro antigo, como as movimentações
+  de caixa; contagem 43 → 46.
+- **Testes:** unitários 197/197, integração de colaboradores 39/39, typecheck, lint (sem avisos novos)
+  e `build:app` OK. Não aberto no navegador (sem login local).
+- **Atenção:** estas mudanças estão no mesmo diretório de trabalho da branch
+  `feat/expositor-atalho-portal` (sem commit); no commit, separar em branch própria.

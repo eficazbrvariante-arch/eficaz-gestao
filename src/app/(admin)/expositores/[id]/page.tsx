@@ -1,13 +1,16 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
-import { listPricedProducts } from "@/modules/displays/display-service";
+import { listPricedProducts, resolveDisplayCommissionRules } from "@/modules/displays/display-service";
+import { formatCommissionRule, resellerGeneralRule } from "@/modules/displays/commission";
 import { formatBRL, formatDate, formatDateTime } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { CopyField } from "@/components/ui/copy-field";
 import { NoDisplayPermission } from "../no-permission";
 import { DisplayForm } from "../display-form";
 import {
@@ -17,6 +20,7 @@ import {
   PAYMENT_LABELS,
 } from "../labels";
 import {
+  EditItemPriceButton,
   LoadForm,
   ReceiveSettlementForm,
   RetireDisplayButton,
@@ -65,15 +69,35 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
         }),
       ]);
 
+  const commissionRules = await resolveDisplayCommissionRules(
+    user.tenantId,
+    display.reseller,
+    display.items.map((i) => i.productId)
+  );
   const items = display.items.map((i) => ({
     productId: i.productId,
     name: i.product.name,
     quantity: i.quantity,
     unitPrice: Number(i.unitPrice),
+    commission: commissionRules.get(i.productId)?.rule ?? { type: "PERCENT" as const, value: 0 },
   }));
   const units = items.reduce((acc, i) => acc + i.quantity, 0);
   const value = items.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0);
-  const commissionPercent = Number(display.reseller?.commissionPercent ?? 0);
+  const generalCommission = resellerGeneralRule(display.reseller);
+
+  // Mesmo link do card "Portal do Representante" na ficha do revendedor.
+  const headerList = await headers();
+  const host = headerList.get("host") ?? "app.eficazbr.com.br";
+  const proto = headerList.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
+  const portalLoginUrl = `${proto}://${host}/representante/entrar`;
+  const reseller = display.reseller;
+  const portalStatus = !reseller
+    ? null
+    : !reseller.portalUsername || !reseller.portalPasswordHash
+      ? { label: "Sem acesso criado", variant: "neutral" as const }
+      : reseller.portalEnabled
+        ? { label: "Acesso liberado", variant: "success" as const }
+        : { label: "Acesso bloqueado", variant: "warning" as const };
 
   return (
     <div>
@@ -88,7 +112,7 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
         }
         description={
           display.reseller
-            ? `${display.reseller.name}${display.installedAt ? ` · instalado em ${formatDate(display.installedAt)}` : ""} · comissão ${commissionPercent}%`
+            ? `${display.reseller.name}${display.installedAt ? ` · instalado em ${formatDate(display.installedAt)}` : ""} · comissão ${formatCommissionRule(generalCommission)}${commissionRules.size > 0 && [...commissionRules.values()].some((r) => r.source !== "RESELLER") ? " (alguns produtos têm comissão própria)" : ""}`
             : "Ainda na loja — escolha o ponto em “Dados do expositor”."
         }
         actions={
@@ -134,7 +158,16 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                       </td>
                       <td className="py-2 text-right">
                         {!retired && (
-                          <ReturnItemButton displayId={display.id} productId={i.productId} max={i.quantity} />
+                          <div className="flex items-start justify-end gap-3">
+                            <EditItemPriceButton
+                              displayId={display.id}
+                              productId={i.productId}
+                              productName={i.name}
+                              unitPrice={i.unitPrice}
+                              resellerName={display.reseller?.name ?? null}
+                            />
+                            <ReturnItemButton displayId={display.id} productId={i.productId} max={i.quantity} />
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -147,7 +180,7 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
           {!retired && (
             <Card>
               <CardTitle>Visita / acerto</CardTitle>
-              <SettlementForm displayId={display.id} items={items} commissionPercent={commissionPercent} />
+              <SettlementForm displayId={display.id} items={items} />
             </Card>
           )}
 
@@ -205,6 +238,36 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
         </div>
 
         <div className="space-y-6 xl:col-span-2">
+          <Card>
+            <CardTitle>Portal do Representante</CardTitle>
+            {reseller && portalStatus ? (
+              <div className="space-y-3 text-sm">
+                <CopyField label="Link de acesso" value={portalLoginUrl} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={portalStatus.variant}>{portalStatus.label}</Badge>
+                  {reseller.portalUsername && (
+                    <span className="text-text-secondary">
+                      Usuário: <span className="font-medium text-foreground">{reseller.portalUsername}</span>
+                    </span>
+                  )}
+                </div>
+                <Link
+                  href={`/expositores/revendedores/${reseller.id}`}
+                  className="inline-block text-sm font-medium text-brand hover:underline"
+                >
+                  {portalStatus.label === "Sem acesso criado"
+                    ? `Criar usuário e senha de ${reseller.name} →`
+                    : `Gerenciar usuário e senha de ${reseller.name} →`}
+                </Link>
+              </div>
+            ) : (
+              <p className="text-sm text-text-muted">
+                Ligue este expositor a um revendedor em “Dados do expositor” para liberar o login e senha do
+                representante.
+              </p>
+            )}
+          </Card>
+
           {!retired && (
             <Card>
               <CardTitle>Carga / reposição</CardTitle>

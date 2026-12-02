@@ -80,6 +80,7 @@ export function CatalogCart({
                 </div>
                 <p className="line-clamp-2 flex-1 text-sm text-slate-900">{p.name}</p>
                 <p className="mt-1 font-semibold text-emerald-700">{formatBRL(p.price)}</p>
+                <p className="text-xs text-slate-500">Sua comissão: {p.commissionLabel}</p>
                 {!p.available && <p className="text-xs text-amber-600">Sem estoque na loja agora</p>}
                 <div className="mt-2 flex items-center gap-2">
                   <button

@@ -4,6 +4,7 @@ import { passwordSchema, usernameSchema } from "./customer-auth";
 const optionalText = z.string().trim().optional().or(z.literal(""));
 
 export const RESELLER_STATUSES = ["PROSPECT", "NEGOTIATING", "ACTIVE", "INACTIVE"] as const;
+export const COMMISSION_TYPES = ["PERCENT", "FIXED"] as const;
 
 export const resellerSchema = z.object({
   name: z.string().trim().min(2, "Informe o nome do revendedor"),
@@ -17,6 +18,12 @@ export const resellerSchema = z.object({
     .number({ message: "Informe a comissão" })
     .min(0, "A comissão não pode ser negativa")
     .max(100, "A comissão não pode passar de 100%"),
+  /** PERCENT usa `commissionPercent`; FIXED usa `commissionFixed` (R$ por unidade vendida). */
+  commissionType: z.enum(COMMISSION_TYPES),
+  commissionFixed: z.coerce
+    .number({ message: "Informe a comissão em reais" })
+    .min(0, "A comissão não pode ser negativa")
+    .max(100000, "Valor de comissão alto demais"),
   status: z.enum(RESELLER_STATUSES),
   notes: optionalText,
 });
@@ -43,6 +50,32 @@ export const displayLoadSchema = z.object({
 export const resellerPriceSchema = z.object({
   productId: z.string().trim().min(1, "Escolha o produto"),
   price: z.coerce.number().positive("Informe um preço maior que zero").nullable(),
+});
+
+/**
+ * Comissão de um produto (padrão ou combinada com um revendedor). `rule`
+ * nula apaga — volta a valer a regra de cima (padrão do produto / geral do
+ * revendedor).
+ */
+export const commissionRuleSchema = z.object({
+  productId: z.string().trim().min(1, "Escolha o produto"),
+  rule: z
+    .object({
+      type: z.enum(COMMISSION_TYPES),
+      value: z.coerce.number().positive("Informe uma comissão maior que zero"),
+    })
+    .refine((r) => r.type === "FIXED" || r.value <= 100, {
+      message: "A comissão não pode passar de 100%",
+    })
+    .nullable(),
+});
+
+/** Novo preço de um produto que já está no expositor. */
+export const displayItemPriceSchema = z.object({
+  productId: z.string().trim().min(1, "Escolha o produto"),
+  unitPrice: z.coerce.number().positive("Informe um preço maior que zero"),
+  /** Grava também como o preço combinado com o revendedor, para as próximas cargas. */
+  saveAsResellerPrice: z.boolean().optional(),
 });
 
 export const displayReturnSchema = z.object({
