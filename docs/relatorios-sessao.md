@@ -3496,3 +3496,16 @@ Robson2 arquivado e duplicado (criado em 01/11/2026, 14:14) continua no banco; o
 - Testes: integração 13/13 (portal + expositores), unitários 190/190, typecheck/lint/build ok.
   Teste visual local do portal (login, painel, catálogo, pedido, logout, isolamento do painel da loja)
   com dados temporários no `dev-local`, apagados ao final.
+
+### 01/12/2026 (noite) — Busca de produto ilegível no tema escuro (Expositores)
+- **Problema (vídeo do usuário):** na ficha do expositor, em "Carga / reposição", a lista que abre ao
+  buscar "Produto da loja" ficava com texto claro sobre fundo branco — praticamente ilegível.
+- **Causa:** `src/components/ui/searchable-select.tsx` usava cores fixas (`bg-white`, `slate-*`) e os
+  itens da lista não definiam cor de texto, herdando o `--foreground` claro do tema escuro.
+- **Correção:** campo e lista passam a usar os tokens do tema (`bg-surface`, `bg-surface-elevated`,
+  `text-foreground`, `border-border`, `text-text-muted`, `bg-surface-hover`), igual ao `Input`.
+  Também afeta (para melhor) o mesmo campo em Configurações → Oferta relâmpago.
+- **Branch:** `fix/busca-produto-tema-escuro` (sem commit).
+- **Testes:** lint (0 erros; os 9 avisos já existiam, nenhum no arquivo alterado), typecheck e
+  `build:app` OK. Não aberto no navegador (sem login local).
+- **Pendências:** conferir a tela em produção depois do deploy.
