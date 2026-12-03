@@ -627,6 +627,9 @@ export async function getDisplaysOverview(tenantId: string) {
 export type PricedProduct = {
   id: string;
   name: string;
+  internalCode: string | null;
+  barcode: string | null;
+  imageUrl: string | null;
   costPrice: number;
   salePrice: number;
   stockQty: number;
@@ -662,6 +665,9 @@ export async function listPricedProducts(
     select: {
       id: true,
       name: true,
+      internalCode: true,
+      barcode: true,
+      images: { select: { url: true }, orderBy: { order: "asc" }, take: 1 },
       costPrice: true,
       salePrice: true,
       stockQty: true,
@@ -683,6 +689,9 @@ export async function listPricedProducts(
     return {
       id: p.id,
       name: p.name,
+      internalCode: p.internalCode,
+      barcode: p.barcode,
+      imageUrl: p.images[0]?.url ?? null,
       costPrice: Number(p.costPrice),
       salePrice: Number(p.salePrice),
       stockQty: p.stockQty,

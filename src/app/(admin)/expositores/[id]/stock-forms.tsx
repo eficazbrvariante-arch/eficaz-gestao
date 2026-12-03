@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { formatBRL } from "@/lib/format";
 import { Input } from "@/components/ui/input";
@@ -8,9 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { FormBanner } from "@/components/ui/form-banner";
-import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
-  loadDisplayAction,
   receiveSettlementAction,
   returnFromDisplayAction,
   setDisplayRetiredAction,
@@ -18,228 +16,15 @@ import {
   updateDisplayItemPriceAction,
 } from "../actions";
 import { PAYMENT_LABELS } from "../labels";
-import { gainMargin, parseMoneyInput, round2, summarizeLines, unitGain } from "@/modules/displays/transfer";
+import { parseMoneyInput, round2, summarizeLines, unitGain } from "@/modules/displays/transfer";
 
 type Feedback = { error?: string; success?: string };
-
-export type LoadableProduct = {
-  id: string;
-  name: string;
-  /** Nulo quando o perfil não pode ver custo (ver `canViewProductCost`). */
-  costPrice: number | null;
-  salePrice: number;
-  stockQty: number;
-  defaultPrice: number | null;
-  defaultTransfer: number | null;
-  resellerPrice: number | null;
-  resellerTransfer: number | null;
-};
 
 const toText = (value: number) => value.toFixed(2).replace(".", ",");
 
 function parseMoney(raw: string) {
   const value = parseMoneyInput(raw);
   return value !== null && value > 0 ? value : null;
-}
-
-function PriceInfo({ label, value, highlight }: { label: string; value: string; highlight?: boolean }) {
-  return (
-    <div className={highlight ? "rounded-md bg-brand/10 px-2 py-1" : "px-2 py-1"}>
-      <p className="text-xs text-text-muted">{label}</p>
-      <p className={highlight ? "font-semibold text-brand" : "font-medium text-foreground"}>{value}</p>
-    </div>
-  );
-}
-
-/**
- * Carga: tira do estoque da loja e pendura no expositor. O preço vem
- * sugerido pela tabela (preço do revendedor → padrão de revendedor → loja) e
- * pode ser trocado na hora — e, se quiser, guardado como o preço deste
- * revendedor para as próximas cargas.
- */
-export function LoadForm({
-  displayId,
-  products,
-  resellerName,
-}: {
-  displayId: string;
-  products: LoadableProduct[];
-  /** Nulo quando o expositor ainda não está em nenhum ponto. */
-  resellerName: string | null;
-}) {
-  const router = useRouter();
-  const [productId, setProductId] = useState("");
-  const [quantity, setQuantity] = useState("1");
-  const [unitPrice, setUnitPrice] = useState("");
-  const [transferPrice, setTransferPrice] = useState("");
-  const [saveAsResellerPrice, setSaveAsResellerPrice] = useState(true);
-  const [feedback, setFeedback] = useState<Feedback>({});
-  const [isPending, startTransition] = useTransition();
-
-  const options = useMemo(
-    () =>
-      products.map((p) => ({
-        value: p.id,
-        label: `${p.name} · ${p.stockQty} na loja`,
-      })),
-    [products]
-  );
-  const product = products.find((p) => p.id === productId) ?? null;
-  const typedPrice = parseMoney(unitPrice);
-  const typedTransfer = parseMoneyInput(transferPrice);
-  const transferInvalid =
-    transferPrice.trim() === "" || typedTransfer === null || (typedPrice !== null && typedTransfer > typedPrice);
-  const showCost = products.some((p) => p.costPrice !== null);
-  const margin =
-    product && product.costPrice && typedPrice
-      ? Math.round(((typedPrice - product.costPrice) / typedPrice) * 1000) / 10
-      : null;
-  const changesResellerPrice =
-    !!resellerName &&
-    !!product &&
-    typedPrice !== null &&
-    (typedPrice !== product.resellerPrice || typedTransfer !== product.resellerTransfer);
-
-  function pick(id: string) {
-    setProductId(id);
-    const p = products.find((x) => x.id === id);
-    if (p) {
-      const suggested = p.resellerPrice ?? p.defaultPrice ?? p.salePrice;
-      setUnitPrice(toText(suggested));
-      const transfer = p.resellerTransfer ?? p.defaultTransfer;
-      setTransferPrice(transfer !== null ? toText(transfer) : "");
-    }
-  }
-
-  function submit() {
-    if (typedPrice === null || typedTransfer === null) return;
-    setFeedback({});
-    startTransition(async () => {
-      const result = await loadDisplayAction(displayId, {
-        productId,
-        quantity: Number(quantity),
-        unitPrice: typedPrice,
-        transferPrice: typedTransfer,
-        saveAsResellerPrice: changesResellerPrice && saveAsResellerPrice,
-      });
-      setFeedback(result);
-      if (result.success) {
-        setProductId("");
-        setQuantity("1");
-        setUnitPrice("");
-        setTransferPrice("");
-        router.refresh();
-      }
-    });
-  }
-
-  return (
-    <div>
-      <FormBanner message={feedback.error} variant="error" />
-      <FormBanner message={feedback.success} variant="success" />
-      <div className="mb-3">
-        <Label htmlFor="load-product">Produto da loja</Label>
-        <SearchableSelect id="load-product" value={productId} onChange={pick} options={options} />
-      </div>
-
-      {product && (
-        <div className="mb-3 grid grid-cols-2 gap-1 rounded-lg border border-border p-2 text-sm sm:grid-cols-4">
-          {showCost && (
-            <PriceInfo label="Custo" value={product.costPrice !== null ? formatBRL(product.costPrice) : "—"} />
-          )}
-          <PriceInfo label="Preço na loja" value={formatBRL(product.salePrice)} />
-          <PriceInfo
-            label="Padrão (venda / repasse)"
-            value={`${product.defaultPrice !== null ? formatBRL(product.defaultPrice) : "—"} / ${product.defaultTransfer !== null ? formatBRL(product.defaultTransfer) : "—"}`}
-            highlight={product.resellerPrice === null && product.defaultPrice !== null}
-          />
-          {resellerName && (
-            <PriceInfo
-              label={`${resellerName} (venda / repasse)`}
-              value={`${product.resellerPrice !== null ? formatBRL(product.resellerPrice) : "—"} / ${product.resellerTransfer !== null ? formatBRL(product.resellerTransfer) : "—"}`}
-              highlight={product.resellerPrice !== null || product.resellerTransfer !== null}
-            />
-          )}
-        </div>
-      )}
-
-      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div>
-          <Label htmlFor="load-qty">Quantidade</Label>
-          <Input
-            id="load-qty"
-            type="number"
-            min="1"
-            max={product?.stockQty}
-            value={quantity}
-            onChange={(e) => setQuantity(e.target.value)}
-          />
-        </div>
-        <div>
-          <Label htmlFor="load-price">Preço de venda</Label>
-          <Input
-            id="load-price"
-            inputMode="decimal"
-            value={unitPrice}
-            onChange={(e) => setUnitPrice(e.target.value)}
-            className={unitPrice && typedPrice === null ? "border-danger" : undefined}
-          />
-          {margin !== null && (
-            <p className={margin < 0 ? "mt-1 text-xs text-danger" : "mt-1 text-xs text-success"}>
-              Margem sobre o custo: {margin.toLocaleString("pt-BR")}%
-            </p>
-          )}
-        </div>
-        <div>
-          <Label htmlFor="load-transfer">Repasse à loja</Label>
-          <Input
-            id="load-transfer"
-            inputMode="decimal"
-            value={transferPrice}
-            placeholder="R$ por unidade"
-            onChange={(e) => setTransferPrice(e.target.value)}
-            className={transferPrice && transferInvalid ? "border-danger" : undefined}
-          />
-          {typedPrice !== null && typedTransfer !== null && typedTransfer <= typedPrice && (
-            <p className="mt-1 text-xs text-success">
-              Ganho do revendedor: {formatBRL(unitGain(typedPrice, typedTransfer))} (
-              {gainMargin(typedPrice, typedTransfer).toLocaleString("pt-BR")}%)
-            </p>
-          )}
-          {typedPrice !== null && typedTransfer !== null && typedTransfer > typedPrice && (
-            <p className="mt-1 text-xs text-danger">O repasse não pode passar do preço de venda.</p>
-          )}
-        </div>
-      </div>
-
-      {changesResellerPrice && (
-        <label className="mb-3 flex items-start gap-2 text-sm text-text-secondary">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={saveAsResellerPrice}
-            onChange={(e) => setSaveAsResellerPrice(e.target.checked)}
-          />
-          <span>
-            Guardar preço de venda e repasse como os de {resellerName} para este produto (próximas cargas já
-            vêm com eles)
-          </span>
-        </label>
-      )}
-
-      <Button
-        type="button"
-        variant="brand"
-        onClick={submit}
-        disabled={isPending || !productId || !quantity || typedPrice === null || transferInvalid}
-      >
-        {isPending ? "Enviando..." : "Enviar para o expositor"}
-      </Button>
-      <p className="mt-2 text-xs text-text-muted">
-        A quantidade sai do estoque da loja agora e passa a contar como mercadoria no expositor.
-      </p>
-    </div>
-  );
 }
 
 export type DisplayItemRow = {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ScanLine } from "lucide-react";
 import { BarcodeDetector, type BarcodeFormat } from "barcode-detector/ponyfill";
 import { clsx } from "@/lib/clsx";
@@ -32,9 +32,15 @@ export function BarcodeScannerField({
   onScanned,
   disabled = false,
   className,
+  label = "Escanear",
+  icon,
 }: {
   onScanned: (value: string) => void;
   disabled?: boolean;
+  /** Texto do botão (padrão "Escanear"). */
+  label?: string;
+  /** Ícone no lugar do padrão (leitor de código de barras). */
+  icon?: ReactNode;
   /** Só pra alinhar a altura do botão com o campo ao lado (ex.: barra do PDV). */
   className?: string;
 }) {
@@ -117,8 +123,8 @@ export function BarcodeScannerField({
         onClick={() => setOpen(true)}
         className={clsx("gap-1.5 px-3", className)}
       >
-        <ScanLine className="size-4" />
-        Escanear
+        {icon ?? <ScanLine className="size-4" />}
+        {label}
       </Button>
 
       <Dialog
