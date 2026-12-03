@@ -21,12 +21,12 @@ import {
 } from "../labels";
 import {
   EditItemPriceButton,
-  LoadForm,
   ReceiveSettlementForm,
   RetireDisplayButton,
   ReturnItemButton,
   SettlementForm,
 } from "./stock-forms";
+import { LoadForm } from "./load-form";
 
 export default async function ExpositorPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

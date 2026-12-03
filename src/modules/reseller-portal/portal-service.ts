@@ -197,16 +197,7 @@ export type PortalCatalogItem = {
 
 /** Catálogo da loja com preço de venda, repasse e ganho combinados com este revendedor. */
 export async function getPortalCatalog(tenantId: string, resellerId: string): Promise<PortalCatalogItem[]> {
-  const [priced, images] = await Promise.all([
-    listPricedProducts(tenantId, { resellerId }),
-    prisma.productImage.findMany({
-      where: { product: { tenantId, active: true } },
-      select: { productId: true, url: true, order: true },
-      orderBy: { order: "asc" },
-    }),
-  ]);
-  const firstImage = new Map<string, string>();
-  for (const img of images) if (!firstImage.has(img.productId)) firstImage.set(img.productId, img.url);
+  const priced = await listPricedProducts(tenantId, { resellerId });
 
   return priced
     .filter((p) => p.salePrice > 0)
@@ -219,7 +210,7 @@ export async function getPortalCatalog(tenantId: string, resellerId: string): Pr
         price,
         transferPrice,
         gain: unitGain(price, transferPrice),
-        imageUrl: firstImage.get(p.id) ?? null,
+        imageUrl: p.imageUrl,
         available: p.stockQty > 0,
       };
     });

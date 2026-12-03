@@ -3615,3 +3615,11 @@ typecheck/build — sem login local da equipe.
   a tabela ou usar "Editar" — a tela do expositor mostra "não definido".
 - Comprovante não é documento fiscal.
 - Publicar só depois de conferir; a migration roda no build da Vercel.
+
+## 03/12/2026 — Expositor: busca de produto igual à do PDV na carga
+
+- **O que mudou:** o campo "Produto da loja" em Carga / reposição (página do expositor) agora funciona como a busca do PDV: nome, código ou código de barras (Enter ou leitor de câmera adiciona direto quando bate exato), com foto, código e estoque em cada resultado e a caixinha para marcar vários e adicionar de uma vez. Cada produto vira uma linha com quantidade, preço de venda e repasse (sugeridos pela tabela), ganho do revendedor e margem; um botão envia todos.
+- **Arquivos:** `src/app/(admin)/expositores/[id]/load-form.tsx` (novo), `stock-forms.tsx` (formulário antigo removido), `[id]/page.tsx`, `src/modules/displays/display-service.ts` (`listPricedProducts` devolve código, código de barras e foto), `src/modules/reseller-portal/portal-service.ts` (catálogo usa essa foto, uma consulta a menos).
+- **Testes:** typecheck ok, lint 9 warnings (igual antes), `build:app` ok, integração de expositores e portal 24/24. Testado no navegador local (desktop e celular) com loja de teste no dev-local, apagada depois.
+- **Riscos/pendências:** o envio de vários produtos é um por vez; se um falhar (ex.: estoque mudou), os outros entram e o que falhou fica na lista com o motivo. Ainda não commitado nem publicado (branch `feat/expositor-busca-produto`).
+- **Ajuste (mesmo dia):** botão "Ler QR Code" na busca da carga — aceita QR com o link do produto na loja (`.../produto/<id>`), o código interno ou o código de barras; e o preço aparece logo depois do nome em cada resultado ("Nome | R$ 40,00"), para conferir mesmo sem foto. `BarcodeScannerField` ganhou `label` e `icon` opcionais (PDV continua igual). Testado no navegador local; loja de teste apagada.
