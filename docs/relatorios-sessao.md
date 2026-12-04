@@ -3623,3 +3623,10 @@ typecheck/build — sem login local da equipe.
 - **Testes:** typecheck ok, lint 9 warnings (igual antes), `build:app` ok, integração de expositores e portal 24/24. Testado no navegador local (desktop e celular) com loja de teste no dev-local, apagada depois.
 - **Riscos/pendências:** o envio de vários produtos é um por vez; se um falhar (ex.: estoque mudou), os outros entram e o que falhou fica na lista com o motivo. Ainda não commitado nem publicado (branch `feat/expositor-busca-produto`).
 - **Ajuste (mesmo dia):** botão "Ler QR Code" na busca da carga — aceita QR com o link do produto na loja (`.../produto/<id>`), o código interno ou o código de barras; e o preço aparece logo depois do nome em cada resultado ("Nome | R$ 40,00"), para conferir mesmo sem foto. `BarcodeScannerField` ganhou `label` e `icon` opcionais (PDV continua igual). Testado no navegador local; loja de teste apagada.
+
+## 03/12/2026 — Vendas: colaborador vê só as últimas 10 do caixa aberto
+
+- **O que mudou:** na tela Vendas, quem não é Admin/Gerente (vendedor e demais colaboradores) passa a ver só as **10 vendas mais recentes** do caixa aberto (título "Últimas 10 vendas do caixa aberto"). Admin/Gerente continuam com o histórico como antes.
+- **Arquivo:** `src/app/(admin)/vendas/page.tsx` (constante `SELLER_RECENT_LIMIT = 10`).
+- **Testes:** typecheck ok, lint 9 warnings (igual antes), `build:app` ok. Testado no navegador local como vendedora com 15 vendas no caixa: aparecem só #15 a #6. Loja de teste apagada.
+- **Observação:** a tela de Troca continua abrindo qualquer venda pelo número do cupom (necessário para trocas). Ainda não commitado (branch `feat/vendas-ultimas-10`).

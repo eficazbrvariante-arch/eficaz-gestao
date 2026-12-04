@@ -22,6 +22,9 @@ function resolveSalesPeriod(searchParams: { de?: string; ate?: string }) {
   return from > to ? { from: to, to: from } : { from, to };
 }
 
+/** Quantas vendas do caixa aberto o colaborador (não Admin/Gerente) consegue ver. */
+const SELLER_RECENT_LIMIT = 10;
+
 export default async function VendasPage({
   searchParams,
 }: {
@@ -84,6 +87,11 @@ export default async function VendasPage({
   // pagamento de OS não tem o conceito de "venda cancelada".
   const showOsRows = canManageRepairOrders(user.role) && status !== "CANCELLED";
 
+  // Colaborador (quem não é Admin/Gerente) só enxerga as últimas
+  // `SELLER_RECENT_LIMIT` vendas do caixa aberto — 30 de manhã + 30 à tarde
+  // continuam sendo só as 10 mais recentes. Admin/Gerente seguem com até 100.
+  const rowLimit = seeAll ? 100 : SELLER_RECENT_LIMIT;
+
   const [sales, viewedRegister, repairOrderPayments] = await Promise.all([
     prisma.sale.findMany({
       where: {
@@ -99,7 +107,7 @@ export default async function VendasPage({
         _count: { select: { items: true } },
       },
       orderBy: { number: "desc" },
-      take: 100,
+      take: rowLimit,
     }),
     seeAll && cashRegisterId
       ? prisma.cashRegister.findFirst({
@@ -127,7 +135,7 @@ export default async function VendasPage({
             },
           },
           orderBy: { createdAt: "desc" },
-          take: 100,
+          take: rowLimit,
         })
       : Promise.resolve([]),
   ]);
@@ -184,9 +192,9 @@ export default async function VendasPage({
     cancelHref: null,
   }));
 
-  const rows = [...saleRows, ...osRows].sort(
-    (a, b) => b.createdAt.getTime() - a.createdAt.getTime()
-  );
+  const rows = [...saleRows, ...osRows]
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    .slice(0, seeAll ? undefined : SELLER_RECENT_LIMIT);
 
   return (
     <div>
@@ -196,7 +204,7 @@ export default async function VendasPage({
           <p className="text-sm text-text-muted">
             {isSpecificRegisterView
               ? "Vendas deste caixa."
-              : `${!seeAll ? "Vendas do caixa aberto" : "Histórico de vendas"} · ${formatISODate(period.from)}${period.from !== period.to ? ` a ${formatISODate(period.to)}` : ""}`}
+              : `${!seeAll ? `Últimas ${SELLER_RECENT_LIMIT} vendas do caixa aberto` : "Histórico de vendas"} · ${formatISODate(period.from)}${period.from !== period.to ? ` a ${formatISODate(period.to)}` : ""}`}
           </p>
         </div>
         <Link
