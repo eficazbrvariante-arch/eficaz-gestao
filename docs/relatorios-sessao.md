@@ -3630,3 +3630,10 @@ typecheck/build — sem login local da equipe.
 - **Arquivo:** `src/app/(admin)/vendas/page.tsx` (constante `SELLER_RECENT_LIMIT = 10`).
 - **Testes:** typecheck ok, lint 9 warnings (igual antes), `build:app` ok. Testado no navegador local como vendedora com 15 vendas no caixa: aparecem só #15 a #6. Loja de teste apagada.
 - **Observação:** a tela de Troca continua abrindo qualquer venda pelo número do cupom (necessário para trocas). Ainda não commitado (branch `feat/vendas-ultimas-10`).
+
+## 03/12/2026 — Comissão: faixas de dezembro com teto de R$ 299,99
+
+- **Pedido:** a partir de 01/12/2026, Prata R$ 0 a R$ 15.000 (1%), Bronze R$ 15.000 a R$ 23.000 (1,5%), Ouro R$ 23.000 a R$ 24.071 (2,8%) — teto R$ 299,99 com R$ 24.071 em vendas.
+- **Como:** a tela trava o mês em andamento, então foi criado `scripts/comissao-faixas-dez2026.mts` (simula sem `--confirmar`; só mexe no conjunto de 12/2026; lista comissões pagas/aprovadas sem alterar). Testado no dev-local. **Em produção precisa ser rodado pelo dono** — o acesso do Claude ao banco de produção foi bloqueado pela permissão. Janeiro/2027 em diante: configurar pela tela.
+- **Correção junto:** o simulador da tela mostrava linha "fantasma" quando duas faixas tinham o mesmo nome (chave do React pelo nome) — agora usa a posição. Arquivo: `commission-tiers-form.tsx`.
+- **Testes:** typecheck ok, lint 9 warnings (igual antes), `build:app` ok. Branch `fix/comissao-faixas-dez2026`, sem commit.
