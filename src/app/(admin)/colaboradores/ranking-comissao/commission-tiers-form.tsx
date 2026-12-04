@@ -202,8 +202,8 @@ export function CommissionTiersForm({
           />
         </div>
         <div className="space-y-1.5 text-sm">
-          {simulation.breakdown.map((row) => (
-            <div key={row.name} className="flex justify-between text-slate-900">
+          {simulation.breakdown.map((row, index) => (
+            <div key={index} className="flex justify-between text-slate-900">
               <span>
                 {row.name} — {formatBRL(row.amountInTier)} × {row.percent}%
               </span>
