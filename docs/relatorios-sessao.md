@@ -3637,3 +3637,17 @@ typecheck/build — sem login local da equipe.
 - **Como:** a tela trava o mês em andamento, então foi criado `scripts/comissao-faixas-dez2026.mts` (simula sem `--confirmar`; só mexe no conjunto de 12/2026; lista comissões pagas/aprovadas sem alterar). Testado no dev-local. **Em produção precisa ser rodado pelo dono** — o acesso do Claude ao banco de produção foi bloqueado pela permissão. Janeiro/2027 em diante: configurar pela tela.
 - **Correção junto:** o simulador da tela mostrava linha "fantasma" quando duas faixas tinham o mesmo nome (chave do React pelo nome) — agora usa a posição. Arquivo: `commission-tiers-form.tsx`.
 - **Testes:** typecheck ok, lint 9 warnings (igual antes), `build:app` ok. Branch `fix/comissao-faixas-dez2026`, sem commit.
+
+## 04/12/2026 — Clientes: Admin edita o crédito gerado por cancelamento de venda
+
+- **Motivo:** a venda #8710 foi cancelada inteira quando era só um item, e o cliente recebeu crédito a mais. A venda continua cancelada; o Admin corrige o crédito à mão.
+- **O que mudou:** no "Extrato de crédito de loja" da ficha do cliente, a linha "Crédito gerado" (de uma venda) ganhou o botão **Editar**, visível só para o Administrador. O Admin digita o valor certo (de R$ 0,00 até o valor gerado) e o motivo. O lançamento original fica como está; a diferença vira um ajuste administrativo ligado à venda, o saldo do cliente muda e o registro vai para a auditoria. Se o cliente já gastou parte do crédito, o sistema não deixa tirar mais do que ele ainda tem.
+- **Arquivos:** `src/modules/customers/customer-service.ts` (`editSaleCancelCredit`), `src/app/(admin)/clientes/actions.ts` (`editSaleCreditAction`), `src/app/(admin)/clientes/edit-sale-credit.tsx` (novo), `src/app/(admin)/clientes/[id]/page.tsx`, `src/lib/validations/fiado.ts`, teste `src/modules/customers/edit-sale-credit.integration.test.ts` (novo).
+- **Testes:** integração 3/3 no dev-local (reduzir, zerar, devolver, valor acima do gerado, saldo já gasto, outra loja). Typecheck ok, lint 9 warnings (igual antes), `build:app` ok. Tela não testada no navegador.
+- **Observação:** `npm run qa:multitenant:seed` dá ECONNREFUSED porque os imports carregam antes do `.env.local`; funciona com `npx tsx --env-file=.env.local scripts/qa-multitenant-seed.mts`. Branch `feat/editar-credito-nota`, sem commit.
+
+## 04/12/2026 — Expositores: link do Portal do Representante na página principal
+
+- **O que mudou:** a página Expositores ganhou o quadro "Portal do Representante", com o link de acesso (`/representante/entrar`) e o botão "Copiar", para mandar ao futuro representante sem precisar abrir um expositor. É o mesmo link que já aparecia na página de cada expositor.
+- **Arquivo:** `src/app/(admin)/expositores/page.tsx`.
+- **Testes:** typecheck ok, lint 9 warnings (igual antes), `build:app` ok. Tela não testada no navegador. Branch `feat/expositores-link-portal`, sem commit.
