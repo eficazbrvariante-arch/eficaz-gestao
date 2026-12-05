@@ -1,10 +1,12 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { requireUser } from "@/lib/session";
 import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
 import { formatBRL, formatDate } from "@/lib/format";
 import { StatCard } from "@/components/admin/stat-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
+import { CopyField } from "@/components/ui/copy-field";
 import { getDisplaysOverview } from "@/modules/displays/display-service";
 import { prisma } from "@/lib/prisma";
 import { NoDisplayPermission } from "./no-permission";
@@ -25,6 +27,12 @@ export default async function ExpositoresPage() {
     getDisplaysOverview(user.tenantId),
     prisma.restockRequest.count({ where: { tenantId: user.tenantId, status: "OPEN" } }),
   ]);
+
+  // Mesmo link do card "Portal do Representante" na página de cada expositor.
+  const headerList = await headers();
+  const host = headerList.get("host") ?? "app.eficazbr.com.br";
+  const proto = headerList.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
+  const portalLoginUrl = `${proto}://${host}/representante/entrar`;
   return (
     <div>
       <PageHeader
@@ -87,6 +95,15 @@ export default async function ExpositoresPage() {
           hint="Já descontada a comissão dos revendedores"
           tone="positive"
         />
+      </div>
+
+      <div className="mb-6 rounded-xl border border-border bg-surface p-4">
+        <p className="mb-1 text-sm font-semibold text-foreground">Portal do Representante</p>
+        <p className="mb-3 text-xs text-text-muted">
+          Envie este link para o representante entrar no portal. O usuário e a senha de cada um são
+          criados na página do expositor (botão &quot;Abrir&quot;).
+        </p>
+        <CopyField label="Link de acesso" value={portalLoginUrl} />
       </div>
 
       {openRequests > 0 && (
