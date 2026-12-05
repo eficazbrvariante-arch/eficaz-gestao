@@ -1,13 +1,56 @@
 "use client";
 
-import { CheckCircle2, Printer } from "lucide-react";
+import { useState } from "react";
+import { CheckCircle2, MessageCircle, Printer, Share2 } from "lucide-react";
 import { formatBRL, formatDateTime } from "@/lib/format";
 import type { ResellerReceipt } from "@/modules/reseller-portal/pdv-service";
 
-const PAYMENT: Record<string, string> = { CASH: "Dinheiro", PIX: "Pix", DEBIT: "Débito", CREDIT: "Crédito" };
+/** Contato e site da Eficaz, em destaque no comprovante e na mensagem. */
+const STORE_INSTAGRAM = "@eficazbr";
+const STORE_SITE = "www.eficazbr.com.br";
+
+const PAYMENT: Record<string, string> ={ CASH: "Dinheiro", PIX: "Pix", DEBIT: "Débito", CREDIT: "Crédito" };
+
+/** Texto do comprovante para mandar pelo WhatsApp (negrito com *asteriscos*). */
+function receiptText(receipt: ResellerReceipt) {
+  const lines = [
+    "*EFICAZ BR — " + receipt.resellerName + "*",
+    "*" + STORE_INSTAGRAM + "*",
+    "Comprovante de venda nº " + receipt.number + " — " + formatDateTime(receipt.createdAt),
+    "_Não é documento fiscal_",
+  ];
+  if (receipt.status === "CANCELED") lines.push("*VENDA CANCELADA*");
+  lines.push("");
+  for (const item of receipt.items) {
+    lines.push(item.quantity + " × " + item.name + " — " + formatBRL(item.total));
+  }
+  lines.push("");
+  lines.push("*TOTAL: " + formatBRL(receipt.total) + "*");
+  lines.push("Pagamento: " + (PAYMENT[receipt.paymentMethod] ?? receipt.paymentMethod));
+  lines.push("");
+  lines.push("Expositor " + receipt.displayCode + " · Obrigado pela compra!");
+  lines.push(STORE_INSTAGRAM + " · " + STORE_SITE);
+  return lines.join("\n");
+}
+
+/**
+ * Link do WhatsApp com o comprovante. Com número, abre direto na conversa
+ * do cliente (DDD + número; sem o 55, ele é colocado); sem número, o próprio
+ * WhatsApp pede para escolher o contato.
+ */
+function whatsappUrl(receipt: ResellerReceipt, phone: string) {
+  let digits = phone.replace(/\D/g, "");
+  if (digits.length === 10 || digits.length === 11) digits = "55" + digits;
+  return "https://wa.me/" + digits + "?text=" + encodeURIComponent(receiptText(receipt));
+}
 
 /** Comprovante da venda — só o que o cliente vê: itens, total e pagamento. */
 export function SaleReceipt({ receipt, onNewSale }: { receipt: ResellerReceipt; onNewSale?: () => void }) {
+  const [shareOpen, setShareOpen] = useState(false);
+  const [phone, setPhone] = useState("");
+  const phoneDigits = phone.replace(/\D/g, "");
+  const phoneInvalid = phoneDigits.length > 0 && phoneDigits.length < 10;
+
   return (
     <div className="mx-auto max-w-md">
       {onNewSale && (
@@ -25,6 +68,7 @@ export function SaleReceipt({ receipt, onNewSale }: { receipt: ResellerReceipt; 
           <p className="font-sans text-lg font-black italic">
             <span className="text-green-600">E</span>FICAZ <span className="text-green-600">BR</span>
           </p>
+          <p className="font-sans text-base font-bold text-green-700">{STORE_INSTAGRAM}</p>
           <p className="font-sans font-semibold">{receipt.resellerName}</p>
           <p className="text-xs text-neutral-500">Comprovante de venda — não é documento fiscal</p>
         </div>
@@ -57,6 +101,9 @@ export function SaleReceipt({ receipt, onNewSale }: { receipt: ResellerReceipt; 
           <span>{PAYMENT[receipt.paymentMethod] ?? receipt.paymentMethod}</span>
         </p>
         <p className="mt-4 text-center text-xs text-neutral-500">Expositor {receipt.displayCode} · Obrigado pela compra!</p>
+        <p className="mt-2 text-center font-sans text-sm font-semibold text-neutral-800">
+          <span className="text-green-700">{STORE_INSTAGRAM}</span> · {STORE_SITE}
+        </p>
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-3 print:hidden">
@@ -68,17 +115,62 @@ export function SaleReceipt({ receipt, onNewSale }: { receipt: ResellerReceipt; 
           <Printer className="h-5 w-5" />
           Imprimir
         </button>
+        <button
+          type="button"
+          onClick={() => setShareOpen((open) => !open)}
+          aria-expanded={shareOpen}
+          className="flex items-center justify-center gap-2 rounded-xl border-2 border-green-600 bg-white px-4 py-3 font-semibold text-green-700"
+        >
+          <Share2 className="h-5 w-5" />
+          Compartilhar
+        </button>
         {onNewSale && (
           <button
             type="button"
             onClick={onNewSale}
             autoFocus
-            className="rounded-xl bg-green-600 px-4 py-3 font-bold text-white hover:bg-green-700"
+            className="col-span-2 rounded-xl bg-green-600 px-4 py-3 font-bold text-white hover:bg-green-700"
           >
             Nova venda
           </button>
         )}
       </div>
+
+      {shareOpen && (
+        <div className="mt-3 rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm print:hidden">
+          <label htmlFor="receipt-phone" className="mb-1 block text-sm font-semibold text-neutral-800">
+            WhatsApp do cliente <span className="font-normal text-neutral-500">(opcional)</span>
+          </label>
+          <input
+            id="receipt-phone"
+            type="tel"
+            inputMode="tel"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder="(47) 99999-9999"
+            className="mb-1 w-full rounded-xl border border-neutral-300 px-3 py-2 text-base text-neutral-900"
+          />
+          <p className={phoneInvalid ? "mb-3 text-xs text-red-600" : "mb-3 text-xs text-neutral-500"}>
+            {phoneInvalid
+              ? "Número incompleto: coloque o DDD e o número."
+              : "Sem número, o WhatsApp abre para você escolher o contato."}
+          </p>
+          <a
+            href={phoneInvalid ? undefined : whatsappUrl(receipt, phone)}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-disabled={phoneInvalid}
+            className={
+              phoneInvalid
+                ? "flex items-center justify-center gap-2 rounded-xl bg-neutral-300 px-4 py-3 font-bold text-white"
+                : "flex items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 font-bold text-white hover:brightness-95"
+            }
+          >
+            <MessageCircle className="h-5 w-5" />
+            Enviar pelo WhatsApp
+          </a>
+        </div>
+      )}
     </div>
   );
 }
