@@ -3651,3 +3651,9 @@ typecheck/build — sem login local da equipe.
 - **O que mudou:** a página Expositores ganhou o quadro "Portal do Representante", com o link de acesso (`/representante/entrar`) e o botão "Copiar", para mandar ao futuro representante sem precisar abrir um expositor. É o mesmo link que já aparecia na página de cada expositor.
 - **Arquivo:** `src/app/(admin)/expositores/page.tsx`.
 - **Testes:** typecheck ok, lint 9 warnings (igual antes), `build:app` ok. Tela não testada no navegador. Branch `feat/expositores-link-portal`, sem commit.
+
+## 05/12/2026 — Portal do Representante: compartilhar comprovante pelo WhatsApp
+
+- **O que mudou:** o comprovante de venda do PDV do portal ganhou o botão "Compartilhar". Ele abre um campo opcional com o WhatsApp do cliente e o botão "Enviar pelo WhatsApp", que manda o comprovante em texto (itens, total, pagamento, expositor). Com número, abre direto na conversa (coloca o 55 se faltar); sem número, o WhatsApp pede para escolher o contato. "Nova venda" passou para a linha de baixo, ocupando a largura toda. O comprovante (tela e mensagem) também mostra `@eficazbr` em destaque no topo e `@eficazbr · www.eficazbr.com.br` no rodapé.
+- **Arquivo:** `src/app/representante/(portal)/sale-receipt.tsx`.
+- **Testes:** typecheck ok, lint 9 warnings (igual antes), `build:app` ok. Tela não testada no navegador. Branch `feat/portal-compartilhar-comprovante`, sem commit.
