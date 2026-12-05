@@ -11,7 +11,9 @@ import {
   createFiadoEntrySchema,
   grantStoreCreditSchema,
   zeroStoreCreditSchema,
+  editSaleCreditSchema,
   type CreateFiadoEntryInput,
+  type EditSaleCreditInput,
   type GrantStoreCreditInput,
   type ZeroStoreCreditInput,
 } from "@/lib/validations/fiado";
@@ -20,6 +22,7 @@ import {
   generateRandomPassword,
   grantManualStoreCredit,
   zeroCustomerStoreCredit,
+  editSaleCancelCredit,
   mergeCustomers,
   nextEficazNumber,
 } from "@/modules/customers/customer-service";
@@ -373,6 +376,44 @@ export async function zeroStoreCreditAction(customerId: string, input: ZeroStore
     entity: "Customer",
     entityId: customerId,
     description: `Zerou o crédito de loja de ${customer?.name ?? customerId}. Motivo: ${parsed.data.reason}`,
+  });
+
+  revalidatePath(`/clientes/${customerId}`);
+  return { success: true as const };
+}
+
+/**
+ * Corrige o valor do crédito gerado pelo cancelamento de uma venda — só
+ * ADMIN. Fica no extrato (ajuste ligado à venda) e na auditoria.
+ */
+export async function editSaleCreditAction(movementId: string, input: EditSaleCreditInput) {
+  const user = await requireUser();
+  if (!canManageFiado(user.role)) {
+    return { error: "Só o Administrador pode editar crédito gerado por venda." };
+  }
+
+  const parsed = editSaleCreditSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+
+  const result = await editSaleCancelCredit(
+    user.tenantId,
+    movementId,
+    parsed.data.newAmount,
+    parsed.data.reason,
+    user.id
+  );
+  if (!result.ok) return { error: result.error };
+  const { customerId } = result;
+
+  const customer = await prisma.customer.findUnique({ where: { id: customerId }, select: { name: true } });
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name ?? user.email ?? "Usuário",
+    action: "customer.credit_adjust",
+    entity: "Customer",
+    entityId: customerId,
+    description: `Corrigiu o crédito da venda #${result.saleNumber} de ${customer?.name ?? customerId}: R$ ${result.before.toFixed(2)} → R$ ${result.after.toFixed(2)}. Motivo: ${parsed.data.reason}`,
   });
 
   revalidatePath(`/clientes/${customerId}`);

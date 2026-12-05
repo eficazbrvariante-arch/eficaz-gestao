@@ -8,6 +8,7 @@ import { listFiadoEntriesByCustomer, isFiadoOverdue } from "@/modules/fiado/fiad
 import { CustomerForm } from "../customer-form";
 import { ResetCustomerPasswordPanel } from "../reset-password-panel";
 import { FiadoPanel } from "../fiado-panel";
+import { EditSaleCreditButton } from "../edit-sale-credit";
 import { MergeCustomerPanel } from "../merge-customer-panel";
 import { CreditoEficazPanel } from "../credito-eficaz-panel";
 import {
@@ -210,6 +211,7 @@ export default async function FichaClientePage({
               <th className="px-4 py-3 font-medium">Venda</th>
               <th className="px-4 py-3 font-medium">Motivo</th>
               <th className="px-4 py-3 font-medium">Valor</th>
+              {showFiado && <th className="px-4 py-3 font-medium" />}
             </tr>
           </thead>
           <tbody>
@@ -241,12 +243,23 @@ export default async function FichaClientePage({
                     {isPositive ? "+" : "-"}
                     {formatBRL(movement.amount)}
                   </td>
+                  {showFiado && (
+                    <td className="px-4 py-3 text-right">
+                      {movement.type === "GRANTED" && movement.sale && (
+                        <EditSaleCreditButton
+                          movementId={movement.id}
+                          saleNumber={movement.sale.number}
+                          grantedAmount={Number(movement.amount)}
+                        />
+                      )}
+                    </td>
+                  )}
                 </tr>
               );
             })}
             {visibleCreditMovements.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-slate-400">
+                <td colSpan={showFiado ? 6 : 5} className="px-4 py-6 text-center text-slate-400">
                   Nenhuma movimentação de crédito ainda.
                 </td>
               </tr>

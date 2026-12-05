@@ -18,3 +18,10 @@ export const zeroStoreCreditSchema = z.object({
   reason: z.string().trim().min(3, "Descreva o motivo de zerar o crédito"),
 });
 export type ZeroStoreCreditInput = z.infer<typeof zeroStoreCreditSchema>;
+
+/** Correção do crédito gerado pelo cancelamento de uma venda (só ADMIN). */
+export const editSaleCreditSchema = z.object({
+  newAmount: z.coerce.number().min(0, "O valor não pode ser negativo"),
+  reason: z.string().trim().min(3, "Descreva o motivo da correção"),
+});
+export type EditSaleCreditInput = z.infer<typeof editSaleCreditSchema>;

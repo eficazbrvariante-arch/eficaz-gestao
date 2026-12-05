@@ -401,6 +401,141 @@ export async function zeroCustomerStoreCredit(
   return { ok: true };
 }
 
+const toCents = (value: number) => Math.round(value * 100);
+
+/**
+ * Quanto do crédito gerado por uma venda cancelada ainda vale: o `GRANTED`
+ * original mais/menos as correções já feitas por `editSaleCancelCredit`
+ * (ajustes administrativos com o mesmo `saleId`). Em centavos.
+ */
+async function currentSaleCreditCents(
+  db: Prisma.TransactionClient | typeof prisma,
+  tenantId: string,
+  customerId: string,
+  saleId: string
+) {
+  const movements = await db.customerCreditMovement.findMany({
+    where: {
+      tenantId,
+      customerId,
+      saleId,
+      type: { in: ["GRANTED", "ADJUSTED_ADD", "ADJUSTED_REMOVE"] },
+    },
+    select: { type: true, amount: true },
+  });
+  return movements.reduce((sum, m) => {
+    const cents = toCents(Number(m.amount));
+    return m.type === "ADJUSTED_REMOVE" ? sum - cents : sum + cents;
+  }, 0);
+}
+
+export type EditSaleCreditResult =
+  | { ok: true; customerId: string; saleNumber: number; before: number; after: number }
+  | { ok: false; error: string };
+
+/**
+ * Corrige o valor do crédito de loja gerado pelo cancelamento de uma venda
+ * (ex.: cancelaram a venda inteira quando era só um item) — só ADMIN (ver
+ * `canManageFiado`), verificado por quem chama. O lançamento original
+ * (`GRANTED`) nunca é alterado: a diferença vira um ajuste administrativo
+ * ligado à mesma venda, e o saldo do cliente muda pela diferença.
+ *
+ * Aceita de R$ 0,00 até o valor gerado originalmente. Se o cliente já gastou
+ * parte do crédito, não deixa reduzir além do saldo que ele ainda tem.
+ */
+export async function editSaleCancelCredit(
+  tenantId: string,
+  movementId: string,
+  newAmount: number,
+  reason: string,
+  userId: string
+): Promise<EditSaleCreditResult> {
+  const granted = await prisma.customerCreditMovement.findFirst({
+    where: { id: movementId, tenantId, type: "GRANTED", saleId: { not: null } },
+    select: {
+      customerId: true,
+      saleId: true,
+      amount: true,
+      sale: { select: { number: true } },
+    },
+  });
+  if (!granted || !granted.saleId || !granted.sale) {
+    return { ok: false, error: "Crédito de venda não encontrado." };
+  }
+  const saleId = granted.saleId;
+  const saleNumber = granted.sale.number;
+
+  const originalCents = toCents(Number(granted.amount));
+  const newCents = toCents(newAmount);
+  if (newCents < 0 || newCents > originalCents) {
+    return {
+      ok: false,
+      error: `O novo valor deve ficar entre R$ 0,00 e o valor gerado (${(originalCents / 100)
+        .toFixed(2)
+        .replace(".", ",")}).`,
+    };
+  }
+
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const currentCents = await currentSaleCreditCents(tx, tenantId, granted.customerId, saleId);
+      const deltaCents = newCents - currentCents;
+      if (deltaCents === 0) {
+        return { ok: false as const, error: "O crédito desta venda já está nesse valor." };
+      }
+
+      const delta = deltaCents / 100;
+      if (deltaCents < 0) {
+        // Só tira se o cliente ainda tiver esse saldo (pode já ter usado parte).
+        const updated = await tx.customer.updateMany({
+          where: { id: granted.customerId, tenantId, creditBalance: { gte: -delta } },
+          data: { creditBalance: { decrement: -delta } },
+        });
+        if (updated.count === 0) {
+          const customer = await tx.customer.findUnique({
+            where: { id: granted.customerId },
+            select: { creditBalance: true },
+          });
+          const balance = Number(customer?.creditBalance ?? 0).toFixed(2).replace(".", ",");
+          return {
+            ok: false as const,
+            error: `O cliente só tem R$ ${balance} de crédito — já usou parte dele. Reduza no máximo esse valor.`,
+          };
+        }
+      } else {
+        await tx.customer.update({
+          where: { id: granted.customerId },
+          data: { creditBalance: { increment: delta } },
+        });
+      }
+
+      const fmt = (cents: number) => `R$ ${(cents / 100).toFixed(2).replace(".", ",")}`;
+      await tx.customerCreditMovement.create({
+        data: {
+          tenantId,
+          customerId: granted.customerId,
+          type: deltaCents < 0 ? "ADJUSTED_REMOVE" : "ADJUSTED_ADD",
+          amount: Math.abs(delta),
+          saleId,
+          userId,
+          reason: `Correção do crédito da venda #${saleNumber}: ${fmt(currentCents)} → ${fmt(newCents)}. ${reason}`,
+        },
+      });
+
+      return {
+        ok: true as const,
+        customerId: granted.customerId,
+        saleNumber,
+        before: currentCents / 100,
+        after: newCents / 100,
+      };
+    });
+    return result;
+  } catch {
+    return { ok: false, error: "Não foi possível corrigir o crédito. Tente novamente." };
+  }
+}
+
 export type MergeCustomersResult =
   | {
       ok: true;
