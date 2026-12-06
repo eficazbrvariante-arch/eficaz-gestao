@@ -153,6 +153,7 @@ export async function getMonthlySaleCommissionsByUsers(
           tenantId,
           sellerId: { in: userIds },
           status: "COMPLETED",
+          commissionDisabled: false,
           createdAt: { gte: effectiveStart, lt: end },
         },
       },
@@ -248,7 +249,7 @@ export async function computeSellerMonthlyCommission(
       ? Promise.resolve([])
       : prisma.saleItem.findMany({
           where: {
-            sale: { tenantId, sellerId: userId, status: "COMPLETED", createdAt: { gte: effectiveStart, lt: end } },
+            sale: { tenantId, sellerId: userId, status: "COMPLETED", commissionDisabled: false, createdAt: { gte: effectiveStart, lt: end } },
           },
           select: {
             total: true,
@@ -322,6 +323,7 @@ export async function getSellerTierProgressByUsers(
               tenantId,
               sellerId: { in: userIds },
               status: "COMPLETED",
+              commissionDisabled: false,
               createdAt: { gte: effectiveStart, lt: end },
             },
           },

@@ -102,6 +102,7 @@ export async function getSellerCommissionHistory(
         tenantId,
         sellerId: userId,
         status: "COMPLETED",
+        commissionDisabled: false,
         ...(range ? { createdAt: { gte: range.start, lt: range.end } } : {}),
       },
       select: { id: true, number: true, createdAt: true, total: true },
@@ -193,6 +194,7 @@ export async function getCommissionRanking(
         tenantId,
         sellerId: { in: userIds },
         status: "COMPLETED",
+        commissionDisabled: false,
         createdAt: effectiveCreatedAtFilter({ start, end }),
         // Venda paga (mesmo que só em parte) com Crédito Eficaz fica de fora
         // do "vendido" do ranking também — nunca só da comissão — pra nunca

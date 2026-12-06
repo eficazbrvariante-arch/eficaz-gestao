@@ -23,7 +23,7 @@ function resolveSalesPeriod(searchParams: { de?: string; ate?: string }) {
 }
 
 /** Quantas vendas do caixa aberto o colaborador (não Admin/Gerente) consegue ver. */
-const SELLER_RECENT_LIMIT = 10;
+const SELLER_RECENT_LIMIT = 30;
 
 export default async function VendasPage({
   searchParams,
@@ -88,8 +88,8 @@ export default async function VendasPage({
   const showOsRows = canManageRepairOrders(user.role) && status !== "CANCELLED";
 
   // Colaborador (quem não é Admin/Gerente) só enxerga as últimas
-  // `SELLER_RECENT_LIMIT` vendas do caixa aberto — 30 de manhã + 30 à tarde
-  // continuam sendo só as 10 mais recentes. Admin/Gerente seguem com até 100.
+  // `SELLER_RECENT_LIMIT` vendas do caixa aberto — mesmo num dia com muito movimento
+  // continuam sendo só as 30 mais recentes. Admin/Gerente seguem com até 100.
   const rowLimit = seeAll ? 100 : SELLER_RECENT_LIMIT;
 
   const [sales, viewedRegister, repairOrderPayments] = await Promise.all([
@@ -99,6 +99,9 @@ export default async function VendasPage({
         ...(filterCashRegisterId ? { cashRegisterId: filterCashRegisterId } : {}),
         ...(status === "COMPLETED" || status === "CANCELLED" ? { status } : {}),
         ...(isSpecificRegisterView ? {} : { createdAt: { gte: start, lt: end } }),
+        // Venda com comissão desativada só aparece pro ADMIN (aqui e nos
+        // Relatórios) — ver `Sale.commissionDisabled`.
+        ...(user.role === "ADMIN" ? {} : { commissionDisabled: false }),
       },
       include: {
         customer: { select: { name: true } },
@@ -166,7 +169,12 @@ export default async function VendasPage({
     itemsCount: sale._count.items,
     total: Number(sale.total),
     discount: Number(sale.discount),
-    statusLabel: sale.status === "CANCELLED" ? "Cancelada" : "Concluída",
+    statusLabel:
+      sale.status === "CANCELLED"
+        ? "Cancelada"
+        : sale.commissionDisabled
+          ? "Concluída · sem comissão"
+          : "Concluída",
     statusClassName:
       sale.status === "CANCELLED"
         ? "rounded bg-red-50 px-2 py-0.5 text-xs text-red-700"

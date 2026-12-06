@@ -225,3 +225,49 @@ export async function findSaleByNumberAction(input: FindSaleByNumberInput) {
 
   return { saleId: sale.id };
 }
+
+/**
+ * Liga/desliga a comissão de uma venda concluída — só ADMIN. Com a comissão
+ * desativada a venda sai de todo cálculo de comissão/faixa/ranking e do
+ * histórico do vendedor, e some da lista de Vendas de quem não é ADMIN
+ * (continua nos Relatórios). Reversível; cada mudança vai pro `AuditLog`.
+ */
+export async function toggleSaleCommissionAction(saleId: string, disable: boolean) {
+  const user = await requireUser();
+  if (user.role !== "ADMIN") {
+    return { error: "Só o administrador pode alterar a comissão de uma venda." };
+  }
+
+  const sale = await prisma.sale.findFirst({
+    where: { id: saleId, tenantId: user.tenantId },
+    select: { number: true, status: true, commissionDisabled: true, seller: { select: { name: true } } },
+  });
+  if (!sale) return { error: "Venda não encontrada." };
+  if (sale.status !== "COMPLETED") return { error: "Só vendas concluídas têm comissão." };
+  if (sale.commissionDisabled === disable) {
+    return { success: disable ? "A comissão desta venda já está desativada." : "A comissão desta venda já está ativa." };
+  }
+
+  await prisma.sale.update({
+    where: { id: saleId },
+    data: { commissionDisabled: disable, commissionDisabledAt: disable ? new Date() : null },
+  });
+
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name ?? user.email ?? "Usuário",
+    action: "sale.commission_toggle",
+    entity: "Sale",
+    entityId: saleId,
+    description: disable
+      ? `Desativou a comissão da venda #${sale.number} (vendedor: ${sale.seller.name}).`
+      : `Reativou a comissão da venda #${sale.number} (vendedor: ${sale.seller.name}).`,
+  });
+
+  revalidatePath(`/vendas/${saleId}`);
+  revalidatePath("/vendas");
+  revalidatePath("/colaboradores", "layout");
+
+  return { success: disable ? "Comissão desta venda desativada." : "Comissão desta venda reativada." };
+}

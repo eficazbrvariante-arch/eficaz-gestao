@@ -3657,3 +3657,13 @@ typecheck/build — sem login local da equipe.
 - **O que mudou:** o comprovante de venda do PDV do portal ganhou o botão "Compartilhar". Ele abre um campo opcional com o WhatsApp do cliente e o botão "Enviar pelo WhatsApp", que manda o comprovante em texto (itens, total, pagamento, expositor). Com número, abre direto na conversa (coloca o 55 se faltar); sem número, o WhatsApp pede para escolher o contato. "Nova venda" passou para a linha de baixo, ocupando a largura toda. O comprovante (tela e mensagem) também mostra `@eficazbr` em destaque no topo e `@eficazbr · www.eficazbr.com.br` no rodapé.
 - **Arquivo:** `src/app/representante/(portal)/sale-receipt.tsx`.
 - **Testes:** typecheck ok, lint 9 warnings (igual antes), `build:app` ok. Tela não testada no navegador. Branch `feat/portal-compartilhar-comprovante`, sem commit.
+
+## 2026-12-06 — Botão "Desativar comissão desta venda"
+
+- Branch: `feat/desativar-comissao-venda` (criada a partir de `feat/portal-editar-venda`, com as alterações não commitadas daquele trabalho intocadas).
+- Schema: `Sale.commissionDisabled` (bool, padrão false) + `Sale.commissionDisabledAt`. Migration `20261206120000_venda_desativar_comissao` (só acrescenta colunas) aplicada no Neon `dev-local`.
+- Botão no comprovante (`/vendas/[id]`), só ADMIN, em venda concluída: desativa/reativa com confirmação; cada mudança vai pro AuditLog (`sale.commission_toggle`).
+- Venda desativada sai de: comissão, faixa/vendido, ranking e histórico de comissão do vendedor (`commission-service`, `commission-tier-service`) e da lista de Vendas de quem não é ADMIN. Admin vê com a etiqueta "Concluída · sem comissão". Relatórios/Analytics (só ADMIN) e caixa não mudam.
+- Testes: typecheck, lint, build:app, `commission-tiers.test.ts` (19) e `commission-ranking.integration.test.ts` (17) passando.
+- Ajuste: vendedor agora vê as últimas 30 vendas do caixa aberto (antes 10) — `SELLER_RECENT_LIMIT` em `vendas/page.tsx`.
+- Pendências: comissão já paga antes de desativar não é estornada automaticamente; o link direto/busca por número do cupom continua abrindo a venda (necessário para troca por defeito). Migration precisa rodar em produção no deploy (`npm run build` faz `migrate deploy`).

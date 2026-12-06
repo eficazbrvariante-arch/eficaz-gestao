@@ -1275,6 +1275,14 @@ model Sale {
   /// central de auditoria (`AuditLog`, ação `sale.edit`).
   editedAt               DateTime?
   editedById             String?
+  /// ADMIN desativou a comissão desta venda (botão "Desativar comissão desta
+  /// venda" no comprovante). A venda some de tudo que é de comissão — não
+  /// gera comissão, não conta no vendido/faixa/ranking nem no histórico do
+  /// vendedor — e da lista de Vendas de quem não é ADMIN. Continua nos
+  /// Relatórios/Analytics (só ADMIN) e no caixa. Reversível; quem mudou e
+  /// quando fica no `AuditLog` (ação `sale.commission_toggle`).
+  commissionDisabled     Boolean    @default(false)
+  commissionDisabledAt   DateTime?
 
   tenant              Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   cashRegister        CashRegister             @relation(fields: [cashRegisterId], references: [id])

@@ -6,6 +6,7 @@ import { formatBRL, formatDateTime, nameInitials } from "@/lib/format";
 import { canCancelSale, canEditSale, canViewAllSales } from "@/lib/permissions";
 import { storeDisplayHost, storeOrigin } from "@/modules/catalog/tenant-resolver";
 import { SaleActions } from "./sale-controls";
+import { CommissionToggleButton } from "./commission-toggle-button";
 
 const METHOD_LABELS: Record<string, string> = {
   CASH: "Dinheiro",
@@ -127,6 +128,9 @@ export default async function ComprovantePage({
           editableItems={editableItems}
           editablePayments={editablePayments}
         />
+        {user.role === "ADMIN" && !isCancelled && (
+          <CommissionToggleButton saleId={sale.id} commissionDisabled={sale.commissionDisabled} />
+        )}
       </div>
 
       {/* Comprovante */}
