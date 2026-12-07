@@ -25,8 +25,11 @@ import {
   cancelResellerSale,
   createCashClosing,
   createResellerSale,
+  editResellerSale,
   type ResellerReceipt,
 } from "@/modules/reseller-portal/pdv-service";
+import { recordAudit } from "@/modules/audit/audit-service";
+import { formatBRL } from "@/lib/format";
 
 type Result = { error?: string; success?: string };
 
@@ -121,6 +124,51 @@ export async function cancelSaleAction(saleId: string, reason: string): Promise<
   if (!result.ok) return { error: result.error };
   revalidatePath("/representante", "layout");
   return { success: `Venda nº ${result.data.number} cancelada. Os produtos voltaram para o expositor.` };
+}
+
+const editSaleSchema = z.object({
+  paymentMethod: z.enum(["CASH", "PIX", "DEBIT", "CREDIT"], { message: "Escolha a forma de pagamento" }),
+  prices: z
+    .array(
+      z.object({
+        itemId: z.string().min(1),
+        unitPrice: z.coerce.number().min(0, "Preço inválido"),
+      })
+    )
+    .max(200),
+});
+
+/** Corrige pagamento e/ou preços de uma venda com o caixa aberto (precisa do PIN). */
+export async function editSaleAction(saleId: string, input: z.input<typeof editSaleSchema>): Promise<Result> {
+  const session = await requireResellerAdmin();
+  if (!session) return ADMIN_LOCKED;
+  const parsed = editSaleSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+
+  const result = await editResellerSale(session.tenantId, session.resellerId, saleId, parsed.data);
+  if (!result.ok) return { error: result.error };
+  const { data } = result;
+
+  const parts = [
+    data.payment ? `pagamento ${data.payment.before} → ${data.payment.after}` : null,
+    ...data.prices.map((p) => `"${p.name}": ${formatBRL(p.before)} → ${formatBRL(p.after)}`),
+  ].filter(Boolean);
+  const totalText =
+    data.totalAfter !== data.totalBefore
+      ? ` Total ${formatBRL(data.totalBefore)} → ${formatBRL(data.totalAfter)}.`
+      : "";
+  await recordAudit({
+    tenantId: session.tenantId,
+    userId: null,
+    userName: `${session.name} (representante)`,
+    action: "reseller_sale.edit",
+    entity: "ResellerSale",
+    entityId: saleId,
+    description: `Corrigiu a venda nº ${data.number} no PDV do portal — ${parts.join("; ")}.${totalText}`,
+  });
+
+  revalidatePath("/representante", "layout");
+  return { success: `Venda nº ${data.number} corrigida.` };
 }
 
 export async function closeCashAction(): Promise<Result> {

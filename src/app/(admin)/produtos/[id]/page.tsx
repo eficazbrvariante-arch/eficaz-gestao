@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { toDateTimeLocalValue } from "@/lib/format";
-import { canEditCommission, canManageEmployeeLedger } from "@/lib/permissions";
+import { canEditCommission, canManageDisplays, canManageEmployeeLedger } from "@/lib/permissions";
 import { getProductCostAccess } from "@/modules/products/product-cost-access";
 import { ProductForm } from "../product-form";
 
@@ -18,7 +18,11 @@ export default async function EditarProdutoPage({
   const [product, categories, brands, suppliers, costAccess] = await Promise.all([
     prisma.product.findFirst({
       where: { id, tenantId: user.tenantId },
-      include: { images: { orderBy: { order: "asc" } }, variants: true },
+      include: {
+        images: { orderBy: { order: "asc" } },
+        variants: true,
+        resellerDefaultPrice: { select: { transferPrice: true } },
+      },
     }),
     prisma.category.findMany({ where: { tenantId: user.tenantId }, orderBy: { name: "asc" } }),
     prisma.brand.findMany({ where: { tenantId: user.tenantId }, orderBy: { name: "asc" } }),
@@ -48,6 +52,7 @@ export default async function EditarProdutoPage({
           canManageCommission={canManageEmployeeLedger(user.role)}
           canEditCommission={canEditCommission(user.role)}
           showCostField={costAccess.canView}
+          showDisplayPriceField={canManageDisplays(user.role)}
           defaultValues={{
             name: product.name,
             internalCode: product.internalCode ?? "",
@@ -60,6 +65,10 @@ export default async function EditarProdutoPage({
             costPrice: costAccess.canView ? Number(product.costPrice) : 0,
             salePrice: Number(product.salePrice),
             promoPrice: product.promoPrice ? Number(product.promoPrice) : undefined,
+            displayTransferPrice:
+              canManageDisplays(user.role) && product.resellerDefaultPrice?.transferPrice != null
+                ? Number(product.resellerDefaultPrice.transferPrice)
+                : undefined,
             commissionEnabled: product.commissionEnabled,
             commissionType: product.commissionType,
             commissionPercent:

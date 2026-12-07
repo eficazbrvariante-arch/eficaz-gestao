@@ -285,6 +285,98 @@ export async function cancelResellerSale(tenantId: string, resellerId: string, s
   );
 }
 
+const EDIT_PAYMENT_LABELS: Record<string, string> = {
+  CASH: "Dinheiro",
+  PIX: "Pix",
+  DEBIT: "Débito",
+  CREDIT: "Crédito",
+};
+
+export type EditResellerSaleInput = {
+  paymentMethod: "CASH" | "PIX" | "DEBIT" | "CREDIT";
+  prices: { itemId: string; unitPrice: number }[];
+};
+
+/**
+ * Corrige uma venda do PDV do representante enquanto o caixa está aberto
+ * (sem fechamento e sem acerto) — mesmo espírito da edição de venda do PDV
+ * da loja: troca a forma de pagamento e/ou o preço de cada item, nunca o
+ * produto nem a quantidade (para isso, cancelar e vender de novo).
+ *
+ * O repasse à loja de cada item não muda: desconto sai do ganho do
+ * representante, e o preço não pode ficar abaixo do repasse.
+ * Devolve o que mudou, para a auditoria.
+ */
+export async function editResellerSale(
+  tenantId: string,
+  resellerId: string,
+  saleId: string,
+  input: EditResellerSaleInput
+) {
+  return run(() =>
+    prisma.$transaction(async (tx) => {
+      const sale = await tx.resellerSale.findFirst({
+        where: { id: saleId, tenantId, resellerId },
+        include: { items: true },
+      });
+      if (!sale) throw new PdvError("Venda não encontrada.");
+      if (sale.status === "CANCELED") throw new PdvError("Venda cancelada não pode ser editada.");
+      if (sale.settlementId) throw new PdvError("Esta venda já entrou num acerto com a loja.");
+      if (sale.closingId) throw new PdvError("O caixa desta venda já foi fechado — não dá para editar.");
+      if (!(input.paymentMethod in EDIT_PAYMENT_LABELS)) throw new PdvError("Forma de pagamento inválida.");
+
+      const itemById = new Map(sale.items.map((i) => [i.id, i]));
+      const priceChanges: { itemId: string; name: string; before: number; after: number }[] = [];
+      for (const edit of input.prices) {
+        const item = itemById.get(edit.itemId);
+        if (!item) throw new PdvError("Item não encontrado nesta venda.");
+        const after = round2(edit.unitPrice);
+        const before = Number(item.unitPrice);
+        if (!Number.isFinite(after) || after < 0) throw new PdvError(`Preço inválido em ${item.name}.`);
+        const transfer = Number(item.transferPrice);
+        if (after < transfer) {
+          throw new PdvError(
+            `O preço de ${item.name} não pode ficar abaixo do repasse à loja (R$ ${transfer.toFixed(2).replace(".", ",")}).`
+          );
+        }
+        if (after !== before) priceChanges.push({ itemId: item.id, name: item.name, before, after });
+      }
+
+      const paymentChanged = input.paymentMethod !== sale.paymentMethod;
+      if (!paymentChanged && priceChanges.length === 0) throw new PdvError("Nenhuma alteração informada.");
+
+      for (const change of priceChanges) {
+        await tx.resellerSaleItem.update({ where: { id: change.itemId }, data: { unitPrice: change.after } });
+      }
+      const newPrices = new Map(priceChanges.map((c) => [c.itemId, c.after]));
+      const summary = summarizeLines(
+        sale.items.map((i) => ({
+          quantity: i.quantity,
+          unitPrice: newPrices.get(i.id) ?? Number(i.unitPrice),
+          transferPrice: Number(i.transferPrice),
+        }))
+      );
+
+      // Condicional: se o caixa fechou ou a venda foi cancelada no meio, não grava.
+      const updated = await tx.resellerSale.updateMany({
+        where: { id: sale.id, status: "COMPLETED", settlementId: null, closingId: null },
+        data: { paymentMethod: input.paymentMethod, total: summary.total },
+      });
+      if (updated.count === 0) throw new PdvError("Esta venda mudou agora há pouco. Atualize a tela.");
+
+      return {
+        number: sale.number,
+        payment: paymentChanged
+          ? { before: EDIT_PAYMENT_LABELS[sale.paymentMethod] ?? sale.paymentMethod, after: EDIT_PAYMENT_LABELS[input.paymentMethod] }
+          : null,
+        prices: priceChanges.map(({ name, before, after }) => ({ name, before, after })),
+        totalBefore: Number(sale.total),
+        totalAfter: summary.total,
+      };
+    })
+  );
+}
+
 // ---------------------------------------------------------------- Administrativo
 
 /** Números do administrativo: estoque, potenciais, ganhos e o que falta repassar. */
@@ -435,6 +527,15 @@ export async function listResellerSales(tenantId: string, resellerId: string, ta
       canCancel:
         s.status === "COMPLETED" && !s.settlementId && !s.closingId && localDay(s.createdAt) === today,
       items: s.items.map((i) => `${i.quantity}x ${i.name}`).join(", "),
+      /** Caixa aberto: dá para corrigir pagamento e preços (ver `editResellerSale`). */
+      canEdit: s.status === "COMPLETED" && !s.settlementId && !s.closingId,
+      lines: s.items.map((i) => ({
+        id: i.id,
+        name: i.name,
+        quantity: i.quantity,
+        unitPrice: Number(i.unitPrice),
+        transferPrice: Number(i.transferPrice),
+      })),
     };
   });
 }

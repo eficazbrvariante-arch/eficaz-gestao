@@ -1,6 +1,6 @@
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { canEditCommission, canManageEmployeeLedger } from "@/lib/permissions";
+import { canEditCommission, canManageDisplays, canManageEmployeeLedger } from "@/lib/permissions";
 import { getProductCostAccess } from "@/modules/products/product-cost-access";
 import { ProductForm } from "../product-form";
 
@@ -24,6 +24,7 @@ export default async function NovoProdutoPage() {
           canManageCommission={canManageEmployeeLedger(user.role)}
           canEditCommission={canEditCommission(user.role)}
           showCostField={costAccess.canEnterOnCreate}
+          showDisplayPriceField={canManageDisplays(user.role)}
         />
       </div>
     </div>
