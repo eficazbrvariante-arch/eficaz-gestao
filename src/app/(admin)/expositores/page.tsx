@@ -41,6 +41,12 @@ export default async function ExpositoresPage() {
         description="Mercadoria em consignação nos pontos parceiros: carga, visita, acerto e recebimento."
         actions={
           <>
+            <Link
+              href="/expositores/mapa"
+              className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
+            >
+              Mapa
+            </Link>
             {user.role === "ADMIN" && (
               <Link
                 href="/expositores/indicadores"

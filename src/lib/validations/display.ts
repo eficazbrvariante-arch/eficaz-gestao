@@ -12,7 +12,14 @@ export const resellerSchema = z.object({
   phone: optionalText,
   email: z.string().trim().email("Informe um e-mail válido").optional().or(z.literal("")),
   addressStreet: optionalText,
+  addressNumber: z.string().trim().max(20).optional().or(z.literal("")),
   addressCity: optionalText,
+  addressState: z
+    .string()
+    .trim()
+    .max(2, "Use a sigla do estado (ex.: SP)")
+    .optional()
+    .or(z.literal("")),
   status: z.enum(RESELLER_STATUSES),
   notes: optionalText,
 });

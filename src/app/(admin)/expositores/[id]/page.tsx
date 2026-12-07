@@ -149,6 +149,16 @@ export default async function ExpositorPage({
     transferMissing: i.transferPrice === null && transfers.get(i.productId) === Number(i.unitPrice),
   }));
   const units = items.reduce((acc, i) => acc + i.quantity, 0);
+  // A carga montada repete o preço/repasse que o produto já tem neste expositor.
+  const onDisplay = new Map(items.map((i) => [i.productId, i]));
+  if (prefill) {
+    prefill.items = prefill.items.map((i) => {
+      const current = onDisplay.get(i.productId);
+      return current && !current.transferMissing
+        ? { ...i, unitPrice: current.unitPrice, transferPrice: current.transferPrice }
+        : i;
+    });
+  }
   const value = items.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0);
 
   // Mesmo link do card "Portal do Representante" na ficha do revendedor.

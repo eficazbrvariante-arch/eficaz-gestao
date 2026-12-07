@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
 import { parseMoneyInput } from "@/modules/displays/transfer";
+import { geocodeAddress, isValidPoint } from "@/modules/displays/geocode";
 import {
   displaySchema,
   pinSchema,
@@ -64,7 +65,9 @@ function normalizeReseller(data: ReturnType<typeof resellerSchema.parse>) {
     phone: data.phone || null,
     email: data.email || null,
     addressStreet: data.addressStreet || null,
+    addressNumber: data.addressNumber || null,
     addressCity: data.addressCity || null,
+    addressState: data.addressState ? data.addressState.toUpperCase() : null,
     status: data.status,
     notes: data.notes || null,
   };
@@ -76,8 +79,15 @@ export async function createResellerAction(input: ResellerInput): Promise<Action
   const parsed = resellerSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
+  const data = normalizeReseller(parsed.data);
+  const point = await geocodeAddress({
+    street: data.addressStreet,
+    number: data.addressNumber,
+    city: data.addressCity,
+    state: data.addressState,
+  });
   const reseller = await prisma.reseller.create({
-    data: { tenantId: user.tenantId, ...normalizeReseller(parsed.data) },
+    data: { tenantId: user.tenantId, ...data, ...(point && { ...point, geocodedAt: new Date() }) },
     select: { id: true },
   });
   revalidateDisplays();
@@ -91,13 +101,82 @@ export async function updateResellerAction(id: string, input: ResellerInput): Pr
   const parsed = resellerSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
+  const current = await prisma.reseller.findFirst({
+    where: { id, tenantId: user.tenantId },
+    select: { addressStreet: true, addressNumber: true, addressCity: true, addressState: true, latitude: true },
+  });
+  if (!current) return { error: "Revendedor não encontrado." };
+  const data = normalizeReseller(parsed.data);
+  // Endereço mudou (ou ainda sem ponto): busca de novo — o pino manual é substituído.
+  const addressChanged =
+    data.addressStreet !== current.addressStreet ||
+    data.addressNumber !== current.addressNumber ||
+    data.addressCity !== current.addressCity ||
+    data.addressState !== current.addressState;
+  let location: { latitude: number | null; longitude: number | null; geocodedAt: Date | null } | null = null;
+  let located: boolean | null = null;
+  if (addressChanged || current.latitude === null) {
+    const point = await geocodeAddress({
+      street: data.addressStreet,
+      number: data.addressNumber,
+      city: data.addressCity,
+      state: data.addressState,
+    });
+    located = point !== null;
+    if (point) location = { ...point, geocodedAt: new Date() };
+    else if (addressChanged) location = { latitude: null, longitude: null, geocodedAt: null };
+  }
+  await prisma.reseller.update({ where: { id }, data: { ...data, ...location } });
+  revalidateDisplays();
+  revalidatePath(`/expositores/revendedores/${id}`);
+  revalidatePath("/expositores/mapa");
+  if (located === false && data.addressStreet && data.addressCity) {
+    return { success: "Revendedor atualizado. Não achamos o endereço no mapa — ajuste o pino na ficha." };
+  }
+  return { success: "Revendedor atualizado." };
+}
+
+/** Pino ajustado à mão no mapa da ficha do revendedor. */
+export async function setResellerLocationAction(
+  id: string,
+  point: { latitude: number; longitude: number } | null
+): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  if (point && !isValidPoint(point.latitude, point.longitude)) return { error: "Ponto fora do Brasil." };
   const result = await prisma.reseller.updateMany({
     where: { id, tenantId: user.tenantId },
-    data: normalizeReseller(parsed.data),
+    data: point
+      ? { latitude: point.latitude, longitude: point.longitude, geocodedAt: new Date() }
+      : { latitude: null, longitude: null, geocodedAt: null },
   });
   if (result.count === 0) return { error: "Revendedor não encontrado." };
-  revalidateDisplays();
-  return { success: "Revendedor atualizado." };
+  revalidatePath(`/expositores/revendedores/${id}`);
+  revalidatePath("/expositores/mapa");
+  return { success: point ? "Localização salva." : "Localização removida." };
+}
+
+/** Busca de novo pelo endereço cadastrado (botão da ficha). */
+export async function geocodeResellerAction(id: string): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  const reseller = await prisma.reseller.findFirst({
+    where: { id, tenantId: user.tenantId },
+    select: { addressStreet: true, addressNumber: true, addressCity: true, addressState: true },
+  });
+  if (!reseller) return { error: "Revendedor não encontrado." };
+  if (!reseller.addressStreet || !reseller.addressCity) return { error: "Cadastre rua e cidade do ponto primeiro." };
+  const point = await geocodeAddress({
+    street: reseller.addressStreet,
+    number: reseller.addressNumber,
+    city: reseller.addressCity,
+    state: reseller.addressState,
+  });
+  if (!point) return { error: "Endereço não encontrado no mapa. Arraste o pino até o ponto." };
+  await prisma.reseller.update({ where: { id }, data: { ...point, geocodedAt: new Date() } });
+  revalidatePath(`/expositores/revendedores/${id}`);
+  revalidatePath("/expositores/mapa");
+  return { success: "Ponto localizado pelo endereço." };
 }
 
 // ---------------------------------------------------------------- Expositores

@@ -13,6 +13,7 @@ import { resolveTransferPrice, round2, summarizeLines } from "./transfer";
 import { computeFinancialPosition, dueDateFor, restockBlockReason, settlementOutstanding } from "./financial";
 import { RESTOCK_WINDOW_DAYS, restockStatusFor, suggestRestock } from "./restock";
 import { computeIndicators } from "./indicators";
+import { pinColor } from "./network-map";
 import {
   allocateMissing,
   isLoss,
@@ -1374,3 +1375,113 @@ export async function getDisplayIndicators(tenantId: string, start: Date, end: D
     periodDays,
   });
 }
+
+// ---------------------------------------------------------------- Mapa da rede (Etapa 8)
+
+/** Pontos da rede para o mapa: cor, motivo e resumo do popup. */
+export async function getNetworkMapPoints(tenantId: string, now = new Date()) {
+  const DAY = 24 * 60 * 60 * 1000;
+  const since = new Date(now.getTime() - 30 * DAY);
+  const resellers = await prisma.reseller.findMany({
+    where: { tenantId, status: { not: "INACTIVE" } },
+    select: {
+      id: true,
+      name: true,
+      status: true,
+      phone: true,
+      addressStreet: true,
+      addressNumber: true,
+      addressCity: true,
+      addressState: true,
+      latitude: true,
+      longitude: true,
+      displays: {
+        where: { status: { not: "RETIRED" } },
+        select: {
+          id: true,
+          code: true,
+          items: { where: { quantity: { gt: 0 } }, select: { quantity: true, unitPrice: true } },
+        },
+        orderBy: { code: "asc" },
+      },
+    },
+    orderBy: { name: "asc" },
+  });
+  const displayIds = resellers.flatMap((r) => r.displays.map((d) => d.id));
+  const [sales, lastSettlements, lastLoads] = await Promise.all([
+    prisma.resellerSale.groupBy({
+      by: ["resellerId"],
+      where: { tenantId, status: "COMPLETED", createdAt: { gte: since } },
+      _sum: { total: true },
+      _count: { _all: true },
+    }),
+    prisma.displaySettlement.groupBy({
+      by: ["resellerId"],
+      where: { tenantId, resellerId: { not: null } },
+      _max: { createdAt: true },
+    }),
+    prisma.displayMovement.groupBy({
+      by: ["displayId"],
+      where: { tenantId, type: "LOAD", displayId: { in: displayIds } },
+      _max: { createdAt: true },
+    }),
+  ]);
+  const salesBy = new Map(sales.map((s) => [s.resellerId, { total: Number(s._sum.total ?? 0), count: s._count._all }]));
+  const settledBy = new Map(lastSettlements.map((s) => [s.resellerId, s._max.createdAt]));
+  const loadedBy = new Map(lastLoads.map((l) => [l.displayId, l._max.createdAt]));
+
+  return Promise.all(
+    resellers.map(async (r) => {
+      const active = r.status === "ACTIVE";
+      const [finance, suggestionLists] = await Promise.all([
+        active ? getResellerFinancialPosition(tenantId, r.id, prisma, now) : Promise.resolve(null),
+        active ? Promise.all(r.displays.map((d) => getRestockSuggestions(tenantId, d.id, now))) : Promise.resolve([]),
+      ]);
+      const visits = [settledBy.get(r.id), ...r.displays.map((d) => loadedBy.get(d.id))].filter(
+        (d): d is Date => d instanceof Date
+      );
+      const lastVisit = visits.length > 0 ? new Date(Math.max(...visits.map((d) => d.getTime()))) : null;
+      const daysSinceVisit = lastVisit ? Math.floor((now.getTime() - lastVisit.getTime()) / DAY) : null;
+      const suggestedUnits = suggestionLists.flat().reduce((acc, s) => acc + s.suggested, 0);
+      const { color, reasons } = pinColor({
+        status: r.status,
+        overdue: finance?.overdue ?? false,
+        overLimit: finance?.overLimit ?? false,
+        restockSuggested: suggestedUnits > 0,
+        hasDisplays: r.displays.length > 0,
+        daysSinceVisit,
+      });
+      const stockUnits = r.displays.reduce((acc, d) => acc + d.items.reduce((a, i) => a + i.quantity, 0), 0);
+      const stockValue = r.displays.reduce(
+        (acc, d) => acc + d.items.reduce((a, i) => a + i.quantity * Number(i.unitPrice), 0),
+        0
+      );
+      return {
+        id: r.id,
+        name: r.name,
+        status: r.status,
+        address: [
+          [r.addressStreet, r.addressNumber].filter(Boolean).join(", "),
+          [r.addressCity, r.addressState].filter(Boolean).join("/"),
+        ]
+          .filter(Boolean)
+          .join(" — "),
+        latitude: r.latitude,
+        longitude: r.longitude,
+        color,
+        reasons,
+        displays: r.displays.map((d) => ({ id: d.id, code: d.code })),
+        sales30d: round2(salesBy.get(r.id)?.total ?? 0),
+        salesCount30d: salesBy.get(r.id)?.count ?? 0,
+        stockUnits,
+        stockValue: round2(stockValue),
+        pendingTransfer: finance ? round2(finance.openTransfer + finance.pendingSettlements) : 0,
+        suggestedUnits,
+        lastVisit: lastVisit ? lastVisit.toISOString() : null,
+        daysSinceVisit,
+      };
+    })
+  );
+}
+
+export type NetworkMapPoint = Awaited<ReturnType<typeof getNetworkMapPoints>>[number];

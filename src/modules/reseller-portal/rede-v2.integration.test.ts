@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/lib/prisma";
 import {
   getDisplayIndicators,
+  getNetworkMapPoints,
   getResellerFinancialPosition,
   getRestockSuggestions,
   loadDisplay,
@@ -675,5 +676,28 @@ describe("Etapa 7 — indicadores gerenciais", () => {
     expect(r.displaysCostInPeriod).toBe(300); // expositor da fixture foi criado agora
     expect(r.displays.map((d) => d.code)).toContain("EXP-001");
     expect(r.lossesByType.some((l) => l.type === "THEFT" && l.absorbedCost > 0)).toBe(true);
+  });
+});
+
+describe("Etapa 8 — mapa da rede", () => {
+  it("cores por situação: vencido em vermelho, negociação em azul; visita recente conta", async () => {
+    await prisma.reseller.create({
+      data: { tenantId, name: "Ponto em negociação", status: "NEGOTIATING", latitude: -22.9, longitude: -47.06 },
+    });
+    await prisma.reseller.update({ where: { id: resellerId }, data: { latitude: -22.91, longitude: -47.05 } });
+    const points = await getNetworkMapPoints(tenantId);
+
+    const b = points.find((p) => p.id === otherResellerId)!;
+    expect(b.color).toBe("red");
+    expect(b.reasons).toContain("acerto vencido");
+    expect(b.pendingTransfer).toBeGreaterThan(0);
+
+    expect(points.find((p) => p.name === "Ponto em negociação")!.color).toBe("blue");
+
+    const a = points.find((p) => p.id === resellerId)!;
+    expect(a).toMatchObject({ latitude: -22.91, longitude: -47.05, daysSinceVisit: 0 });
+    expect(a.displays.map((d) => d.code)).toEqual(["EXP-001"]);
+    expect(a.salesCount30d).toBeGreaterThan(0);
+    expect(a.stockUnits).toBeGreaterThan(0);
   });
 });

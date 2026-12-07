@@ -21,6 +21,7 @@ import { NoDisplayPermission } from "../../no-permission";
 import { PriceTableEditor } from "../../price-table-editor";
 import { PortalPinForm } from "../../portal-pin-form";
 import { ResellerForm } from "../../reseller-form";
+import { LocationPicker } from "../../location-picker";
 import { DISPLAY_STATUS_BADGE, DISPLAY_STATUS_LABELS, PAYMENT_LABELS } from "../../labels";
 
 export default async function RevendedorPage({ params }: { params: Promise<{ id: string }> }) {
@@ -90,10 +91,22 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
               phone: reseller.phone ?? "",
               email: reseller.email ?? "",
               addressStreet: reseller.addressStreet ?? "",
+              addressNumber: reseller.addressNumber ?? "",
               addressCity: reseller.addressCity ?? "",
+              addressState: reseller.addressState ?? "",
               status: reseller.status,
               notes: reseller.notes ?? "",
             }}
+          />
+        </Card>
+
+        <Card className="xl:col-span-2">
+          <CardTitle>Localização no mapa da rede</CardTitle>
+          <LocationPicker
+            resellerId={reseller.id}
+            latitude={reseller.latitude}
+            longitude={reseller.longitude}
+            hasAddress={!!reseller.addressStreet && !!reseller.addressCity}
           />
         </Card>
 

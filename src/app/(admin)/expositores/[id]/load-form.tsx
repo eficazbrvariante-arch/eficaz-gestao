@@ -120,16 +120,25 @@ function ProductThumb({ url }: { url: string | null }) {
 export type LoadPrefill = {
   label: string;
   restockRequestId?: string;
-  items: { productId: string; quantity: number }[];
+  /** Preço/repasse atuais do produto no expositor, quando já está nele. */
+  items: { productId: string; quantity: number; unitPrice?: number; transferPrice?: number }[];
 };
 
 function prefillLines(products: LoadableProduct[], prefill?: LoadPrefill): LoadLine[] {
   if (!prefill) return [];
   const byId = new Map(products.map((p) => [p.id, p]));
-  return prefill.items.flatMap(({ productId, quantity }) => {
+  return prefill.items.flatMap(({ productId, quantity, unitPrice, transferPrice }) => {
     const product = byId.get(productId);
     if (!product || quantity < 1) return [];
-    return [{ ...newLine(product), quantity: String(Math.min(quantity, product.stockQty)) }];
+    const line = newLine(product);
+    return [
+      {
+        ...line,
+        quantity: String(Math.min(quantity, product.stockQty)),
+        price: unitPrice !== undefined ? toText(unitPrice) : line.price,
+        transfer: line.transfer === "" && transferPrice !== undefined ? toText(transferPrice) : line.transfer,
+      },
+    ];
   });
 }
 

@@ -2821,7 +2821,15 @@ model Reseller {
   phone                     String?
   email                     String?
   addressStreet             String?
+  addressNumber             String?
   addressCity               String?
+  /// UF (ex.: SP).
+  addressState              String?
+  /// Ponto no mapa: buscado pelo endereço (Nominatim) ou ajustado à mão.
+  latitude                  Float?
+  longitude                 Float?
+  /// Quando a localização foi definida (busca automática ou ajuste manual).
+  geocodedAt                DateTime?
   /// Comissão (%) do revendedor sobre o valor vendido no expositor —
   /// descontada no acerto. Copiada para o acerto no momento em que ele é
   /// feito, então mudar aqui não reescreve acertos antigos.
