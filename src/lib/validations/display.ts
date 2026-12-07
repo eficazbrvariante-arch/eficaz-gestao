@@ -117,15 +117,35 @@ export const restockItemsSchema = z.object({
 
 export const PDV_PAYMENT_METHODS = ["PIX", "CASH", "DEBIT", "CREDIT"] as const;
 
+/** Desconto em R$ (sobre o valor) ou % — ver `applyDiscounts` em `transfer.ts`. */
+export const discountSchema = z
+  .object({
+    type: z.enum(["AMOUNT", "PERCENT"]),
+    value: z.coerce.number().min(0, "Desconto inválido").max(100000, "Desconto inválido"),
+  })
+  .refine((d) => d.type !== "PERCENT" || d.value <= 100, { message: "O desconto não pode passar de 100%" });
+
 export const resellerSaleSchema = z.object({
   displayId: z.string().trim().min(1, "Escolha o expositor"),
   /** Gerado no navegador a cada carrinho — o mesmo envio repetido não vira duas vendas. */
   clientRequestId: z.string().trim().min(8).max(64),
   paymentMethod: z.enum(PDV_PAYMENT_METHODS, { message: "Escolha a forma de pagamento" }),
   items: z
-    .array(z.object({ productId: z.string().min(1), quantity: z.coerce.number().int().min(1).max(999) }))
+    .array(
+      z.object({
+        productId: z.string().min(1),
+        quantity: z.coerce.number().int().min(1).max(999),
+        discount: discountSchema.nullish(),
+      })
+    )
     .min(1, "O carrinho está vazio")
     .max(100),
+  /** Desconto no total da venda (rateado entre os itens). */
+  saleDiscount: discountSchema.nullish(),
+  /** PIN do administrativo — exigido só quando algum item fica abaixo do repasse (inclui brinde). */
+  pin: z.string().trim().max(6).optional(),
+  /** Cliente do representante (opcional). */
+  customerId: z.string().trim().max(40).nullish(),
 });
 export type ResellerSaleInput = z.input<typeof resellerSaleSchema>;
 

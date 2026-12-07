@@ -86,7 +86,8 @@ export type AuditAction =
   | "display.settlement_paid"
   | "reseller.portal_access"
   | "restock.handle"
-  | "reseller_sale.edit";
+  | "reseller_sale.edit"
+  | "reseller_sale.discount";
 
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "sale.cancel": "Venda cancelada",
@@ -167,6 +168,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "reseller.portal_access": "Acesso ao Portal do Representante alterado",
   "restock.handle": "Pedido de reposição de representante tratado",
   "reseller_sale.edit": "Venda do PDV do representante corrigida (pagamento ou preço)",
+  "reseller_sale.discount": "Desconto ou brinde concedido no PDV do representante",
 };
 
 export type AuditEntry = {

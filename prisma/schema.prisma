@@ -3184,6 +3184,14 @@ model ResellerSale {
   total           Decimal            @db.Decimal(12, 2)
   transferTotal   Decimal            @db.Decimal(12, 2)
   itemsCount      Int
+  /// Soma dos preços de tabela (antes do desconto). Nulo em vendas antigas.
+  subtotal        Decimal?           @db.Decimal(12, 2)
+  /// Desconto concedido na venda (R$) — sai do ganho do representante.
+  discountTotal   Decimal            @default(0) @db.Decimal(12, 2)
+  /// Algum item saiu abaixo do repasse (prejuízo do representante; inclui brinde).
+  belowTransfer   Boolean            @default(false)
+  /// Venda abaixo do repasse confirmada com o PIN do administrativo.
+  pinAuthorized   Boolean            @default(false)
   canceledAt      DateTime?
   cancelReason    String?
   closingId       String?
@@ -3216,6 +3224,10 @@ model ResellerSaleItem {
   transferPrice Decimal  @db.Decimal(10, 2)
   /// Custo unitário do produto no momento da venda. Nulo em vendas antigas.
   costPrice     Decimal? @db.Decimal(10, 2)
+  /// Preço de tabela no expositor no momento da venda. Nulo em vendas antigas.
+  listPrice     Decimal? @db.Decimal(10, 2)
+  /// Desconto da linha em R$ (tabela × qtd − total).
+  discount      Decimal  @default(0) @db.Decimal(12, 2)
 
   sale    ResellerSale @relation(fields: [saleId], references: [id], onDelete: Cascade)
   product Product      @relation(fields: [productId], references: [id], onDelete: Cascade)

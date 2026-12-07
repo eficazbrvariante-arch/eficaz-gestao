@@ -47,10 +47,25 @@ export default async function RepresentanteVendasPage() {
                       </p>
                     </td>
                     <td className="max-w-xs py-3 pr-3 text-neutral-700">{s.items}</td>
-                    <td className="py-3 pr-3 text-right font-semibold">{formatBRL(s.total)}</td>
+                    <td className="py-3 pr-3 text-right font-semibold">
+                      {formatBRL(s.total)}
+                      {s.discountTotal > 0 && (
+                        <span className="block text-xs font-normal text-neutral-500">
+                          tabela {formatBRL(s.subtotal)} · desconto {formatBRL(s.discountTotal)}
+                        </span>
+                      )}
+                    </td>
                     <td className="py-3 pr-3 text-right">{formatBRL(s.transfer)}</td>
-                    <td className={`py-3 pr-3 text-right font-bold ${s.status === "CANCELED" ? "" : "text-green-700"}`}>
+                    <td
+                      className={`py-3 pr-3 text-right font-bold ${s.status === "CANCELED" ? "" : s.gain < 0 ? "text-red-700" : "text-green-700"}`}
+                    >
                       {formatBRL(s.gain)}
+                      {s.belowTransfer && (
+                        <span className="block text-xs font-normal">
+                          {s.total === 0 ? "brinde" : "prejuízo"}
+                          {s.pinAuthorized ? " · autorizado com PIN" : ""}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 text-right">
                       {s.status === "CANCELED" ? (

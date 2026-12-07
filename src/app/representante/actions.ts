@@ -30,6 +30,7 @@ import {
 } from "@/modules/reseller-portal/pdv-service";
 import { recordAudit } from "@/modules/audit/audit-service";
 import { formatBRL } from "@/lib/format";
+import { prisma } from "@/lib/prisma";
 
 type Result = { error?: string; success?: string };
 
@@ -66,13 +67,46 @@ export async function resellerLogoutAction() {
 
 export async function createResellerSaleAction(
   input: ResellerSaleInput
-): Promise<{ error?: string; receipt?: ResellerReceipt }> {
+): Promise<{ error?: string; receipt?: ResellerReceipt; pinRequired?: boolean; loss?: number }> {
   const session = await getResellerSession();
   if (!session) return EXPIRED;
   const result = await createResellerSale(session.tenantId, session.resellerId, input);
-  if (!result.ok) return { error: result.error };
+  if (!result.ok) {
+    return {
+      error: result.error,
+      pinRequired: "pinRequired" in result ? result.pinRequired : undefined,
+      loss: "loss" in result ? result.loss : undefined,
+    };
+  }
+  const receipt = result.data;
+  // Toda concessão de desconto fica no histórico (inclui brinde e venda abaixo do repasse).
+  if (receipt.discountTotal > 0) {
+    const sale = await prisma.resellerSale.findFirst({
+      where: { id: receipt.id, resellerId: session.resellerId },
+      select: { belowTransfer: true, items: { select: { quantity: true, unitPrice: true, transferPrice: true } } },
+    });
+    // Mesmo critério do serviço: soma só as linhas abaixo do repasse.
+    const loss = (sale?.items ?? []).reduce(
+      (acc, i) => acc + Math.max(0, i.quantity * (Number(i.transferPrice) - Number(i.unitPrice))),
+      0
+    );
+    await recordAudit({
+      tenantId: session.tenantId,
+      userId: null,
+      userName: `${session.name} (representante)`,
+      action: "reseller_sale.discount",
+      entity: "ResellerSale",
+      entityId: receipt.id,
+      description:
+        `Venda nº ${receipt.number}: desconto de ${formatBRL(receipt.discountTotal)} ` +
+        `(${formatBRL(receipt.subtotal)} → ${formatBRL(receipt.total)})` +
+        (sale?.belowTransfer
+          ? `, abaixo do repasse${receipt.total === 0 ? " (brinde)" : ""} — prejuízo do representante ${formatBRL(loss)}, confirmado com PIN.`
+          : "."),
+    });
+  }
   revalidatePath("/representante", "layout");
-  return { receipt: result.data };
+  return { receipt };
 }
 
 // ---------------------------------------------------------------- Administrativo (PIN)
@@ -136,17 +170,24 @@ const editSaleSchema = z.object({
       })
     )
     .max(200),
+  pin: z.string().trim().max(6).optional(),
 });
 
-/** Corrige pagamento e/ou preços de uma venda com o caixa aberto (precisa do PIN). */
-export async function editSaleAction(saleId: string, input: z.input<typeof editSaleSchema>): Promise<Result> {
+/**
+ * Corrige pagamento e/ou preços de uma venda com o caixa aberto (precisa do PIN).
+ * Preço abaixo do repasse pede o PIN de novo e devolve o prejuízo para a tela.
+ */
+export async function editSaleAction(
+  saleId: string,
+  input: z.input<typeof editSaleSchema>
+): Promise<Result & { pinRequired?: boolean; loss?: number }> {
   const session = await requireResellerAdmin();
   if (!session) return ADMIN_LOCKED;
   const parsed = editSaleSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
   const result = await editResellerSale(session.tenantId, session.resellerId, saleId, parsed.data);
-  if (!result.ok) return { error: result.error };
+  if (!result.ok) return { error: result.error, pinRequired: result.pinRequired, loss: result.loss };
   const { data } = result;
 
   const parts = [
@@ -157,6 +198,9 @@ export async function editSaleAction(saleId: string, input: z.input<typeof editS
     data.totalAfter !== data.totalBefore
       ? ` Total ${formatBRL(data.totalBefore)} → ${formatBRL(data.totalAfter)}.`
       : "";
+  const lossText = data.belowTransfer
+    ? ` Abaixo do repasse, autorizada com PIN: prejuízo de ${formatBRL(data.loss)} assumido pelo representante.`
+    : "";
   await recordAudit({
     tenantId: session.tenantId,
     userId: null,
@@ -164,7 +208,7 @@ export async function editSaleAction(saleId: string, input: z.input<typeof editS
     action: "reseller_sale.edit",
     entity: "ResellerSale",
     entityId: saleId,
-    description: `Corrigiu a venda nº ${data.number} no PDV do portal — ${parts.join("; ")}.${totalText}`,
+    description: `Corrigiu a venda nº ${data.number} no PDV do portal — ${parts.join("; ")}.${totalText}${lossText}`,
   });
 
   revalidatePath("/representante", "layout");

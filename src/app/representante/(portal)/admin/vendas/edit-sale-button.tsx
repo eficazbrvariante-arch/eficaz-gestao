@@ -38,30 +38,41 @@ export function EditSaleButton({
   const [method, setMethod] = useState<Method>(paymentMethod as Method);
   const [prices, setPrices] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
+  const [pinStep, setPinStep] = useState<{ loss: number } | null>(null);
+  const [pin, setPin] = useState("");
   const [isPending, startTransition] = useTransition();
 
   function openDialog() {
     setMethod(paymentMethod as Method);
     setPrices(Object.fromEntries(lines.map((l) => [l.id, toInput(l.unitPrice)])));
     setError(undefined);
+    setPinStep(null);
+    setPin("");
     setOpen(true);
   }
 
   const parsed = lines.map((l) => ({ line: l, price: parseMoneyInput(prices[l.id] ?? "") }));
   const total = round2(parsed.reduce((acc, p) => acc + (p.price ?? 0) * p.line.quantity, 0));
   const transfer = round2(lines.reduce((acc, l) => acc + l.transferPrice * l.quantity, 0));
-  const invalid = parsed.some((p) => p.price === null || p.price < p.line.transferPrice);
+  const invalid = parsed.some((p) => p.price === null);
 
   function save() {
     if (invalid) return;
+    if (pinStep && pin.length < 4) return;
     setError(undefined);
     startTransition(async () => {
       const result = await editSaleAction(saleId, {
         paymentMethod: method,
         prices: parsed.map((p) => ({ itemId: p.line.id, unitPrice: p.price! })),
+        pin: pinStep ? pin : undefined,
       });
       if (result.error) {
         setError(result.error);
+        if (result.pinRequired) {
+          // O servidor calcula o prejuízo; a tela só mostra.
+          setPinStep((cur) => ({ loss: result.loss ?? cur?.loss ?? 0 }));
+          setPin("");
+        }
         return;
       }
       setOpen(false);
@@ -127,7 +138,7 @@ export function EditSaleButton({
                       {price === null
                         ? "Digite um valor válido."
                         : belowTransfer
-                          ? `Não pode ficar abaixo do repasse (${formatBRL(line.transferPrice)}).`
+                          ? `Abaixo do repasse (${formatBRL(line.transferPrice)}): prejuízo de ${formatBRL(round2((line.transferPrice - price) * line.quantity))} — precisa do PIN.`
                           : `Repasse à loja: ${formatBRL(line.transferPrice)} · seu ganho: ${formatBRL(round2(price - line.transferPrice))} por unidade`}
                     </p>
                   </li>
@@ -146,7 +157,30 @@ export function EditSaleButton({
               </p>
             </div>
 
-            {error && <p className="mb-3 rounded-lg bg-red-50 p-2 text-sm text-red-700">{error}</p>}
+            {pinStep && (
+              <div className="mb-4 rounded-xl border-2 border-red-200 bg-red-50 p-3">
+                <p className="text-sm font-bold text-red-800">
+                  Você assume um prejuízo de {formatBRL(pinStep.loss)} nesta venda.
+                </p>
+                <p className="mb-2 text-xs text-red-700">
+                  O repasse à Eficaz BR continua o mesmo. Digite o PIN do administrativo para confirmar.
+                </p>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={6}
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, ""))}
+                  aria-label="PIN do administrativo"
+                  className="w-full rounded-xl border border-red-300 bg-white px-3 py-2 text-center text-lg tracking-widest"
+                />
+              </div>
+            )}
+
+            {error && !(pinStep && error.startsWith("Com este preço")) && (
+              <p className="mb-3 rounded-lg bg-red-50 p-2 text-sm text-red-700">{error}</p>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <button
@@ -163,7 +197,7 @@ export function EditSaleButton({
                 disabled={isPending || invalid}
                 className="rounded-xl bg-green-600 px-4 py-3 font-bold text-white hover:bg-green-700 disabled:opacity-50"
               >
-                {isPending ? "Salvando..." : "Salvar"}
+                {isPending ? "Salvando..." : pinStep ? "Confirmar com PIN" : "Salvar"}
               </button>
             </div>
           </div>

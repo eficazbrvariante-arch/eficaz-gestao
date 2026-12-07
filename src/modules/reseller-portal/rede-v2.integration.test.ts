@@ -6,7 +6,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { settleDisplay } from "@/modules/displays/display-service";
-import { cancelResellerSale, createResellerSale } from "./pdv-service";
+import bcrypt from "bcryptjs";
+import { cancelResellerSale, createResellerSale, editResellerSale } from "./pdv-service";
 
 const SUBDOMAIN = "qa-rede-v2-test";
 
@@ -19,7 +20,10 @@ let otherDisplayId: string;
 let cabo: string;
 let fone: string;
 
-const sale = (items: { productId: string; quantity: number }[], extra: Record<string, unknown> = {}) => ({
+const sale = (
+  items: { productId: string; quantity: number; discount?: { type: "AMOUNT" | "PERCENT"; value: number } }[],
+  extra: Record<string, unknown> = {}
+) => ({
   displayId,
   clientRequestId: `req-${Math.random().toString(36).slice(2)}`,
   paymentMethod: "PIX",
@@ -127,5 +131,147 @@ describe("Etapa 1 — movimento do expositor no momento da venda", () => {
     const r = await createResellerSale(tenantId, otherResellerId, sale([{ productId: cabo, quantity: 1 }]));
     expect(r.ok).toBe(false);
     expect(await qty(cabo, otherDisplayId)).toBe(5);
+  });
+});
+
+describe("Etapa 2 — descontos e brindes no PDV", () => {
+  const PIN = "4321";
+  const pendingTransfer = async () =>
+    Number(
+      (
+        await prisma.resellerSale.aggregate({
+          where: { tenantId, resellerId, status: "COMPLETED", settlementId: null },
+          _sum: { transferTotal: true },
+        })
+      )._sum.transferTotal ?? 0
+    );
+
+  beforeAll(async () => {
+    await prisma.reseller.update({ where: { id: resellerId }, data: { portalPinHash: await bcrypt.hash(PIN, 4) } });
+  });
+
+  it("desconto em R$ no item, dentro do ganho: sem PIN, repasse cheio", async () => {
+    const r = await createResellerSale(
+      tenantId,
+      resellerId,
+      sale([{ productId: cabo, quantity: 2, discount: { type: "AMOUNT", value: 4 } }])
+    );
+    if (!r.ok) throw new Error(r.error);
+    const s = await prisma.resellerSale.findUniqueOrThrow({ where: { id: r.data.id }, include: { items: true } });
+    expect(Number(s.subtotal)).toBe(40);
+    expect(Number(s.discountTotal)).toBe(4);
+    expect(Number(s.total)).toBe(36);
+    expect(Number(s.transferTotal)).toBe(18);
+    expect(s.belowTransfer).toBe(false);
+    expect(Number(s.items[0].listPrice)).toBe(20);
+    expect(Number(s.items[0].discount)).toBe(4);
+    expect(Number(s.items[0].unitPrice)).toBe(18);
+    expect(r.data.discountTotal).toBe(4);
+  });
+
+  it("desconto em % no total é rateado entre os itens e não mexe no repasse", async () => {
+    const r = await createResellerSale(
+      tenantId,
+      resellerId,
+      sale(
+        [
+          { productId: cabo, quantity: 1 },
+          { productId: fone, quantity: 1 },
+        ],
+        { saleDiscount: { type: "PERCENT", value: 10 } }
+      )
+    );
+    if (!r.ok) throw new Error(r.error);
+    expect(r.data.total).toBe(54);
+    const s = await prisma.resellerSale.findUniqueOrThrow({ where: { id: r.data.id }, include: { items: true } });
+    expect(Number(s.transferTotal)).toBe(34);
+    const sum = s.items.reduce((acc, i) => acc + i.quantity * Number(i.unitPrice), 0);
+    expect(Math.round(sum * 100) / 100).toBe(54);
+  });
+
+  it("abaixo do repasse: sem PIN e com PIN errado recusa; com PIN grava uma vez, ganho negativo", async () => {
+    const before = await qty(cabo);
+    const input = sale([{ productId: cabo, quantity: 1, discount: { type: "AMOUNT", value: 15 } }]);
+    const r = await createResellerSale(tenantId, resellerId, input);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect("pinRequired" in r && r.pinRequired).toBe(true);
+    expect("loss" in r && r.loss).toBe(4);
+    expect(await qty(cabo)).toBe(before);
+    expect(await prisma.resellerSale.count({ where: { resellerId, clientRequestId: input.clientRequestId } })).toBe(0);
+
+    const wrong = await createResellerSale(tenantId, resellerId, { ...input, pin: "0000" });
+    expect(wrong.ok).toBe(false);
+    expect(await qty(cabo)).toBe(before);
+
+    const ok = await createResellerSale(tenantId, resellerId, { ...input, pin: PIN });
+    if (!ok.ok) throw new Error(ok.error);
+    const s = await prisma.resellerSale.findUniqueOrThrow({ where: { id: ok.data.id } });
+    expect(Number(s.total)).toBe(5);
+    expect(Number(s.transferTotal)).toBe(9);
+    expect(s.belowTransfer).toBe(true);
+    expect(s.pinAuthorized).toBe(true);
+    expect(await qty(cabo)).toBe(before - 1);
+    const movement = await prisma.displayMovement.findFirstOrThrow({ where: { resellerSaleId: s.id } });
+    expect(Number(movement.commissionAmount)).toBe(-4);
+
+    // Reenvio do mesmo pedido não grava outra venda.
+    const again = await createResellerSale(tenantId, resellerId, { ...input, pin: PIN });
+    expect(again.ok && again.data.id).toBe(s.id);
+  });
+
+  it("brinde (R$ 0,00) com PIN: total zero, repasse inteiro devido", async () => {
+    const r = await createResellerSale(
+      tenantId,
+      resellerId,
+      sale([{ productId: fone, quantity: 1, discount: { type: "PERCENT", value: 100 } }], { pin: PIN })
+    );
+    if (!r.ok) throw new Error(r.error);
+    expect(r.data.total).toBe(0);
+    const s = await prisma.resellerSale.findUniqueOrThrow({ where: { id: r.data.id } });
+    expect(Number(s.transferTotal)).toBe(25);
+    expect(s.belowTransfer).toBe(true);
+  });
+
+  it("editar venda para abaixo do repasse só com PIN", async () => {
+    const r = await createResellerSale(tenantId, resellerId, sale([{ productId: cabo, quantity: 1 }]));
+    if (!r.ok) throw new Error(r.error);
+    const item = await prisma.resellerSaleItem.findFirstOrThrow({ where: { saleId: r.data.id } });
+    const edit = { paymentMethod: "PIX" as const, prices: [{ itemId: item.id, unitPrice: 2 }] };
+
+    const noPin = await editResellerSale(tenantId, resellerId, r.data.id, edit);
+    expect(noPin.ok).toBe(false);
+    if (!noPin.ok) {
+      expect(noPin.pinRequired).toBe(true);
+      expect(noPin.loss).toBe(7);
+    }
+    expect(Number((await prisma.resellerSaleItem.findUniqueOrThrow({ where: { id: item.id } })).unitPrice)).toBe(20);
+
+    const withPin = await editResellerSale(tenantId, resellerId, r.data.id, { ...edit, pin: PIN });
+    if (!withPin.ok) throw new Error(withPin.error);
+    expect(withPin.data.loss).toBe(7);
+    const s = await prisma.resellerSale.findUniqueOrThrow({ where: { id: r.data.id }, include: { items: true } });
+    expect(Number(s.total)).toBe(2);
+    expect(Number(s.subtotal)).toBe(20);
+    expect(Number(s.discountTotal)).toBe(18);
+    expect(Number(s.transferTotal)).toBe(9);
+    expect(s.belowTransfer).toBe(true);
+    expect(Number(s.items[0].discount)).toBe(18);
+  });
+
+  it("acerto cobra o repasse cheio das vendas com desconto e brinde", async () => {
+    // 18 (desconto no item) + 34 (desconto no total) + 9 (abaixo do repasse) + 25 (brinde) + 9 (editada)
+    expect(await pendingTransfer()).toBe(95);
+    const s = await settleDisplay(actor, displayId, {
+      counts: [
+        { productId: cabo, remaining: await qty(cabo) },
+        { productId: fone, remaining: await qty(fone) },
+      ],
+      paymentMethod: "PIX",
+    });
+    if (!s.ok) throw new Error(s.error);
+    const settlement = await prisma.displaySettlement.findUniqueOrThrow({ where: { id: s.data.settlementId } });
+    expect(Number(settlement.netAmount)).toBe(95);
+    expect(await pendingTransfer()).toBe(0);
   });
 });

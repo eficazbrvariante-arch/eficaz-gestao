@@ -2,8 +2,16 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma/client";
 import { resellerSaleSchema } from "@/lib/validations/display";
 import { resolveItemTransfers } from "@/modules/displays/display-service";
-import { gainMargin, round2, summarizeLines, unitGain } from "@/modules/displays/transfer";
-import { currentMonthStartISO, monthRange } from "@/lib/format";
+import {
+  applyDiscounts,
+  gainMargin,
+  round2,
+  summarizeLines,
+  unitGain,
+  type DiscountInput,
+} from "@/modules/displays/transfer";
+import { currentMonthStartISO, formatBRL, monthRange } from "@/lib/format";
+import { verifyResellerPin } from "./portal-service";
 
 /**
  * PDV do Portal do Representante e o administrativo do revendedor.
@@ -18,6 +26,13 @@ import { currentMonthStartISO, monthRange } from "@/lib/format";
  */
 
 class PdvError extends Error {}
+
+/** Venda abaixo do repasse (inclui brinde) sem PIN válido — a tela pede o PIN e mostra o prejuízo. */
+class PinRequiredError extends Error {
+  constructor(readonly loss: number) {
+    super("PIN necessário");
+  }
+}
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -103,9 +118,12 @@ export type ResellerReceipt = {
   status: "COMPLETED" | "CANCELED";
   paymentMethod: string;
   total: number;
+  /** Soma dos preços de tabela e desconto concedido (0 em vendas sem desconto). */
+  subtotal: number;
+  discountTotal: number;
   displayCode: string;
   resellerName: string;
-  items: { name: string; quantity: number; unitPrice: number; total: number }[];
+  items: { name: string; quantity: number; unitPrice: number; listPrice: number; discount: number; total: number }[];
 };
 
 async function loadReceipt(
@@ -130,12 +148,16 @@ async function loadReceipt(
     status: sale.status,
     paymentMethod: sale.paymentMethod,
     total: Number(sale.total),
+    subtotal: Number(sale.subtotal ?? sale.total),
+    discountTotal: Number(sale.discountTotal),
     displayCode: sale.display.code,
     resellerName: sale.reseller.name,
     items: sale.items.map((i) => ({
       name: i.name,
       quantity: i.quantity,
       unitPrice: Number(i.unitPrice),
+      listPrice: Number(i.listPrice ?? i.unitPrice),
+      discount: Number(i.discount),
       total: round2(i.quantity * Number(i.unitPrice)),
     })),
   };
@@ -161,7 +183,21 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
   const { displayId, clientRequestId, paymentMethod } = parsed.data;
 
   const quantities = new Map<string, number>();
-  for (const i of parsed.data.items) quantities.set(i.productId, (quantities.get(i.productId) ?? 0) + i.quantity);
+  const discounts = new Map<string, DiscountInput>();
+  for (const i of parsed.data.items) {
+    quantities.set(i.productId, (quantities.get(i.productId) ?? 0) + i.quantity);
+    if (i.discount && i.discount.value > 0) discounts.set(i.productId, i.discount);
+  }
+  const saleDiscount = parsed.data.saleDiscount && parsed.data.saleDiscount.value > 0 ? parsed.data.saleDiscount : null;
+
+  // PIN só é conferido se veio (erro conta para o bloqueio de 5 tentativas).
+  // Se a venda ficar abaixo do repasse sem PIN válido, a transação recusa.
+  let pinOk = false;
+  if (parsed.data.pin) {
+    const check = await verifyResellerPin(resellerId, parsed.data.pin);
+    if (!check.ok) return { ok: false, error: check.error, pinRequired: true } as const;
+    pinOk = true;
+  }
 
   const existing = async () => {
     const sale = await prisma.resellerSale.findUnique({
@@ -194,6 +230,22 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
           }
           const transfers = await resolveItemTransfers(tx, tenantId, resellerId, items);
 
+          // Preço e repasse do servidor; desconto sai do ganho, nunca do repasse.
+          const priced = applyDiscounts(
+            [...quantities].map(([productId, quantity]) => {
+              const item = byProduct.get(productId)!;
+              return {
+                productId,
+                quantity,
+                listPrice: Number(item.unitPrice),
+                transferPrice: transfers.get(productId) ?? Number(item.unitPrice),
+                discount: discounts.get(productId) ?? null,
+              };
+            }),
+            saleDiscount
+          );
+          if (priced.belowTransfer && !pinOk) throw new PinRequiredError(priced.loss);
+
           // Baixa condicional: duas vendas ao mesmo tempo nunca deixam o saldo negativo.
           for (const [productId, quantity] of quantities) {
             const item = byProduct.get(productId)!;
@@ -206,15 +258,17 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
             }
           }
 
-          const lines = [...quantities].map(([productId, quantity]) => {
-            const item = byProduct.get(productId)!;
+          const lines = priced.lines.map((p) => {
+            const item = byProduct.get(p.productId)!;
             return {
-              productId,
+              productId: p.productId,
               name: item.product.name,
-              quantity,
-              unitPrice: Number(item.unitPrice),
-              transferPrice: transfers.get(productId) ?? Number(item.unitPrice),
+              quantity: p.quantity,
+              unitPrice: p.unitPrice,
+              transferPrice: p.transferPrice,
               costPrice: Number(item.product.costPrice),
+              listPrice: p.listPrice,
+              discount: p.discountAmount,
             };
           });
           const summary = summarizeLines(lines);
@@ -235,6 +289,10 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
               total: summary.total,
               transferTotal: summary.transfer,
               itemsCount: summary.units,
+              subtotal: priced.subtotal,
+              discountTotal: priced.discountTotal,
+              belowTransfer: priced.belowTransfer,
+              pinAuthorized: priced.belowTransfer && pinOk,
               items: { create: lines },
             },
           });
@@ -258,6 +316,14 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
         })
       );
     } catch (error) {
+      if (error instanceof PinRequiredError) {
+        return {
+          ok: false,
+          error: `Esta venda fica abaixo do repasse: você assume um prejuízo de ${formatBRL(error.loss)}. Confirme com o PIN do administrativo.`,
+          pinRequired: true,
+          loss: error.loss,
+        } as const;
+      }
       if (!isUniqueViolation(error)) throw error;
       // Mesmo pedido já gravado por outro envio, ou número disputado: confere e tenta de novo.
       const saved = await existing();
@@ -327,6 +393,8 @@ const EDIT_PAYMENT_LABELS: Record<string, string> = {
 export type EditResellerSaleInput = {
   paymentMethod: "CASH" | "PIX" | "DEBIT" | "CREDIT";
   prices: { itemId: string; unitPrice: number }[];
+  /** PIN do administrativo — obrigatório só se algum preço ficar abaixo do repasse. */
+  pin?: string;
 };
 
 /**
@@ -336,7 +404,8 @@ export type EditResellerSaleInput = {
  * produto nem a quantidade (para isso, cancelar e vender de novo).
  *
  * O repasse à loja de cada item não muda: desconto sai do ganho do
- * representante, e o preço não pode ficar abaixo do repasse.
+ * representante. Preço abaixo do repasse (inclusive brinde R$ 0,00) só com
+ * o PIN do administrativo, e a resposta informa o prejuízo.
  * Devolve o que mudou, para a auditoria.
  */
 export async function editResellerSale(
@@ -344,78 +413,124 @@ export async function editResellerSale(
   resellerId: string,
   saleId: string,
   input: EditResellerSaleInput
-) {
-  return run(() =>
-    prisma.$transaction(async (tx) => {
-      const sale = await tx.resellerSale.findFirst({
-        where: { id: saleId, tenantId, resellerId },
-        include: { items: true },
-      });
-      if (!sale) throw new PdvError("Venda não encontrada.");
-      if (sale.status === "CANCELED") throw new PdvError("Venda cancelada não pode ser editada.");
-      if (sale.settlementId) throw new PdvError("Esta venda já entrou num acerto com a loja.");
-      if (sale.closingId) throw new PdvError("O caixa desta venda já foi fechado — não dá para editar.");
-      if (!(input.paymentMethod in EDIT_PAYMENT_LABELS)) throw new PdvError("Forma de pagamento inválida.");
-
-      const itemById = new Map(sale.items.map((i) => [i.id, i]));
-      const priceChanges: { itemId: string; name: string; before: number; after: number }[] = [];
-      for (const edit of input.prices) {
-        const item = itemById.get(edit.itemId);
-        if (!item) throw new PdvError("Item não encontrado nesta venda.");
-        const after = round2(edit.unitPrice);
-        const before = Number(item.unitPrice);
-        if (!Number.isFinite(after) || after < 0) throw new PdvError(`Preço inválido em ${item.name}.`);
-        const transfer = Number(item.transferPrice);
-        if (after < transfer) {
-          throw new PdvError(
-            `O preço de ${item.name} não pode ficar abaixo do repasse à loja (R$ ${transfer.toFixed(2).replace(".", ",")}).`
-          );
-        }
-        if (after !== before) priceChanges.push({ itemId: item.id, name: item.name, before, after });
-      }
-
-      const paymentChanged = input.paymentMethod !== sale.paymentMethod;
-      if (!paymentChanged && priceChanges.length === 0) throw new PdvError("Nenhuma alteração informada.");
-
-      for (const change of priceChanges) {
-        const item = itemById.get(change.itemId)!;
-        await tx.resellerSaleItem.update({ where: { id: change.itemId }, data: { unitPrice: change.after } });
-        // Mantém o movimento SOLD da venda com o preço corrigido.
-        await tx.displayMovement.updateMany({
-          where: { resellerSaleId: sale.id, productId: item.productId, type: "SOLD" },
-          data: {
-            unitPrice: change.after,
-            commissionAmount: round2(item.quantity * (change.after - Number(item.transferPrice))),
-          },
-        });
-      }
-      const newPrices = new Map(priceChanges.map((c) => [c.itemId, c.after]));
-      const summary = summarizeLines(
-        sale.items.map((i) => ({
-          quantity: i.quantity,
-          unitPrice: newPrices.get(i.id) ?? Number(i.unitPrice),
-          transferPrice: Number(i.transferPrice),
-        }))
-      );
-
-      // Condicional: se o caixa fechou ou a venda foi cancelada no meio, não grava.
-      const updated = await tx.resellerSale.updateMany({
-        where: { id: sale.id, status: "COMPLETED", settlementId: null, closingId: null },
-        data: { paymentMethod: input.paymentMethod, total: summary.total },
-      });
-      if (updated.count === 0) throw new PdvError("Esta venda mudou agora há pouco. Atualize a tela.");
-
+): Promise<
+  | { ok: true; data: Awaited<ReturnType<typeof editResellerSaleTx>> }
+  | { ok: false; error: string; pinRequired?: boolean; loss?: number }
+> {
+  let pinOk = false;
+  if (input.pin) {
+    const check = await verifyResellerPin(resellerId, input.pin);
+    if (!check.ok) return { ok: false, error: check.error, pinRequired: true };
+    pinOk = true;
+  }
+  try {
+    return await run(() => editResellerSaleTx(tenantId, resellerId, saleId, input, pinOk));
+  } catch (error) {
+    if (error instanceof PinRequiredError) {
       return {
-        number: sale.number,
-        payment: paymentChanged
-          ? { before: EDIT_PAYMENT_LABELS[sale.paymentMethod] ?? sale.paymentMethod, after: EDIT_PAYMENT_LABELS[input.paymentMethod] }
-          : null,
-        prices: priceChanges.map(({ name, before, after }) => ({ name, before, after })),
-        totalBefore: Number(sale.total),
-        totalAfter: summary.total,
+        ok: false,
+        error: `Com este preço a venda fica abaixo do repasse: você assume um prejuízo de ${formatBRL(error.loss)}. Confirme com o PIN do administrativo.`,
+        pinRequired: true,
+        loss: error.loss,
       };
-    })
-  );
+    }
+    throw error;
+  }
+}
+
+function editResellerSaleTx(
+  tenantId: string,
+  resellerId: string,
+  saleId: string,
+  input: EditResellerSaleInput,
+  pinOk: boolean
+) {
+  return prisma.$transaction(async (tx) => {
+    const sale = await tx.resellerSale.findFirst({
+      where: { id: saleId, tenantId, resellerId },
+      include: { items: true },
+    });
+    if (!sale) throw new PdvError("Venda não encontrada.");
+    if (sale.status === "CANCELED") throw new PdvError("Venda cancelada não pode ser editada.");
+    if (sale.settlementId) throw new PdvError("Esta venda já entrou num acerto com a loja.");
+    if (sale.closingId) throw new PdvError("O caixa desta venda já foi fechado — não dá para editar.");
+    if (!(input.paymentMethod in EDIT_PAYMENT_LABELS)) throw new PdvError("Forma de pagamento inválida.");
+
+    const itemById = new Map(sale.items.map((i) => [i.id, i]));
+    const priceChanges: { itemId: string; name: string; before: number; after: number }[] = [];
+    for (const edit of input.prices) {
+      const item = itemById.get(edit.itemId);
+      if (!item) throw new PdvError("Item não encontrado nesta venda.");
+      const after = round2(edit.unitPrice);
+      const before = Number(item.unitPrice);
+      if (!Number.isFinite(after) || after < 0) throw new PdvError(`Preço inválido em ${item.name}.`);
+      if (after !== before) priceChanges.push({ itemId: item.id, name: item.name, before, after });
+    }
+
+    const paymentChanged = input.paymentMethod !== sale.paymentMethod;
+    if (!paymentChanged && priceChanges.length === 0) throw new PdvError("Nenhuma alteração informada.");
+
+    const newPrices = new Map(priceChanges.map((c) => [c.itemId, c.after]));
+    const finalLines = sale.items.map((i) => {
+      const unitPrice = newPrices.get(i.id) ?? Number(i.unitPrice);
+      // Venda antiga (antes dos descontos) não tem preço de tabela: vale o preço original.
+      const listPrice = i.listPrice != null ? Number(i.listPrice) : Number(i.unitPrice);
+      return { item: i, quantity: i.quantity, unitPrice, listPrice, transferPrice: Number(i.transferPrice) };
+    });
+    const below = finalLines.filter((l) => l.unitPrice < l.transferPrice);
+    const loss = round2(below.reduce((acc, l) => acc + l.quantity * (l.transferPrice - l.unitPrice), 0));
+    // Só pede PIN se a edição muda preço e o resultado fica abaixo do repasse.
+    if (below.length > 0 && priceChanges.length > 0 && !pinOk) throw new PinRequiredError(loss);
+
+    for (const change of priceChanges) {
+      const item = itemById.get(change.itemId)!;
+      const listPrice = item.listPrice != null ? Number(item.listPrice) : Number(item.unitPrice);
+      await tx.resellerSaleItem.update({
+        where: { id: change.itemId },
+        data: {
+          unitPrice: change.after,
+          listPrice,
+          discount: round2(Math.max(0, item.quantity * (listPrice - change.after))),
+        },
+      });
+      // Mantém o movimento SOLD da venda com o preço corrigido.
+      await tx.displayMovement.updateMany({
+        where: { resellerSaleId: sale.id, productId: item.productId, type: "SOLD" },
+        data: {
+          unitPrice: change.after,
+          commissionAmount: round2(item.quantity * (change.after - Number(item.transferPrice))),
+        },
+      });
+    }
+    const summary = summarizeLines(finalLines);
+    const subtotal = round2(finalLines.reduce((acc, l) => acc + l.quantity * l.listPrice, 0));
+
+    // Condicional: se o caixa fechou ou a venda foi cancelada no meio, não grava.
+    const updated = await tx.resellerSale.updateMany({
+      where: { id: sale.id, status: "COMPLETED", settlementId: null, closingId: null },
+      data: {
+        paymentMethod: input.paymentMethod,
+        total: summary.total,
+        subtotal,
+        discountTotal: round2(Math.max(0, subtotal - summary.total)),
+        belowTransfer: below.length > 0,
+        pinAuthorized: below.length > 0 ? sale.pinAuthorized || pinOk : false,
+      },
+    });
+    if (updated.count === 0) throw new PdvError("Esta venda mudou agora há pouco. Atualize a tela.");
+
+    return {
+      number: sale.number,
+      payment: paymentChanged
+        ? { before: EDIT_PAYMENT_LABELS[sale.paymentMethod] ?? sale.paymentMethod, after: EDIT_PAYMENT_LABELS[input.paymentMethod] }
+        : null,
+      prices: priceChanges.map(({ name, before, after }) => ({ name, before, after })),
+      totalBefore: Number(sale.total),
+      totalAfter: summary.total,
+      belowTransfer: below.length > 0,
+      loss,
+    };
+  });
 }
 
 // ---------------------------------------------------------------- Administrativo
@@ -561,6 +676,10 @@ export async function listResellerSales(tenantId: string, resellerId: string, ta
       total,
       transfer,
       gain: round2(total - transfer),
+      subtotal: s.subtotal != null ? Number(s.subtotal) : total,
+      discountTotal: Number(s.discountTotal),
+      belowTransfer: s.belowTransfer,
+      pinAuthorized: s.pinAuthorized,
       settled: !!s.settlementId,
       closed: !!s.closingId,
       cancelReason: s.cancelReason,
