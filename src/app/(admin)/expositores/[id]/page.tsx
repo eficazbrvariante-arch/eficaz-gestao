@@ -524,7 +524,12 @@ export default async function ExpositorPage({
                   resellerId: display.resellerId ?? "",
                   location: display.location ?? "",
                   notes: display.notes ?? "",
+                  acquisitionCost:
+                    showCost && display.acquisitionCost !== null
+                      ? Number(display.acquisitionCost).toFixed(2).replace(".", ",")
+                      : "",
                 }}
+                showCost={showCost}
               />
             </Card>
           )}

@@ -1,6 +1,6 @@
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { canManageDisplays } from "@/lib/permissions";
+import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
 import { suggestNextDisplayCode } from "@/modules/displays/display-service";
@@ -27,7 +27,7 @@ export default async function NovoExpositorPage() {
         description="Cada expositor físico ganha um código — escreva ou cole a etiqueta com ele na grade."
       />
       <Card className="max-w-3xl">
-        <DisplayForm defaultValues={{ code }} resellers={resellers} />
+        <DisplayForm defaultValues={{ code }} resellers={resellers} showCost={canViewProductCost(user.role)} />
       </Card>
     </div>
   );

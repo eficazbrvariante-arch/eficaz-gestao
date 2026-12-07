@@ -17,10 +17,13 @@ export function DisplayForm({
   displayId,
   defaultValues,
   resellers,
+  showCost = false,
 }: {
   displayId?: string;
   defaultValues?: Partial<DisplayInput>;
   resellers: { id: string; name: string }[];
+  /** Mostra o custo do expositor (só perfis que veem custo). */
+  showCost?: boolean;
 }) {
   const [serverError, setServerError] = useState<string>();
   const [success, setSuccess] = useState<string>();
@@ -81,6 +84,14 @@ export function DisplayForm({
           <Input id="location" placeholder="Ex.: ao lado do caixa 2" {...register("location")} />
         </div>
       </div>
+
+      {showCost && (
+        <div className="mb-4 sm:w-1/2">
+          <Label htmlFor="acquisitionCost">Custo do expositor (opcional)</Label>
+          <Input id="acquisitionCost" inputMode="decimal" placeholder="Ex.: 350,00" {...register("acquisitionCost")} />
+          <p className="mt-1 text-xs text-text-muted">Entra no capital investido e no retorno dos indicadores.</p>
+        </div>
+      )}
 
       <div className="mb-6">
         <Label htmlFor="notes">Observações</Label>

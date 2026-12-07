@@ -24,6 +24,8 @@ export const displaySchema = z.object({
   resellerId: optionalText,
   location: optionalText,
   notes: optionalText,
+  /** Custo do expositor em texto ("350,00"); só gravado para quem pode ver custo. */
+  acquisitionCost: optionalText,
 });
 export type DisplayInput = z.input<typeof displaySchema>;
 

@@ -12,6 +12,7 @@ import {
 import { resolveTransferPrice, round2, summarizeLines } from "./transfer";
 import { computeFinancialPosition, dueDateFor, restockBlockReason, settlementOutstanding } from "./financial";
 import { RESTOCK_WINDOW_DAYS, restockStatusFor, suggestRestock } from "./restock";
+import { computeIndicators } from "./indicators";
 import {
   allocateMissing,
   isLoss,
@@ -1271,4 +1272,105 @@ export async function setDisplayItemMinQuantity(actor: Actor, displayId: string,
   if (!item) return { ok: false, error: "Produto não está neste expositor." } as const;
   await prisma.displayItem.update({ where: { id: item.id }, data: { minQuantity } });
   return { ok: true, description: `Mínimo de ${item.product.name} em ${item.display.code}: ${minQuantity}` } as const;
+}
+
+// ---------------------------------------------------------------- Indicadores (Etapa 7)
+
+/** Indicadores gerenciais da rede no período [start, end) — usa custo: só Admin. */
+export async function getDisplayIndicators(tenantId: string, start: Date, end: Date) {
+  const [movements, occurrences, payments, openSales, pendingSettlements, stock, displays] = await Promise.all([
+    prisma.displayMovement.findMany({
+      where: { tenantId, type: { in: ["SOLD", "SALE_CANCEL"] }, createdAt: { gte: start, lt: end } },
+      select: {
+        type: true,
+        displayId: true,
+        productId: true,
+        quantity: true,
+        unitPrice: true,
+        transferPrice: true,
+        commissionAmount: true,
+        costPrice: true,
+        product: { select: { name: true, costPrice: true } },
+        display: { select: { code: true, reseller: { select: { name: true } } } },
+      },
+    }),
+    prisma.displayOccurrence.findMany({
+      where: { tenantId, createdAt: { gte: start, lt: end } },
+      select: {
+        type: true,
+        displayId: true,
+        quantity: true,
+        unitPrice: true,
+        chargedToReseller: true,
+        chargedAmount: true,
+        costPrice: true,
+        product: { select: { costPrice: true } },
+      },
+    }),
+    prisma.settlementPayment.aggregate({
+      where: { tenantId, paidAt: { gte: start, lt: end } },
+      _sum: { amount: true },
+    }),
+    prisma.resellerSale.aggregate({
+      where: { tenantId, status: "COMPLETED", settlementId: null },
+      _sum: { transferTotal: true },
+    }),
+    prisma.displaySettlement.findMany({
+      where: { tenantId, paidAt: null },
+      select: { netAmount: true, paidAmount: true, paidAt: true },
+    }),
+    prisma.displayItem.findMany({
+      where: { tenantId, quantity: { gt: 0 }, display: { status: { not: "RETIRED" } } },
+      select: { quantity: true, product: { select: { costPrice: true } } },
+    }),
+    prisma.display.findMany({
+      where: { tenantId, status: { not: "RETIRED" } },
+      select: { acquisitionCost: true, createdAt: true },
+    }),
+  ]);
+
+  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  const receivable =
+    Number(openSales._sum.transferTotal ?? 0) +
+    pendingSettlements.reduce(
+      (acc, s) =>
+        acc + settlementOutstanding({ netAmount: Number(s.netAmount), paidAmount: Number(s.paidAmount), paidAt: s.paidAt }),
+      0
+    );
+  const periodDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)));
+
+  return computeIndicators({
+    movements: movements.map((m) => ({
+      type: m.type as "SOLD" | "SALE_CANCEL",
+      displayId: m.displayId,
+      displayCode: m.display.code,
+      resellerName: m.display.reseller?.name ?? null,
+      productId: m.productId,
+      productName: m.product.name,
+      quantity: m.quantity,
+      unitPrice: Number(m.unitPrice),
+      transferPrice: num(m.transferPrice),
+      commissionAmount: num(m.commissionAmount),
+      costPrice: num(m.costPrice),
+      currentCost: Number(m.product.costPrice ?? 0),
+    })),
+    occurrences: occurrences.map((o) => ({
+      type: o.type,
+      displayId: o.displayId,
+      quantity: o.quantity,
+      unitPrice: Number(o.unitPrice),
+      chargedToReseller: o.chargedToReseller,
+      chargedAmount: Number(o.chargedAmount),
+      costPrice: num(o.costPrice),
+      currentCost: Number(o.product.costPrice ?? 0),
+    })),
+    received: Number(payments._sum.amount ?? 0),
+    receivable,
+    stockAtCost: stock.reduce((acc, i) => acc + i.quantity * Number(i.product.costPrice ?? 0), 0),
+    displaysCost: displays.reduce((acc, d) => acc + Number(d.acquisitionCost ?? 0), 0),
+    displaysCostInPeriod: displays
+      .filter((d) => d.createdAt >= start && d.createdAt < end)
+      .reduce((acc, d) => acc + Number(d.acquisitionCost ?? 0), 0),
+    periodDays,
+  });
 }

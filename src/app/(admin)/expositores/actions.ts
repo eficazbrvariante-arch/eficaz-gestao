@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { canManageDisplays } from "@/lib/permissions";
+import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
+import { parseMoneyInput } from "@/modules/displays/transfer";
 import {
   displaySchema,
   pinSchema,
@@ -101,6 +102,16 @@ export async function updateResellerAction(id: string, input: ResellerInput): Pr
 
 // ---------------------------------------------------------------- Expositores
 
+/** Custo do expositor: só quem vê custo grava; vazio limpa; texto inválido = erro. */
+function acquisitionCostFrom(role: Parameters<typeof canViewProductCost>[0], raw: string | undefined) {
+  if (!canViewProductCost(role)) return { skip: true as const };
+  const text = (raw ?? "").trim();
+  if (!text) return { value: null };
+  const value = parseMoneyInput(text);
+  if (value === null) return { error: "Custo do expositor inválido." };
+  return { value };
+}
+
 export async function createDisplayAction(input: DisplayInput): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
@@ -123,9 +134,12 @@ export async function createDisplayAction(input: DisplayInput): Promise<ActionRe
     if (!reseller) return { error: "Revendedor não encontrado." };
   }
 
+  const cost = acquisitionCostFrom(user.role, parsed.data.acquisitionCost);
+  if ("error" in cost) return { error: cost.error };
   const display = await prisma.display.create({
     data: {
       tenantId: user.tenantId,
+      ...("value" in cost && { acquisitionCost: cost.value }),
       code,
       name: parsed.data.name || null,
       resellerId,
@@ -172,11 +186,14 @@ export async function updateDisplayAction(id: string, input: DisplayInput): Prom
     if (!reseller) return { error: "Revendedor não encontrado." };
   }
   const movedToReseller = resellerId && resellerId !== display.resellerId;
+  const cost = acquisitionCostFrom(user.role, parsed.data.acquisitionCost);
+  if ("error" in cost) return { error: cost.error };
 
   await prisma.display.update({
     where: { id: display.id },
     data: {
       code,
+      ...("value" in cost && { acquisitionCost: cost.value }),
       name: parsed.data.name || null,
       resellerId,
       location: parsed.data.location || null,

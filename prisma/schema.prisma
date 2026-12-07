@@ -2889,6 +2889,8 @@ model Display {
   location    String?
   installedAt DateTime?
   notes       String?
+  /// Quanto custou o expositor (móvel/grade) — entra no capital investido dos indicadores.
+  acquisitionCost Decimal?    @db.Decimal(10, 2)
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 

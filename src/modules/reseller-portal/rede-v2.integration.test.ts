@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/lib/prisma";
 import {
+  getDisplayIndicators,
   getResellerFinancialPosition,
   getRestockSuggestions,
   loadDisplay,
@@ -653,5 +654,26 @@ describe("Etapa 6 — reposição inteligente", () => {
 
     // Pedido encerrado não aceita mais carga.
     expect((await loadDisplay(actor, displayId, { ...load, quantity: 1 })).ok).toBe(false);
+  });
+});
+
+describe("Etapa 7 — indicadores gerenciais", () => {
+  it("bate com os movimentos do período e inclui o custo dos expositores", async () => {
+    await prisma.display.update({ where: { id: displayId }, data: { acquisitionCost: 300 } });
+    const start = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const end = new Date(Date.now() + 60 * 1000);
+    const r = await getDisplayIndicators(tenantId, start, end);
+
+    const moves = await prisma.displayMovement.findMany({
+      where: { tenantId, type: { in: ["SOLD", "SALE_CANCEL"] } },
+    });
+    const revenue = moves.reduce((acc, m) => acc + (m.type === "SOLD" ? 1 : -1) * m.quantity * Number(m.unitPrice), 0);
+    expect(r.revenue).toBeCloseTo(revenue, 2);
+    expect(r.grossProfit).toBeCloseTo(r.transfer - r.cogs, 2);
+    expect(r.estimatedUnits).toBe(0); // tudo gravado com custo desde a Etapa 1
+    expect(r.displaysCost).toBe(300);
+    expect(r.displaysCostInPeriod).toBe(300); // expositor da fixture foi criado agora
+    expect(r.displays.map((d) => d.code)).toContain("EXP-001");
+    expect(r.lossesByType.some((l) => l.type === "THEFT" && l.absorbedCost > 0)).toBe(true);
   });
 });
