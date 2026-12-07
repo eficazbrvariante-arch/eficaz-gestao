@@ -12,8 +12,9 @@ export default async function PedidosReposicaoPage() {
   if (!canManageDisplays(user.role)) return <NoDisplayPermission />;
 
   const requests = await listRestockRequests(user.tenantId);
-  const open = requests.filter((r) => r.status === "OPEN");
-  const handled = requests.filter((r) => r.status !== "OPEN");
+  const isOpen = (status: string) => status === "OPEN" || status === "PARTIAL";
+  const open = requests.filter((r) => isOpen(r.status));
+  const handled = requests.filter((r) => !isOpen(r.status));
 
   return (
     <div>

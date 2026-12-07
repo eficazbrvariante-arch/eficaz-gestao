@@ -19,12 +19,17 @@ function receiptText(receipt: ResellerReceipt) {
     "Comprovante de venda nº " + receipt.number + " — " + formatDateTime(receipt.createdAt),
     "_Não é documento fiscal_",
   ];
+  if (receipt.customerFirstName) lines.push("Cliente: " + receipt.customerFirstName);
   if (receipt.status === "CANCELED") lines.push("*VENDA CANCELADA*");
   lines.push("");
   for (const item of receipt.items) {
     lines.push(item.quantity + " × " + item.name + " — " + formatBRL(item.total));
   }
   lines.push("");
+  if (receipt.discountTotal > 0) {
+    lines.push("Subtotal: " + formatBRL(receipt.subtotal));
+    lines.push("Desconto: − " + formatBRL(receipt.discountTotal));
+  }
   lines.push("*TOTAL: " + formatBRL(receipt.total) + "*");
   lines.push("Pagamento: " + (PAYMENT[receipt.paymentMethod] ?? receipt.paymentMethod));
   lines.push("");
@@ -76,6 +81,7 @@ export function SaleReceipt({ receipt, onNewSale }: { receipt: ResellerReceipt; 
           <span>Venda nº {receipt.number}</span>
           <span>{formatDateTime(receipt.createdAt)}</span>
         </div>
+        {receipt.customerFirstName && <p className="mb-2 text-xs">Cliente: {receipt.customerFirstName}</p>}
         {receipt.status === "CANCELED" && (
           <p className="mb-2 text-center font-sans font-bold text-red-600">VENDA CANCELADA</p>
         )}
@@ -86,12 +92,27 @@ export function SaleReceipt({ receipt, onNewSale }: { receipt: ResellerReceipt; 
               <p className="flex justify-between text-neutral-600">
                 <span>
                   {item.quantity} × {formatBRL(item.unitPrice)}
+                  {item.listPrice > item.unitPrice && (
+                    <span className="ml-1 text-xs text-neutral-400 line-through">{formatBRL(item.listPrice)}</span>
+                  )}
                 </span>
                 <span className="text-neutral-900">{formatBRL(item.total)}</span>
               </p>
             </li>
           ))}
         </ul>
+        {receipt.discountTotal > 0 && (
+          <div className="border-t border-dashed border-neutral-300 pt-2 text-neutral-600">
+            <p className="flex justify-between">
+              <span>Subtotal</span>
+              <span>{formatBRL(receipt.subtotal)}</span>
+            </p>
+            <p className="flex justify-between text-green-700">
+              <span>Desconto</span>
+              <span>− {formatBRL(receipt.discountTotal)}</span>
+            </p>
+          </div>
+        )}
         <div className="flex justify-between border-t border-dashed border-neutral-300 pt-2 text-base font-bold">
           <span>TOTAL</span>
           <span>{formatBRL(receipt.total)}</span>

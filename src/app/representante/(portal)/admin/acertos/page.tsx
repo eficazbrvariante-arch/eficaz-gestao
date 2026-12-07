@@ -57,12 +57,24 @@ export default async function RepresentanteAcertosPage() {
                     <td className="py-3 pr-3 text-right">
                       {s.itemsSold}
                       {s.unregisteredItems > 0 && (
-                        <span className="block text-xs text-amber-700">{s.unregisteredItems} sem registro</span>
+                        <span className="block text-xs text-amber-700">
+                          {s.unregisteredItems} sem registro (cobrado pelo preço de venda)
+                        </span>
+                      )}
+                      {s.returnedItems > 0 && (
+                        <span className="block text-xs text-neutral-500">{s.returnedItems} devolvida(s) à loja</span>
                       )}
                     </td>
                     <td className="py-3 pr-3 text-right">{formatBRL(s.grossAmount)}</td>
                     <td className="py-3 pr-3 text-right font-bold text-green-700">{formatBRL(s.gain)}</td>
-                    <td className="py-3 pr-3 text-right font-semibold">{formatBRL(s.netAmount)}</td>
+                    <td className="py-3 pr-3 text-right font-semibold">
+                      {formatBRL(s.netAmount)}
+                      {s.lossesCharged > 0 && (
+                        <span className="block text-xs font-normal text-red-700">
+                          inclui {formatBRL(s.lossesCharged)} de perdas
+                        </span>
+                      )}
+                    </td>
                     <td className="py-3 text-right">
                       {s.paidAt ? (
                         <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">

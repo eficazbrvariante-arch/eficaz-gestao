@@ -116,15 +116,46 @@ function ProductThumb({ url }: { url: string | null }) {
  * de venda e repasse — sugeridos pela tabela (revendedor → padrão → loja) e
  * editáveis na hora.
  */
+/** Carga já montada ao abrir: vinda de um pedido de reposição ou da sugestão. */
+export type LoadPrefill = {
+  label: string;
+  restockRequestId?: string;
+  /** Preço/repasse atuais do produto no expositor, quando já está nele. */
+  items: { productId: string; quantity: number; unitPrice?: number; transferPrice?: number }[];
+};
+
+function prefillLines(products: LoadableProduct[], prefill?: LoadPrefill): LoadLine[] {
+  if (!prefill) return [];
+  const byId = new Map(products.map((p) => [p.id, p]));
+  return prefill.items.flatMap(({ productId, quantity, unitPrice, transferPrice }) => {
+    const product = byId.get(productId);
+    if (!product || quantity < 1) return [];
+    const line = newLine(product);
+    return [
+      {
+        ...line,
+        quantity: String(Math.min(quantity, product.stockQty)),
+        price: unitPrice !== undefined ? toText(unitPrice) : line.price,
+        transfer: line.transfer === "" && transferPrice !== undefined ? toText(transferPrice) : line.transfer,
+      },
+    ];
+  });
+}
+
 export function LoadForm({
   displayId,
   products,
   resellerName,
+  canOverrideBlock = false,
+  prefill,
 }: {
   displayId: string;
   products: LoadableProduct[];
   /** Nulo quando o expositor ainda não está em nenhum ponto. */
   resellerName: string | null;
+  /** Admin pode liberar a carga de revendedor bloqueado (inadimplência/limite), confirmando. */
+  canOverrideBlock?: boolean;
+  prefill?: LoadPrefill;
 }) {
   const router = useRouter();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -132,7 +163,9 @@ export function LoadForm({
   const [term, setTerm] = useState("");
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [lines, setLines] = useState<LoadLine[]>([]);
+  const [lines, setLines] = useState<LoadLine[]>(() => prefillLines(products, prefill));
+  const [restockRequestId, setRestockRequestId] = useState(prefill?.restockRequestId);
+  const missingFromPrefill = prefill ? prefill.items.filter((i) => !products.some((p) => p.id === i.productId)).length : 0;
   const [saveAsResellerPrice, setSaveAsResellerPrice] = useState(true);
   const [feedback, setFeedback] = useState<Feedback>({});
   const [isPending, startTransition] = useTransition();
@@ -220,17 +253,27 @@ export function LoadForm({
       const failed: LoadLine[] = [];
       const errors: string[] = [];
       let sent = 0;
+      // null = ainda não perguntou; a confirmação vale para a carga inteira.
+      let override: boolean | null = null;
       for (const c of checked) {
-        const result = await loadDisplayAction(displayId, {
+        const payload = {
           productId: c.line.product.id,
           quantity: c.quantity,
           unitPrice: c.price!,
           transferPrice: c.transfer!,
+          restockRequestId,
           saveAsResellerPrice:
             !!resellerName &&
             saveAsResellerPrice &&
             (c.price !== c.line.product.resellerPrice || c.transfer !== c.line.product.resellerTransfer),
-        });
+        };
+        let result = await loadDisplayAction(displayId, { ...payload, overrideBlock: override === true });
+        if (result.error?.startsWith("Reposição bloqueada") && canOverrideBlock && override === null) {
+          override = window.confirm(`${result.error}
+
+Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
+          if (override) result = await loadDisplayAction(displayId, { ...payload, overrideBlock: true });
+        }
         if (result.error) {
           failed.push(c.line);
           errors.push(`${c.line.product.name}: ${result.error}`);
@@ -239,6 +282,7 @@ export function LoadForm({
         }
       }
       setLines(failed);
+      if (failed.length === 0) setRestockRequestId(undefined);
       setFeedback({
         success: sent > 0 ? `${sent} produto(s) enviados para o expositor.` : undefined,
         error: errors.length > 0 ? `Não enviados — ${errors.join(" · ")}` : undefined,
@@ -251,6 +295,18 @@ export function LoadForm({
     <div>
       <FormBanner message={feedback.error} variant="error" />
       <FormBanner message={feedback.success} variant="success" />
+      {prefill && restockRequestId !== undefined && (
+        <p className="mb-3 rounded-md bg-info/10 px-3 py-2 text-sm text-info">
+          {prefill.label} — confira as quantidades antes de enviar; o pedido é marcado como parcial ou atendido
+          sozinho.
+          {missingFromPrefill > 0 && ` ${missingFromPrefill} produto(s) do pedido estão sem estoque na loja.`}
+        </p>
+      )}
+      {prefill && !prefill.restockRequestId && lines.length > 0 && (
+        <p className="mb-3 rounded-md bg-info/10 px-3 py-2 text-sm text-info">
+          {prefill.label} — nada é enviado sem você confirmar no botão abaixo.
+        </p>
+      )}
 
       <div ref={searchBoxRef} className="relative mb-3">
         <label htmlFor="load-search" className="mb-1 block text-sm font-medium text-foreground">

@@ -4,7 +4,12 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
-import { getPendingPdvSales, listPricedProducts, resolveItemTransfers } from "@/modules/displays/display-service";
+import {
+  getPendingPdvSales,
+  getRestockSuggestions,
+  listPricedProducts,
+  resolveItemTransfers,
+} from "@/modules/displays/display-service";
 import { unitGain } from "@/modules/displays/transfer";
 import { formatBRL, formatDate, formatDateTime } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
@@ -19,17 +24,31 @@ import {
   MOVEMENT_LABELS,
   PAYMENT_LABELS,
 } from "../labels";
+import { OCCURRENCE_LABELS } from "@/modules/displays/occurrences";
 import {
   EditItemPriceButton,
+  MinQuantityButton,
   ReceiveSettlementForm,
   RetireDisplayButton,
   ReturnItemButton,
   SettlementForm,
 } from "./stock-forms";
-import { LoadForm } from "./load-form";
+import { LoadForm, type LoadPrefill } from "./load-form";
 
-export default async function ExpositorPage({ params }: { params: Promise<{ id: string }> }) {
+/** Acerto vencido (fora do render, para o componente continuar puro). */
+function isPastDue(date: Date) {
+  return date.getTime() < Date.now();
+}
+
+export default async function ExpositorPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ pedido?: string; sugestao?: string }>;
+}) {
   const { id } = await params;
+  const query = await searchParams;
   const user = await requireUser();
   if (!canManageDisplays(user.role)) return <NoDisplayPermission />;
 
@@ -50,6 +69,17 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
       movements: {
         orderBy: { createdAt: "desc" },
         take: 40,
+        include: {
+          product: { select: { name: true } },
+          user: { select: { name: true } },
+          resellerSale: { select: { number: true } },
+        },
+      },
+      // Venda não registrada já aparece no acerto; aqui só perdas e devoluções.
+      occurrences: {
+        where: { type: { not: "UNREGISTERED_SALE" } },
+        orderBy: { createdAt: "desc" },
+        take: 30,
         include: { product: { select: { name: true } }, user: { select: { name: true } } },
       },
     },
@@ -69,7 +99,7 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
         }),
       ]);
 
-  const [transfers, pendingPdv, pdvSales] = await Promise.all([
+  const [transfers, pendingPdv, pdvSales, suggestions, restockRequest] = await Promise.all([
     resolveItemTransfers(prisma, user.tenantId, display.resellerId, display.items),
     getPendingPdvSales(user.tenantId, display.id),
     prisma.resellerSale.findMany({
@@ -78,7 +108,37 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
       take: 20,
       include: { items: { select: { name: true, quantity: true } } },
     }),
+    retired ? Promise.resolve([]) : getRestockSuggestions(user.tenantId, display.id),
+    // "Fazer a carga" de um pedido do representante: a carga já abre montada.
+    query.pedido && display.resellerId && !retired
+      ? prisma.restockRequest.findFirst({
+          where: {
+            id: query.pedido,
+            tenantId: user.tenantId,
+            resellerId: display.resellerId,
+            status: { in: ["OPEN", "PARTIAL"] },
+            OR: [{ displayId: display.id }, { displayId: null }],
+          },
+          include: { items: { select: { productId: true, quantity: true, fulfilledQuantity: true } } },
+        })
+      : Promise.resolve(null),
   ]);
+  const prefill: LoadPrefill | undefined = restockRequest
+    ? {
+        label: `Carga do pedido de reposição de ${formatDate(restockRequest.createdAt)}`,
+        restockRequestId: restockRequest.id,
+        items: restockRequest.items.map((i) => ({
+          productId: i.productId,
+          quantity: Math.max(0, i.quantity - i.fulfilledQuantity),
+        })),
+      }
+    : query.sugestao === "1" && suggestions.length > 0
+      ? {
+          label: "Carga montada pela reposição sugerida",
+          items: suggestions.map((s) => ({ productId: s.productId, quantity: s.suggested })),
+        }
+      : undefined;
+  const minByProduct = new Map(display.items.map((i) => [i.productId, i.minQuantity]));
   const items = display.items.map((i) => ({
     productId: i.productId,
     name: i.product.name,
@@ -89,6 +149,16 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
     transferMissing: i.transferPrice === null && transfers.get(i.productId) === Number(i.unitPrice),
   }));
   const units = items.reduce((acc, i) => acc + i.quantity, 0);
+  // A carga montada repete o preço/repasse que o produto já tem neste expositor.
+  const onDisplay = new Map(items.map((i) => [i.productId, i]));
+  if (prefill) {
+    prefill.items = prefill.items.map((i) => {
+      const current = onDisplay.get(i.productId);
+      return current && !current.transferMissing
+        ? { ...i, unitPrice: current.unitPrice, transferPrice: current.transferPrice }
+        : i;
+    });
+  }
   const value = items.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0);
 
   // Mesmo link do card "Portal do Representante" na ficha do revendedor.
@@ -187,6 +257,12 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                               transferPrice={i.transferMissing ? null : i.transferPrice}
                               resellerName={display.reseller?.name ?? null}
                             />
+                            <MinQuantityButton
+                              displayId={display.id}
+                              productId={i.productId}
+                              productName={i.name}
+                              current={minByProduct.get(i.productId) ?? 0}
+                            />
                             <ReturnItemButton displayId={display.id} productId={i.productId} max={i.quantity} />
                           </div>
                         )}
@@ -264,6 +340,9 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                           {s.unregisteredItems > 0 && (
                             <span className="block text-xs text-warning">{s.unregisteredItems} sem registro</span>
                           )}
+                          {s.returnedItems > 0 && (
+                            <span className="block text-xs text-text-muted">{s.returnedItems} devolvida(s)</span>
+                          )}
                         </td>
                         <td className="py-2 pr-2 text-right text-text-secondary">
                           {formatBRL(Number(s.grossAmount))}
@@ -273,6 +352,16 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                         </td>
                         <td className="py-2 pr-2 text-right font-medium text-foreground">
                           {formatBRL(Number(s.netAmount))}
+                          {Number(s.lossesCharged) > 0 && (
+                            <span className="block text-xs font-normal text-text-muted">
+                              inclui {formatBRL(Number(s.lossesCharged))} de perdas
+                            </span>
+                          )}
+                          {showCost && Number(s.lossesAbsorbed) > 0 && (
+                            <span className="block text-xs font-normal text-danger">
+                              Eficaz absorveu {formatBRL(Number(s.lossesAbsorbed))}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2 text-right">
                           {s.paidAt ? (
@@ -281,7 +370,25 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                               {formatDate(s.paidAt)}
                             </Badge>
                           ) : (
-                            <ReceiveSettlementForm settlementId={s.id} />
+                            <>
+                              {Number(s.paidAmount) > 0 && (
+                                <span className="mb-1 block text-xs text-text-muted">
+                                  pago {formatBRL(Number(s.paidAmount))} de {formatBRL(Number(s.netAmount))}
+                                </span>
+                              )}
+                              {s.dueDate && (
+                                <span
+                                  className={`mb-1 block text-xs ${isPastDue(s.dueDate) ? "font-medium text-danger" : "text-text-muted"}`}
+                                >
+                                  {isPastDue(s.dueDate) ? "vencido em " : "vence em "}
+                                  {formatDate(s.dueDate)}
+                                </span>
+                              )}
+                              <ReceiveSettlementForm
+                                settlementId={s.id}
+                                outstanding={Math.round((Number(s.netAmount) - Number(s.paidAmount)) * 100) / 100}
+                              />
+                            </>
                           )}
                         </td>
                       </tr>
@@ -291,6 +398,47 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
               </div>
             )}
           </Card>
+
+          {display.occurrences.length > 0 && (
+            <Card>
+              <CardTitle>Ocorrências da conferência</CardTitle>
+              <ul className="divide-y divide-border text-sm">
+                {display.occurrences.map((o) => (
+                  <li key={o.id} className="py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-foreground">
+                        {o.quantity}x {o.product.name}
+                      </span>
+                      <Badge variant={o.type === "RETURNED" ? "neutral" : "danger"}>{OCCURRENCE_LABELS[o.type]}</Badge>
+                    </div>
+                    <p className="text-xs text-text-secondary">
+                      {formatDateTime(o.createdAt)}
+                      {o.user ? ` · registrado por ${o.user.name}` : ""}
+                      {o.responsible ? ` · responsável: ${o.responsible}` : ""}
+                    </p>
+                    {o.type !== "RETURNED" && (
+                      <p className="text-xs text-text-secondary">
+                        {o.chargedToReseller
+                          ? `Cobrado do revendedor: ${formatBRL(Number(o.chargedAmount))}`
+                          : "Absorvido pela Eficaz BR"}
+                      </p>
+                    )}
+                    {o.reason && <p className="text-xs text-text-muted">“{o.reason}”</p>}
+                    {o.photos.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-2">
+                        {o.photos.map((url) => (
+                          <a key={url} href={url} target="_blank" rel="noopener noreferrer">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={url} alt="Foto da ocorrência" className="h-14 w-14 rounded border border-border object-cover" />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
         </div>
 
         <div className="space-y-6 xl:col-span-2">
@@ -324,12 +472,51 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
             )}
           </Card>
 
+          {!retired && suggestions.length > 0 && (
+            <Card>
+              <CardTitle>Reposição sugerida</CardTitle>
+              <p className="mb-3 text-xs text-text-muted">
+                Pelo giro dos últimos 30 dias (vendas do PDV e não registradas) até a próxima visita (15 dias) e pelo
+                estoque mínimo de cada produto. É só sugestão — nada é enviado sem confirmar a carga.
+              </p>
+              <ul className="mb-3 divide-y divide-border text-sm">
+                {suggestions.map((s) => (
+                  <li key={s.productId} className="flex items-start justify-between gap-3 py-2">
+                    <div className="min-w-0">
+                      <p className="text-foreground">{s.name}</p>
+                      <p className="text-xs text-text-muted">
+                        tem {s.onDisplay} · alvo {s.target}
+                        {s.reason && <> · {s.reason}</>}
+                      </p>
+                    </div>
+                    <span className={s.suggested > 0 ? "font-semibold text-brand" : "text-xs text-danger"}>
+                      {s.suggested > 0 ? `+${s.suggested}` : "sem estoque na loja"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {suggestions.some((s) => s.suggested > 0) && (
+                <Link
+                  href={`/expositores/${display.id}?sugestao=1#carga`}
+                  className="text-sm font-medium text-brand hover:underline"
+                >
+                  Usar a sugestão na carga →
+                </Link>
+              )}
+            </Card>
+          )}
+
           {!retired && (
             <Card>
-              <CardTitle>Carga / reposição</CardTitle>
+              <CardTitle>
+                <span id="carga">Carga / reposição</span>
+              </CardTitle>
               <LoadForm
+                key={prefill ? `${query.pedido ?? ""}-${query.sugestao ?? ""}` : "vazia"}
+                prefill={prefill}
                 displayId={display.id}
                 resellerName={display.reseller?.name ?? null}
+                canOverrideBlock={user.role === "ADMIN"}
                 products={products.map((p) => ({ ...p, costPrice: showCost ? p.costPrice : null }))}
               />
             </Card>
@@ -347,7 +534,12 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                   resellerId: display.resellerId ?? "",
                   location: display.location ?? "",
                   notes: display.notes ?? "",
+                  acquisitionCost:
+                    showCost && display.acquisitionCost !== null
+                      ? Number(display.acquisitionCost).toFixed(2).replace(".", ",")
+                      : "",
                 }}
+                showCost={showCost}
               />
             </Card>
           )}
@@ -362,15 +554,27 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                   <li key={m.id} className="flex justify-between gap-2">
                     <span className="text-text-secondary">
                       <Badge
-                        variant={m.type === "SOLD" ? "success" : m.type === "LOAD" ? "info" : "neutral"}
+                        variant={
+                          m.type === "SOLD"
+                            ? "success"
+                            : m.type === "LOAD"
+                              ? "info"
+                              : m.type === "LOSS" || m.type === "SALE_CANCEL"
+                                ? "danger"
+                                : "neutral"
+                        }
                         className="mr-2"
                       >
                         {MOVEMENT_LABELS[m.type]}
                       </Badge>
                       {m.quantity}x {m.product.name}
+                      {m.resellerSale && (
+                        <span className="text-text-muted"> · venda nº {m.resellerSale.number}</span>
+                      )}
                     </span>
                     <span className="shrink-0 text-xs text-text-muted">
-                      {formatDateTime(m.createdAt)} · {m.user.name}
+                      {formatDateTime(m.createdAt)} ·{" "}
+                      {m.user?.name ?? `${display.reseller?.name ?? "Representante"} (portal)`}
                     </span>
                   </li>
                 ))}

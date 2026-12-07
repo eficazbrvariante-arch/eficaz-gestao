@@ -37,4 +37,6 @@ export const MOVEMENT_LABELS = {
   LOAD: "Carga",
   RETURN: "Recolhido",
   SOLD: "Vendido",
+  SALE_CANCEL: "Venda cancelada",
+  LOSS: "Perda",
 } as const;

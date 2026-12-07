@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { pinSchema, resellerSaleSchema } from "@/lib/validations/display";
-import { gainMargin, parseMoneyInput, resolveTransferPrice, summarizeLines, unitGain } from "./transfer";
+import { applyDiscounts, gainMargin, parseMoneyInput, resolveTransferPrice, summarizeLines, unitGain } from "./transfer";
 
 describe("repasse da consignação", () => {
   it("exemplo do pedido: venda 20, repasse 9 → ganho 11, margem 55%", () => {
@@ -56,5 +56,53 @@ describe("validação do portal", () => {
     expect(resellerSaleSchema.safeParse({ ...base, paymentMethod: "PIX" }).success).toBe(true);
     expect(resellerSaleSchema.safeParse({ ...base, paymentMethod: "FIADO" }).success).toBe(false);
     expect(resellerSaleSchema.safeParse({ ...base, paymentMethod: "PIX", items: [] }).success).toBe(false);
+  });
+});
+
+describe("descontos no PDV do portal", () => {
+  const cabo = { productId: "cabo", quantity: 2, listPrice: 20, transferPrice: 9 };
+  const fone = { productId: "fone", quantity: 1, listPrice: 40, transferPrice: 25 };
+
+  it("sem desconto: igual ao preço de tabela", () => {
+    const r = applyDiscounts([cabo, fone]);
+    expect(r).toMatchObject({ subtotal: 80, total: 80, transfer: 43, gain: 37, discountTotal: 0, belowTransfer: false, loss: 0 });
+  });
+
+  it("desconto por produto em R$ e em % sai do ganho; repasse intacto", () => {
+    const r = applyDiscounts([
+      { ...cabo, discount: { type: "AMOUNT", value: 4 } },
+      { ...fone, discount: { type: "PERCENT", value: 10 } },
+    ]);
+    expect(r.lines[0]).toMatchObject({ unitPrice: 18, total: 36, discountAmount: 4, transfer: 18, gain: 18 });
+    expect(r.lines[1]).toMatchObject({ unitPrice: 36, total: 36, discountAmount: 4, transfer: 25, gain: 11 });
+    expect(r).toMatchObject({ total: 72, transfer: 43, discountTotal: 8, gain: 29 });
+  });
+
+  it("desconto no total é rateado proporcionalmente", () => {
+    const r = applyDiscounts([cabo, fone], { type: "AMOUNT", value: 8 });
+    // 40 e 40 → 4 de cada
+    expect(r.lines.map((l) => l.total)).toEqual([36, 36]);
+    expect(r).toMatchObject({ total: 72, discountTotal: 8, transfer: 43 });
+  });
+
+  it("abaixo do repasse: ganho negativo e prejuízo informado, repasse continua cheio", () => {
+    const r = applyDiscounts([{ ...fone, discount: { type: "AMOUNT", value: 20 } }]);
+    expect(r.lines[0]).toMatchObject({ unitPrice: 20, total: 20, transfer: 25, gain: -5 });
+    expect(r).toMatchObject({ belowTransfer: true, loss: 5, gain: -5, transfer: 25 });
+  });
+
+  it("brinde: 100% de desconto vira venda de R$ 0,00 com prejuízo igual ao repasse", () => {
+    const r = applyDiscounts([cabo], { type: "PERCENT", value: 100 });
+    expect(r).toMatchObject({ total: 0, transfer: 18, gain: -18, loss: 18, belowTransfer: true, discountTotal: 40 });
+  });
+
+  it("desconto nunca passa do valor e arredonda ao centavo (qtd × preço = total)", () => {
+    const r = applyDiscounts([{ productId: "x", quantity: 3, listPrice: 9.99, transferPrice: 4 }], {
+      type: "PERCENT",
+      value: 10,
+    });
+    expect(r.lines[0].unitPrice).toBe(8.99);
+    expect(r.total).toBe(26.97);
+    expect(applyDiscounts([cabo], { type: "AMOUNT", value: 999 }).total).toBe(0);
   });
 });

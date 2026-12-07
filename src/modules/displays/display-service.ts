@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { formatBRL } from "@/lib/format";
+import { currentMonthStartISO, formatBRL, monthRange } from "@/lib/format";
 import type { PaymentMethod } from "@/generated/prisma/enums";
 import type { Prisma } from "@/generated/prisma/client";
 import {
@@ -10,6 +10,18 @@ import {
   type DisplaySettlementInput,
 } from "@/lib/validations/display";
 import { resolveTransferPrice, round2, summarizeLines } from "./transfer";
+import { computeFinancialPosition, dueDateFor, restockBlockReason, settlementOutstanding } from "./financial";
+import { RESTOCK_WINDOW_DAYS, restockStatusFor, suggestRestock } from "./restock";
+import { computeIndicators } from "./indicators";
+import { pinColor } from "./network-map";
+import {
+  allocateMissing,
+  isLoss,
+  occurrenceCharge,
+  OCCURRENCE_LABELS,
+  summarizeOccurrences,
+  type OccurrenceType,
+} from "./occurrences";
 
 /**
  * Expositores em consignação.
@@ -44,7 +56,15 @@ async function findDisplay(tx: Tx, tenantId: string, displayId: string) {
   const display = await tx.display.findFirst({
     where: { id: displayId, tenantId },
     include: {
-      reseller: { select: { id: true, name: true } },
+      reseller: {
+        select: {
+          id: true,
+          name: true,
+          paymentTermDays: true,
+          blockRestockWhenOverdue: true,
+          blockRestockWhenOverLimit: true,
+        },
+      },
     },
   });
   if (!display) throw new DisplayError("Expositor não encontrado.");
@@ -94,16 +114,38 @@ async function run<T>(fn: () => Promise<T>): Promise<ServiceResult<T>> {
 }
 
 /** Carga: sai do estoque da loja e entra no saldo do expositor. */
-export async function loadDisplay(actor: Actor, displayId: string, input: unknown) {
+export async function loadDisplay(
+  actor: Actor,
+  displayId: string,
+  input: unknown,
+  options: { canOverrideBlock?: boolean } = {}
+) {
   const parsed = displayLoadSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." } as const;
   }
-  const { productId, quantity, unitPrice, transferPrice, saveAsResellerPrice } = parsed.data;
+  const { productId, quantity, unitPrice, transferPrice, saveAsResellerPrice, overrideBlock, restockRequestId } =
+    parsed.data;
 
   return run(() =>
     prisma.$transaction(async (tx) => {
       const display = await findDisplay(tx, actor.tenantId, displayId);
+      // Bloqueio configurável (inadimplência / limite): só o Admin libera, confirmando.
+      let overridden: string | null = null;
+      if (display.reseller && (display.reseller.blockRestockWhenOverdue || display.reseller.blockRestockWhenOverLimit)) {
+        const position = await getResellerFinancialPosition(actor.tenantId, display.reseller.id, tx);
+        const reason = restockBlockReason(position, display.reseller);
+        if (reason) {
+          if (!overrideBlock || !options.canOverrideBlock) {
+            throw new DisplayError(
+              `Reposição bloqueada para ${display.reseller.name}: ${reason}. ${
+                options.canOverrideBlock ? "Confirme para liberar esta carga mesmo assim." : "Só o Admin pode liberar esta carga."
+              }`
+            );
+          }
+          overridden = reason;
+        }
+      }
       if (saveAsResellerPrice && !display.reseller) {
         throw new DisplayError("Este expositor não está em nenhum revendedor para guardar o preço.");
       }
@@ -161,6 +203,37 @@ export async function loadDisplay(actor: Actor, displayId: string, input: unknow
           update: { price: unitPrice, transferPrice },
         });
       }
+      // Carga que atende um pedido de reposição: soma no atendido e o pedido
+      // fica Parcial ou Atendido sozinho.
+      let fulfilled: { requestId: string; status: "OPEN" | "PARTIAL" | "DONE" } | null = null;
+      if (restockRequestId) {
+        const request = await tx.restockRequest.findFirst({
+          where: {
+            id: restockRequestId,
+            tenantId: actor.tenantId,
+            status: { in: ["OPEN", "PARTIAL"] },
+            resellerId: display.reseller?.id ?? "__sem_revendedor__",
+            OR: [{ displayId: display.id }, { displayId: null }],
+          },
+          include: { items: true },
+        });
+        if (!request) throw new DisplayError("Pedido de reposição não encontrado, já tratado ou de outro ponto.");
+        const item = request.items.find((i) => i.productId === product.id);
+        if (item) {
+          const next = Math.min(item.quantity, item.fulfilledQuantity + quantity);
+          await tx.restockRequestItem.update({ where: { id: item.id }, data: { fulfilledQuantity: next } });
+          item.fulfilledQuantity = next;
+          const status = restockStatusFor(request.items);
+          await tx.restockRequest.update({
+            where: { id: request.id },
+            data: {
+              status,
+              ...(status === "DONE" ? { handledAt: new Date(), handledById: actor.id } : {}),
+            },
+          });
+          fulfilled = { requestId: request.id, status };
+        }
+      }
       await tx.displayMovement.create({
         data: {
           tenantId: actor.tenantId,
@@ -170,9 +243,16 @@ export async function loadDisplay(actor: Actor, displayId: string, input: unknow
           quantity,
           unitPrice,
           userId: actor.id,
+          restockRequestId: fulfilled?.requestId ?? null,
         },
       });
-      return { description: `${quantity}x ${product.name} → ${display.code}` };
+      return {
+        fulfilled,
+        description: `${quantity}x ${product.name} → ${display.code}${
+          overridden ? ` (carga liberada pelo Admin apesar do bloqueio: ${overridden})` : ""
+        }`,
+        overridden,
+      };
     })
   );
 }
@@ -280,13 +360,16 @@ export async function returnFromDisplay(actor: Actor, displayId: string, input: 
 }
 
 /**
- * Acerto da visita. Junta:
- *   - as vendas do PDV do portal ainda não acertadas (já saíram do saldo);
- *   - o que faltou na contagem sem venda registrada ("vendido sem registro"),
- *     cobrado pelo repasse que vale hoje — e baixado do saldo agora.
+ * Acerto da visita (conferência). Junta:
+ *   - as vendas do PDV do portal ainda não acertadas (já saíram do saldo),
+ *     cobradas pelo repasse;
+ *   - a falta na contagem, explicada por ocorrência (ver `occurrences.ts`):
+ *     venda não registrada (cobrada pelo preço de venda), extravio/furto/dano
+ *     (cobrado pelo repasse ou absorvido pela Eficaz BR) e devolução (volta
+ *     ao estoque da loja). Falta sem explicação = venda não registrada.
  * Produto não informado na contagem é tratado como "bate com o sistema".
- * O valor a receber é o repasse; o ganho do revendedor fica em
- * `commissionAmount` (venda − repasse).
+ * `netAmount` = tudo o que o representante paga; `commissionAmount` = o
+ * ganho dele nas vendas do PDV (venda não registrada não dá ganho).
  */
 export async function settleDisplay(
   actor: Actor,
@@ -309,12 +392,24 @@ export async function settleDisplay(
         }),
         tx.resellerSale.findMany({
           where: { displayId: display.id, settlementId: null, status: "COMPLETED" },
-          include: { items: true },
+          include: {
+            items: true,
+            movements: { where: { type: "SOLD" }, select: { id: true } },
+          },
         }),
       ]);
       const countByProduct = new Map(parsed.data.counts.map((c) => [c.productId, c.remaining]));
+      const informedByProduct = new Map<string, NonNullable<typeof parsed.data.occurrences>>();
+      for (const o of parsed.data.occurrences ?? []) {
+        informedByProduct.set(o.productId, [...(informedByProduct.get(o.productId) ?? []), o]);
+      }
+      for (const productId of informedByProduct.keys()) {
+        if (!items.some((i) => i.productId === productId)) {
+          throw new DisplayError("Ocorrência de um produto que não está neste expositor.");
+        }
+      }
 
-      const unregistered: { item: (typeof items)[number]; quantity: number }[] = [];
+      const missingItems: { item: (typeof items)[number]; quantity: number }[] = [];
       for (const item of items) {
         const remaining = countByProduct.get(item.productId) ?? item.quantity;
         if (remaining > item.quantity) {
@@ -322,42 +417,119 @@ export async function settleDisplay(
             `${item.product.name}: a contagem (${remaining}) é maior que o saldo do expositor (${item.quantity}). Se levou mais mercadoria, registre uma carga antes.`
           );
         }
-        if (remaining < item.quantity) unregistered.push({ item, quantity: item.quantity - remaining });
+        if (remaining < item.quantity) missingItems.push({ item, quantity: item.quantity - remaining });
+        else if ((informedByProduct.get(item.productId) ?? []).some((o) => o.quantity > 0)) {
+          throw new DisplayError(`${item.product.name}: não faltou nada na contagem para explicar.`);
+        }
       }
 
       const transfers = await resolveItemTransfers(
         tx,
         actor.tenantId,
         display.reseller?.id ?? null,
-        unregistered.map((u) => u.item)
+        missingItems.map((u) => u.item)
+      );
+      const productCosts = new Map(
+        (
+          await tx.product.findMany({
+            where: { tenantId: actor.tenantId, id: { in: items.map((i) => i.productId) } },
+            select: { id: true, costPrice: true },
+          })
+        ).map((p) => [p.id, Number(p.costPrice)])
       );
 
-      // Uma linha por produto: vendas do PDV + vendido sem registro.
-      const lines = new Map<string, { quantity: number; total: number; transfer: number }>();
-      const add = (productId: string, quantity: number, unitPrice: number, transferPrice: number) => {
-        const line = lines.get(productId) ?? { quantity: 0, total: 0, transfer: 0 };
+      // Cada falta repartida entre as ocorrências (o resto = venda não registrada).
+      type Occurrence = {
+        item: (typeof items)[number];
+        type: OccurrenceType;
+        quantity: number;
+        unitPrice: number;
+        transferPrice: number;
+        costPrice: number;
+        chargeReseller: boolean;
+        reason: string | null;
+        responsible: string | null;
+        photos: string[];
+      };
+      const occurrences: Occurrence[] = [];
+      for (const { item, quantity } of missingItems) {
+        const unitPrice = Number(item.unitPrice);
+        const transferPrice = transfers.get(item.productId) ?? unitPrice;
+        const costPrice = productCosts.get(item.productId) ?? 0;
+        const informed = (informedByProduct.get(item.productId) ?? []).map((o) => ({
+          type: o.type,
+          quantity: o.quantity,
+          chargeReseller: isLoss(o.type) ? o.chargeReseller : false,
+          reason: o.reason || null,
+          responsible: o.responsible || null,
+          photos: o.photos,
+        }));
+        const allocation = allocateMissing(quantity, informed, (rest) => ({
+          type: "UNREGISTERED_SALE" as const,
+          quantity: rest,
+          chargeReseller: false,
+          reason: null,
+          responsible: null,
+          photos: [],
+        }));
+        if (!allocation.ok) {
+          throw new DisplayError(
+            `${item.product.name}: faltaram ${quantity} un., mas as ocorrências somam ${allocation.explained}.`
+          );
+        }
+        for (const o of allocation.lines) {
+          occurrences.push({ item, unitPrice, transferPrice, costPrice, ...o });
+        }
+      }
+      const occurrenceTotals = summarizeOccurrences(occurrences);
+
+      // Uma linha por produto: vendas do PDV + vendido sem registro (totais do acerto).
+      type Line = { quantity: number; total: number; transfer: number };
+      const lines = new Map<string, Line>();
+      // Só o que ainda não tem movimento: vendido sem registro e vendas do PDV
+      // gravadas antes de a venda passar a gerar o próprio movimento SOLD.
+      const movementLines = new Map<string, Line>();
+      const add = (
+        target: Map<string, Line>,
+        productId: string,
+        quantity: number,
+        unitPrice: number,
+        transferPrice: number
+      ) => {
+        const line = target.get(productId) ?? { quantity: 0, total: 0, transfer: 0 };
         line.quantity += quantity;
         line.total += quantity * unitPrice;
         line.transfer += quantity * transferPrice;
-        lines.set(productId, line);
+        target.set(productId, line);
       };
+      const saleMovementIds: string[] = [];
       for (const sale of pendingSales) {
-        for (const i of sale.items) add(i.productId, i.quantity, Number(i.unitPrice), Number(i.transferPrice));
+        const hasMovements = sale.movements.length > 0;
+        saleMovementIds.push(...sale.movements.map((m) => m.id));
+        for (const i of sale.items) {
+          add(lines, i.productId, i.quantity, Number(i.unitPrice), Number(i.transferPrice));
+          if (!hasMovements) add(movementLines, i.productId, i.quantity, Number(i.unitPrice), Number(i.transferPrice));
+        }
       }
-      for (const u of unregistered) {
-        add(u.item.productId, u.quantity, Number(u.item.unitPrice), transfers.get(u.item.productId) ?? Number(u.item.unitPrice));
+      // Venda não registrada: a loja recebe o preço de venda (repasse = preço, ganho zero).
+      for (const o of occurrences) {
+        if (o.type !== "UNREGISTERED_SALE") continue;
+        add(lines, o.item.productId, o.quantity, o.unitPrice, o.unitPrice);
+        add(movementLines, o.item.productId, o.quantity, o.unitPrice, o.unitPrice);
       }
 
       const summary = summarizeLines(
         [...lines.values()].map((l) => ({ quantity: 1, unitPrice: l.total, transferPrice: l.transfer }))
       );
       const grossAmount = summary.total;
-      const netAmount = summary.transfer;
+      // Perdas cobradas entram no que o representante paga (não são venda).
+      const netAmount = round2(summary.transfer + occurrenceTotals.lossesCharged);
       const commissionAmount = summary.gain;
       const itemsSold = [...lines.values()].reduce((acc, l) => acc + l.quantity, 0);
-      const unregisteredItems = unregistered.reduce((acc, u) => acc + u.quantity, 0);
+      const unregisteredItems = occurrenceTotals.unregisteredUnits;
 
       const paid = !!paymentMethod || netAmount === 0;
+      const createdAt = new Date();
       const cashMovementId =
         paymentMethod === "CASH" && netAmount > 0
           ? await recordCashReceipt(
@@ -379,13 +551,33 @@ export async function settleDisplay(
           netAmount,
           itemsSold,
           unregisteredItems,
+          lossesCharged: occurrenceTotals.lossesCharged,
+          lossesAbsorbed: occurrenceTotals.lossesAbsorbed,
+          returnedItems: occurrenceTotals.returnedUnits,
+          dueDate: dueDateFor(createdAt, display.reseller?.paymentTermDays ?? 7),
+          paidAmount: paid ? netAmount : 0,
           paymentMethod: netAmount > 0 ? (paymentMethod as PaymentMethod | null) : null,
-          paidAt: paid ? new Date() : null,
+          paidAt: paid ? createdAt : null,
           cashMovementId,
+          createdAt,
           notes: parsed.data.notes || null,
           userId: actor.id,
         },
       });
+
+      if (paid && netAmount > 0 && paymentMethod) {
+        await tx.settlementPayment.create({
+          data: {
+            tenantId: actor.tenantId,
+            settlementId: settlement.id,
+            amount: netAmount,
+            paymentMethod: paymentMethod as PaymentMethod,
+            paidAt: createdAt,
+            cashMovementId,
+            userId: actor.id,
+          },
+        });
+      }
 
       if (pendingSales.length > 0) {
         // Condicional em `settlementId: null`: dois acertos ao mesmo tempo não pegam a mesma venda.
@@ -397,13 +589,97 @@ export async function settleDisplay(
           throw new DisplayError("As vendas do portal mudaram durante o acerto. Tente de novo.");
         }
       }
-      for (const u of unregistered) {
+      for (const u of missingItems) {
         await tx.displayItem.update({
           where: { id: u.item.id },
           data: { quantity: { decrement: u.quantity } },
         });
       }
-      for (const [productId, line] of lines) {
+      // Ocorrências: registro com motivo, fotos e responsável; perdas viram
+      // movimento LOSS; devolução volta ao estoque da loja (movimento RETURN).
+      for (const o of occurrences) {
+        const charge = occurrenceCharge(o);
+        await tx.displayOccurrence.create({
+          data: {
+            tenantId: actor.tenantId,
+            displayId: display.id,
+            settlementId: settlement.id,
+            productId: o.item.productId,
+            type: o.type,
+            quantity: o.quantity,
+            unitPrice: o.unitPrice,
+            transferPrice: o.transferPrice,
+            costPrice: o.costPrice,
+            chargedToReseller: charge.chargedToReseller,
+            chargedAmount: charge.charged,
+            reason: o.reason,
+            responsible: o.responsible,
+            photos: o.photos,
+            userId: actor.id,
+          },
+        });
+        if (isLoss(o.type)) {
+          await tx.displayMovement.create({
+            data: {
+              tenantId: actor.tenantId,
+              displayId: display.id,
+              productId: o.item.productId,
+              type: "LOSS",
+              quantity: o.quantity,
+              unitPrice: o.unitPrice,
+              transferPrice: o.transferPrice,
+              costPrice: o.costPrice,
+              settlementId: settlement.id,
+              userId: actor.id,
+            },
+          });
+        } else if (o.type === "RETURNED") {
+          await tx.product.update({
+            where: { id: o.item.productId },
+            data: { stockQty: { increment: o.quantity } },
+          });
+          await tx.stockMovement.create({
+            data: {
+              tenantId: actor.tenantId,
+              productId: o.item.productId,
+              type: "IN",
+              quantity: o.quantity,
+              reason: `Devolvido na conferência do expositor ${display.code}`,
+              userId: actor.id,
+            },
+          });
+          await tx.displayMovement.create({
+            data: {
+              tenantId: actor.tenantId,
+              displayId: display.id,
+              productId: o.item.productId,
+              type: "RETURN",
+              quantity: o.quantity,
+              unitPrice: o.unitPrice,
+              settlementId: settlement.id,
+              userId: actor.id,
+            },
+          });
+        }
+      }
+      // Vendas do PDV já têm o movimento SOLD desde a hora da venda: só ligam ao acerto.
+      if (saleMovementIds.length > 0) {
+        await tx.displayMovement.updateMany({
+          where: { id: { in: saleMovementIds }, settlementId: null },
+          data: { settlementId: settlement.id },
+        });
+      }
+      const costs = new Map(productCosts);
+      const missingCosts = [...movementLines.keys()].filter((id) => !costs.has(id));
+      if (missingCosts.length > 0) {
+        for (const p of await tx.product.findMany({
+          where: { tenantId: actor.tenantId, id: { in: missingCosts } },
+          select: { id: true, costPrice: true },
+        })) {
+          costs.set(p.id, Number(p.costPrice));
+        }
+      }
+      for (const [productId, line] of movementLines) {
         await tx.displayMovement.create({
           data: {
             tenantId: actor.tenantId,
@@ -414,6 +690,7 @@ export async function settleDisplay(
             unitPrice: round2(line.total / line.quantity),
             transferPrice: round2(line.transfer / line.quantity),
             commissionAmount: round2(line.total - line.transfer),
+            costPrice: costs.get(productId) ?? null,
             settlementId: settlement.id,
             userId: actor.id,
           },
@@ -422,7 +699,7 @@ export async function settleDisplay(
 
       return {
         settlementId: settlement.id,
-        description: `${display.code}: ${itemsSold} un. vendidas${unregisteredItems ? ` (${unregisteredItems} sem registro)` : ""}, ${formatBRL(grossAmount)} vendido, ${formatBRL(netAmount)} de repasse${paid ? "" : " (a receber)"}`,
+        description: `${display.code}: ${itemsSold} un. vendidas${unregisteredItems ? ` (${unregisteredItems} sem registro)` : ""}, ${formatBRL(grossAmount)} vendido, ${formatBRL(netAmount)} a receber${paid ? "" : " (pendente)"}${describeOccurrences(occurrences)}`,
       };
     })
   );
@@ -499,7 +776,8 @@ export async function getPendingPdvSales(tenantId: string, displayId: string) {
 export async function receiveSettlement(
   actor: Actor,
   settlementId: string,
-  paymentMethod: PaymentMethod
+  paymentMethod: PaymentMethod,
+  options: { amount?: number; notes?: string | null } = {}
 ) {
   return run(() =>
     prisma.$transaction(async (tx) => {
@@ -511,25 +789,54 @@ export async function receiveSettlement(
       if (settlement.paidAt) throw new DisplayError("Este acerto já foi recebido.");
 
       const netAmount = Number(settlement.netAmount);
+      const paidBefore = Number(settlement.paidAmount);
+      const outstanding = settlementOutstanding({ netAmount, paidAmount: paidBefore, paidAt: null });
+      const amount = round2(options.amount ?? outstanding);
+      if (!(amount > 0)) throw new DisplayError("Informe o valor recebido.");
+      if (amount > outstanding) {
+        throw new DisplayError(`O valor passa do que falta receber (${formatBRL(outstanding)}).`);
+      }
       const cashMovementId =
         paymentMethod === "CASH"
           ? await recordCashReceipt(
               tx,
               actor,
-              netAmount,
+              amount,
               `Acerto expositor ${settlement.display.code}${settlement.reseller ? ` — ${settlement.reseller.name}` : ""}`
             )
           : null;
 
-      // Condicional em `paidAt: null`: dois cliques não recebem duas vezes.
+      const paidAfter = round2(paidBefore + amount);
+      const settled = paidAfter >= netAmount;
+      // Condicional no valor pago lido: dois cliques não recebem duas vezes.
       const updated = await tx.displaySettlement.updateMany({
-        where: { id: settlement.id, paidAt: null },
-        data: { paidAt: new Date(), paymentMethod, cashMovementId },
+        where: { id: settlement.id, paidAt: null, paidAmount: settlement.paidAmount },
+        data: {
+          paidAmount: paidAfter,
+          ...(settled ? { paidAt: new Date(), paymentMethod } : {}),
+          // O suprimento do caixa fica em cada pagamento; no acerto só o da quitação, se em dinheiro.
+          ...(settled && cashMovementId ? { cashMovementId } : {}),
+        },
       });
-      if (updated.count === 0) throw new DisplayError("Este acerto já foi recebido.");
+      if (updated.count === 0) throw new DisplayError("Este acerto mudou agora há pouco. Atualize a tela.");
+      await tx.settlementPayment.create({
+        data: {
+          tenantId: actor.tenantId,
+          settlementId: settlement.id,
+          amount,
+          paymentMethod,
+          cashMovementId,
+          notes: options.notes || null,
+          userId: actor.id,
+        },
+      });
 
       return {
-        description: `${settlement.display.code}: ${formatBRL(netAmount)} recebido`,
+        settled,
+        remaining: round2(netAmount - paidAfter),
+        description: settled
+          ? `${settlement.display.code}: ${formatBRL(amount)} recebido — acerto quitado (${formatBRL(netAmount)})`
+          : `${settlement.display.code}: parcela de ${formatBRL(amount)} recebida — faltam ${formatBRL(round2(netAmount - paidAfter))}`,
       };
     })
   );
@@ -537,9 +844,8 @@ export async function receiveSettlement(
 
 /** Números do painel: mercadoria parada nos expositores e o que falta receber. */
 export async function getDisplaysOverview(tenantId: string) {
-  const monthStart = new Date();
-  monthStart.setDate(1);
-  monthStart.setHours(0, 0, 0, 0);
+  // Dia 1 do mês no fuso da loja — nunca no relógio do servidor (UTC na Vercel).
+  const monthStart = monthRange(currentMonthStartISO()).start;
 
   const [displays, pending, monthSales, resellerCounts, unsettledPdv] = await Promise.all([
     prisma.display.findMany({
@@ -557,7 +863,7 @@ export async function getDisplaysOverview(tenantId: string) {
     }),
     prisma.displaySettlement.aggregate({
       where: { tenantId, paidAt: null },
-      _sum: { netAmount: true },
+      _sum: { netAmount: true, paidAmount: true },
       _count: true,
     }),
     prisma.displaySettlement.aggregate({
@@ -603,7 +909,8 @@ export async function getDisplaysOverview(tenantId: string) {
       retailValue: round2(rows.reduce((acc, r) => acc + r.retailValue, 0)),
       costValue: round2(rows.reduce((acc, r) => acc + r.costValue, 0)),
       units: rows.reduce((acc, r) => acc + r.units, 0),
-      pendingAmount: Number(pending._sum.netAmount ?? 0),
+      // Pendente = valor dos acertos em aberto menos as parcelas já pagas.
+      pendingAmount: round2(Number(pending._sum.netAmount ?? 0) - Number(pending._sum.paidAmount ?? 0)),
       pendingCount: pending._count,
       /** Repasse das vendas do PDV do portal que ainda não entraram em acerto. */
       unsettledPdvTransfer: Number(unsettledPdv._sum.transferTotal ?? 0),
@@ -766,3 +1073,424 @@ export async function setResellerProductPrice(
   }
   return { ok: true } as const;
 }
+
+/** Resumo das ocorrências para a auditoria do acerto. */
+function describeOccurrences(
+  occurrences: { type: OccurrenceType; quantity: number; item: { product: { name: string } }; chargeReseller: boolean }[]
+) {
+  const parts = occurrences
+    .filter((o) => o.type !== "UNREGISTERED_SALE")
+    .map(
+      (o) =>
+        `${o.quantity}x ${o.item.product.name} ${OCCURRENCE_LABELS[o.type].toLowerCase()}${
+          isLoss(o.type) ? (o.chargeReseller ? " (cobrado do representante)" : " (absorvido pela Eficaz BR)") : ""
+        }`
+    );
+  return parts.length > 0 ? `. Ocorrências: ${parts.join("; ")}` : "";
+}
+
+// ---------------------------------------------------------------- Controle financeiro
+
+/**
+ * Posição financeira do revendedor (ver `financial.ts`): mercadoria
+ * consignada pelo repasse, repasse em aberto, acertos pendentes/vencidos e
+ * limite. Fonte única para cadastro, alertas, portal e bloqueio.
+ */
+export async function getResellerFinancialPosition(
+  tenantId: string,
+  resellerId: string,
+  client: Tx | typeof prisma = prisma,
+  now = new Date()
+) {
+  const [reseller, items, open, settlements] = await Promise.all([
+    client.reseller.findFirst({
+      where: { id: resellerId, tenantId },
+      select: { creditLimit: true, blockRestockWhenOverdue: true, blockRestockWhenOverLimit: true },
+    }),
+    client.displayItem.findMany({
+      where: { tenantId, quantity: { gt: 0 }, display: { resellerId, status: { not: "RETIRED" } } },
+      select: { productId: true, quantity: true, unitPrice: true, transferPrice: true },
+    }),
+    client.resellerSale.aggregate({
+      where: { tenantId, resellerId, status: "COMPLETED", settlementId: null },
+      _sum: { transferTotal: true },
+    }),
+    client.displaySettlement.findMany({
+      where: { tenantId, resellerId, paidAt: null },
+      select: { netAmount: true, paidAmount: true, dueDate: true, paidAt: true },
+    }),
+  ]);
+  const transfers = await resolveItemTransfers(client, tenantId, resellerId, items);
+  const consigned = items.reduce(
+    (acc, i) => acc + i.quantity * (transfers.get(i.productId) ?? Number(i.unitPrice)),
+    0
+  );
+  const position = computeFinancialPosition({
+    consigned,
+    openTransfer: Number(open._sum.transferTotal ?? 0),
+    settlements: settlements.map((s) => ({
+      netAmount: Number(s.netAmount),
+      paidAmount: Number(s.paidAmount),
+      dueDate: s.dueDate,
+      paidAt: s.paidAt,
+    })),
+    creditLimit: reseller?.creditLimit != null ? Number(reseller.creditLimit) : null,
+    now,
+  });
+  return {
+    ...position,
+    restockBlockedReason: reseller ? restockBlockReason(position, reseller) : null,
+  };
+}
+
+/** Pagamentos (parcelas) dos acertos de um revendedor, mais recentes primeiro. */
+export async function listSettlementPayments(tenantId: string, resellerId: string, take = 50) {
+  const payments = await prisma.settlementPayment.findMany({
+    where: { tenantId, settlement: { resellerId } },
+    orderBy: { paidAt: "desc" },
+    take,
+    include: {
+      settlement: { select: { id: true, createdAt: true, netAmount: true, display: { select: { code: true } } } },
+      user: { select: { name: true } },
+    },
+  });
+  return payments.map((p) => ({
+    id: p.id,
+    amount: Number(p.amount),
+    paymentMethod: p.paymentMethod,
+    paidAt: p.paidAt,
+    notes: p.notes,
+    userName: p.user?.name ?? null,
+    settlementId: p.settlement.id,
+    settlementDate: p.settlement.createdAt,
+    settlementAmount: Number(p.settlement.netAmount),
+    displayCode: p.settlement.display.code,
+  }));
+}
+
+/** Alertas da rede: revendedores com acerto vencido ou limite estourado/perto. */
+export async function getFinancialAlerts(tenantId: string) {
+  const resellers = await prisma.reseller.findMany({
+    where: {
+      tenantId,
+      OR: [{ creditLimit: { not: null } }, { settlements: { some: { paidAt: null } } }],
+    },
+    select: { id: true, name: true },
+  });
+  const now = new Date();
+  const rows = await Promise.all(
+    resellers.map(async (r) => ({ ...r, position: await getResellerFinancialPosition(tenantId, r.id, prisma, now) }))
+  );
+  return rows
+    .filter((r) => r.position.overdue || r.position.overLimit || r.position.nearLimit)
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      overdue: r.position.overdue,
+      overdueAmount: r.position.overdueAmount,
+      overLimit: r.position.overLimit,
+      nearLimit: r.position.nearLimit,
+      exposure: r.position.exposure,
+      creditLimit: r.position.creditLimit,
+    }));
+}
+
+// ---------------------------------------------------------------- Reposição inteligente
+
+/**
+ * Sugestão de reposição do expositor (ver `restock.ts`): estoque mínimo,
+ * giro dos últimos 30 dias (PDV + venda não registrada), o que já foi pedido
+ * e o estoque central. Só sugere — a carga/pedido pede confirmação.
+ */
+export async function getRestockSuggestions(tenantId: string, displayId: string, now = new Date()) {
+  const since = new Date(now.getTime() - RESTOCK_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const display = await prisma.display.findFirst({
+    where: { id: displayId, tenantId },
+    select: { id: true, resellerId: true },
+  });
+  if (!display) return [];
+  const [items, pdvSold, unregistered, pending] = await Promise.all([
+    prisma.displayItem.findMany({
+      where: { displayId: display.id },
+      include: { product: { select: { name: true, stockQty: true, active: true } } },
+    }),
+    prisma.resellerSaleItem.groupBy({
+      by: ["productId"],
+      where: { sale: { displayId: display.id, status: "COMPLETED", createdAt: { gte: since } } },
+      _sum: { quantity: true },
+    }),
+    prisma.displayOccurrence.groupBy({
+      by: ["productId"],
+      where: { displayId: display.id, type: "UNREGISTERED_SALE", createdAt: { gte: since } },
+      _sum: { quantity: true },
+    }),
+    display.resellerId
+      ? prisma.restockRequestItem.findMany({
+          where: {
+            request: {
+              tenantId,
+              resellerId: display.resellerId,
+              status: { in: ["OPEN", "PARTIAL"] },
+              OR: [{ displayId: display.id }, { displayId: null }],
+            },
+          },
+          select: { productId: true, quantity: true, fulfilledQuantity: true },
+        })
+      : Promise.resolve([]),
+  ]);
+  const sold = new Map<string, number>();
+  for (const row of [...pdvSold, ...unregistered]) {
+    sold.set(row.productId, (sold.get(row.productId) ?? 0) + (row._sum.quantity ?? 0));
+  }
+  const requested = new Map<string, number>();
+  for (const p of pending) {
+    requested.set(p.productId, (requested.get(p.productId) ?? 0) + Math.max(0, p.quantity - p.fulfilledQuantity));
+  }
+  return suggestRestock(
+    items
+      .filter((i) => i.product.active)
+      .map((i) => ({
+        productId: i.productId,
+        name: i.product.name,
+        onDisplay: i.quantity,
+        minQuantity: i.minQuantity,
+        soldInWindow: sold.get(i.productId) ?? 0,
+        centralStock: Math.max(0, i.product.stockQty),
+        pendingRequested: requested.get(i.productId) ?? 0,
+      }))
+  );
+}
+
+/** Estoque mínimo de um produto no expositor. */
+export async function setDisplayItemMinQuantity(actor: Actor, displayId: string, productId: string, minQuantity: number) {
+  if (!Number.isInteger(minQuantity) || minQuantity < 0 || minQuantity > 9999) {
+    return { ok: false, error: "Mínimo inválido." } as const;
+  }
+  const item = await prisma.displayItem.findFirst({
+    where: { displayId, productId, tenantId: actor.tenantId },
+    select: { id: true, product: { select: { name: true } }, display: { select: { code: true } } },
+  });
+  if (!item) return { ok: false, error: "Produto não está neste expositor." } as const;
+  await prisma.displayItem.update({ where: { id: item.id }, data: { minQuantity } });
+  return { ok: true, description: `Mínimo de ${item.product.name} em ${item.display.code}: ${minQuantity}` } as const;
+}
+
+// ---------------------------------------------------------------- Indicadores (Etapa 7)
+
+/** Indicadores gerenciais da rede no período [start, end) — usa custo: só Admin. */
+export async function getDisplayIndicators(tenantId: string, start: Date, end: Date) {
+  const [movements, occurrences, payments, openSales, pendingSettlements, stock, displays] = await Promise.all([
+    prisma.displayMovement.findMany({
+      where: { tenantId, type: { in: ["SOLD", "SALE_CANCEL"] }, createdAt: { gte: start, lt: end } },
+      select: {
+        type: true,
+        displayId: true,
+        productId: true,
+        quantity: true,
+        unitPrice: true,
+        transferPrice: true,
+        commissionAmount: true,
+        costPrice: true,
+        product: { select: { name: true, costPrice: true } },
+        display: { select: { code: true, reseller: { select: { name: true } } } },
+      },
+    }),
+    prisma.displayOccurrence.findMany({
+      where: { tenantId, createdAt: { gte: start, lt: end } },
+      select: {
+        type: true,
+        displayId: true,
+        quantity: true,
+        unitPrice: true,
+        chargedToReseller: true,
+        chargedAmount: true,
+        costPrice: true,
+        product: { select: { costPrice: true } },
+      },
+    }),
+    prisma.settlementPayment.aggregate({
+      where: { tenantId, paidAt: { gte: start, lt: end } },
+      _sum: { amount: true },
+    }),
+    prisma.resellerSale.aggregate({
+      where: { tenantId, status: "COMPLETED", settlementId: null },
+      _sum: { transferTotal: true },
+    }),
+    prisma.displaySettlement.findMany({
+      where: { tenantId, paidAt: null },
+      select: { netAmount: true, paidAmount: true, paidAt: true },
+    }),
+    prisma.displayItem.findMany({
+      where: { tenantId, quantity: { gt: 0 }, display: { status: { not: "RETIRED" } } },
+      select: { displayId: true, quantity: true, product: { select: { costPrice: true } } },
+    }),
+    prisma.display.findMany({
+      where: { tenantId, status: { not: "RETIRED" } },
+      select: { id: true, code: true, acquisitionCost: true, createdAt: true, reseller: { select: { name: true } } },
+    }),
+  ]);
+
+  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  const receivable =
+    Number(openSales._sum.transferTotal ?? 0) +
+    pendingSettlements.reduce(
+      (acc, s) =>
+        acc + settlementOutstanding({ netAmount: Number(s.netAmount), paidAmount: Number(s.paidAmount), paidAt: s.paidAt }),
+      0
+    );
+  const periodDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)));
+
+  return computeIndicators({
+    movements: movements.map((m) => ({
+      type: m.type as "SOLD" | "SALE_CANCEL",
+      displayId: m.displayId,
+      displayCode: m.display.code,
+      resellerName: m.display.reseller?.name ?? null,
+      productId: m.productId,
+      productName: m.product.name,
+      quantity: m.quantity,
+      unitPrice: Number(m.unitPrice),
+      transferPrice: num(m.transferPrice),
+      commissionAmount: num(m.commissionAmount),
+      costPrice: num(m.costPrice),
+      currentCost: Number(m.product.costPrice ?? 0),
+    })),
+    occurrences: occurrences.map((o) => ({
+      type: o.type,
+      displayId: o.displayId,
+      quantity: o.quantity,
+      unitPrice: Number(o.unitPrice),
+      chargedToReseller: o.chargedToReseller,
+      chargedAmount: Number(o.chargedAmount),
+      costPrice: num(o.costPrice),
+      currentCost: Number(o.product.costPrice ?? 0),
+    })),
+    received: Number(payments._sum.amount ?? 0),
+    receivable,
+    stockAtCost: stock.reduce((acc, i) => acc + i.quantity * Number(i.product.costPrice ?? 0), 0),
+    displaysCost: displays.reduce((acc, d) => acc + Number(d.acquisitionCost ?? 0), 0),
+    displaysCostInPeriod: displays
+      .filter((d) => d.createdAt >= start && d.createdAt < end)
+      .reduce((acc, d) => acc + Number(d.acquisitionCost ?? 0), 0),
+    periodDays,
+    displayCapital: displays.map((d) => ({
+      displayId: d.id,
+      code: d.code,
+      resellerName: d.reseller?.name ?? null,
+      stockAtCost: stock
+        .filter((i) => i.displayId === d.id)
+        .reduce((acc, i) => acc + i.quantity * Number(i.product.costPrice ?? 0), 0),
+      displayCost: Number(d.acquisitionCost ?? 0),
+    })),
+  });
+}
+
+// ---------------------------------------------------------------- Mapa da rede (Etapa 8)
+
+/** Pontos da rede para o mapa: cor, motivo e resumo do popup. */
+export async function getNetworkMapPoints(tenantId: string, now = new Date()) {
+  const DAY = 24 * 60 * 60 * 1000;
+  const since = new Date(now.getTime() - 30 * DAY);
+  const resellers = await prisma.reseller.findMany({
+    where: { tenantId, status: { not: "INACTIVE" } },
+    select: {
+      id: true,
+      name: true,
+      status: true,
+      phone: true,
+      addressStreet: true,
+      addressNumber: true,
+      addressCity: true,
+      addressState: true,
+      latitude: true,
+      longitude: true,
+      displays: {
+        where: { status: { not: "RETIRED" } },
+        select: {
+          id: true,
+          code: true,
+          items: { where: { quantity: { gt: 0 } }, select: { quantity: true, unitPrice: true } },
+        },
+        orderBy: { code: "asc" },
+      },
+    },
+    orderBy: { name: "asc" },
+  });
+  const displayIds = resellers.flatMap((r) => r.displays.map((d) => d.id));
+  const [sales, lastSettlements, lastLoads] = await Promise.all([
+    prisma.resellerSale.groupBy({
+      by: ["resellerId"],
+      where: { tenantId, status: "COMPLETED", createdAt: { gte: since } },
+      _sum: { total: true },
+      _count: { _all: true },
+    }),
+    prisma.displaySettlement.groupBy({
+      by: ["resellerId"],
+      where: { tenantId, resellerId: { not: null } },
+      _max: { createdAt: true },
+    }),
+    prisma.displayMovement.groupBy({
+      by: ["displayId"],
+      where: { tenantId, type: "LOAD", displayId: { in: displayIds } },
+      _max: { createdAt: true },
+    }),
+  ]);
+  const salesBy = new Map(sales.map((s) => [s.resellerId, { total: Number(s._sum.total ?? 0), count: s._count._all }]));
+  const settledBy = new Map(lastSettlements.map((s) => [s.resellerId, s._max.createdAt]));
+  const loadedBy = new Map(lastLoads.map((l) => [l.displayId, l._max.createdAt]));
+
+  return Promise.all(
+    resellers.map(async (r) => {
+      const active = r.status === "ACTIVE";
+      const [finance, suggestionLists] = await Promise.all([
+        active ? getResellerFinancialPosition(tenantId, r.id, prisma, now) : Promise.resolve(null),
+        active ? Promise.all(r.displays.map((d) => getRestockSuggestions(tenantId, d.id, now))) : Promise.resolve([]),
+      ]);
+      const visits = [settledBy.get(r.id), ...r.displays.map((d) => loadedBy.get(d.id))].filter(
+        (d): d is Date => d instanceof Date
+      );
+      const lastVisit = visits.length > 0 ? new Date(Math.max(...visits.map((d) => d.getTime()))) : null;
+      const daysSinceVisit = lastVisit ? Math.floor((now.getTime() - lastVisit.getTime()) / DAY) : null;
+      const suggestedUnits = suggestionLists.flat().reduce((acc, s) => acc + s.suggested, 0);
+      const { color, reasons } = pinColor({
+        status: r.status,
+        overdue: finance?.overdue ?? false,
+        overLimit: finance?.overLimit ?? false,
+        restockSuggested: suggestedUnits > 0,
+        hasDisplays: r.displays.length > 0,
+        daysSinceVisit,
+      });
+      const stockUnits = r.displays.reduce((acc, d) => acc + d.items.reduce((a, i) => a + i.quantity, 0), 0);
+      const stockValue = r.displays.reduce(
+        (acc, d) => acc + d.items.reduce((a, i) => a + i.quantity * Number(i.unitPrice), 0),
+        0
+      );
+      return {
+        id: r.id,
+        name: r.name,
+        status: r.status,
+        address: [
+          [r.addressStreet, r.addressNumber].filter(Boolean).join(", "),
+          [r.addressCity, r.addressState].filter(Boolean).join("/"),
+        ]
+          .filter(Boolean)
+          .join(" — "),
+        latitude: r.latitude,
+        longitude: r.longitude,
+        color,
+        reasons,
+        displays: r.displays.map((d) => ({ id: d.id, code: d.code })),
+        sales30d: round2(salesBy.get(r.id)?.total ?? 0),
+        salesCount30d: salesBy.get(r.id)?.count ?? 0,
+        stockUnits,
+        stockValue: round2(stockValue),
+        pendingTransfer: finance ? round2(finance.openTransfer + finance.pendingSettlements) : 0,
+        suggestedUnits,
+        lastVisit: lastVisit ? lastVisit.toISOString() : null,
+        daysSinceVisit,
+      };
+    })
+  );
+}
+
+export type NetworkMapPoint = Awaited<ReturnType<typeof getNetworkMapPoints>>[number];

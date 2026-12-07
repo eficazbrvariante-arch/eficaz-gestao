@@ -13,6 +13,7 @@ import {
   cancelResellerSale,
   createCashClosing,
   createResellerSale,
+  editResellerSale,
   getPdvCatalog,
   getResellerAdminOverview,
   listResellerSales,
@@ -201,13 +202,14 @@ describe("PDV do Portal do Representante", () => {
     expect(s.itemsSold).toBe(11);
     expect(s.unregisteredItems).toBe(1);
     expect(Number(s.grossAmount)).toBe(220);
-    expect(Number(s.netAmount)).toBe(99);
-    expect(Number(s.commissionAmount)).toBe(121);
+    // 10 vendidos no PDV (repasse 90, ganho 110) + 1 sem registro cobrado pelo preço de venda (20).
+    expect(Number(s.netAmount)).toBe(110);
+    expect(Number(s.commissionAmount)).toBe(110);
     expect(s.paidAt).toBeNull();
     expect(await qty(cabo)).toBe(2);
 
     let overview = await getResellerAdminOverview(tenantId, resellerId);
-    expect(overview.pending).toMatchObject({ unsettledTransfer: 0, settledUnpaid: 99, total: 99 });
+    expect(overview.pending).toMatchObject({ unsettledTransfer: 0, settledUnpaid: 110, total: 110 });
 
     // Vendas acertadas não entram de novo no próximo acerto.
     const second = await settleDisplay(actor, displayId, { counts: [] });
@@ -240,5 +242,57 @@ describe("PDV do Portal do Representante", () => {
     expect((await verifyResellerPin(resellerId, "8642")).ok).toBe(true);
     // Loja de outro tenant não mexe.
     expect((await setResellerPin("outro-tenant", resellerId, "1111")).ok).toBe(false);
+  });
+  it("10) editar com o caixa aberto: pagamento e preço (repasse fica); não abaixo do repasse; depois do fechamento, não", async () => {
+    const created = await createResellerSale(tenantId, resellerId, sale([{ productId: cabo, quantity: 2 }], { paymentMethod: "CASH" }));
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const saleId = created.data.id;
+    const item = await prisma.resellerSaleItem.findFirstOrThrow({ where: { saleId } });
+
+    // Abaixo do repasse (R$ 9): recusa e não muda nada.
+    const below = await editResellerSale(tenantId, resellerId, saleId, {
+      paymentMethod: "PIX",
+      prices: [{ itemId: item.id, unitPrice: 8 }],
+    });
+    expect(below.ok).toBe(false);
+    expect((await prisma.resellerSale.findUniqueOrThrow({ where: { id: saleId } })).paymentMethod).toBe("CASH");
+
+    // Outro revendedor não edita.
+    const other = await editResellerSale(tenantId, otherResellerId, saleId, { paymentMethod: "PIX", prices: [] });
+    expect(other.ok).toBe(false);
+
+    // Dinheiro → Pix e R$ 20 → R$ 18: total 36, repasse continua 18 (2 × 9), ganho 18.
+    const edited = await editResellerSale(tenantId, resellerId, saleId, {
+      paymentMethod: "PIX",
+      prices: [{ itemId: item.id, unitPrice: 18 }],
+    });
+    expect(edited.ok).toBe(true);
+    if (edited.ok) {
+      expect(edited.data.payment).toEqual({ before: "Dinheiro", after: "Pix" });
+      expect(edited.data.totalAfter).toBe(36);
+    }
+    const saved = await prisma.resellerSale.findUniqueOrThrow({ where: { id: saleId }, include: { items: true } });
+    expect(saved.paymentMethod).toBe("PIX");
+    expect(Number(saved.total)).toBe(36);
+    expect(Number(saved.transferTotal)).toBe(18);
+    expect(Number(saved.items[0].unitPrice)).toBe(18);
+    expect(Number(saved.items[0].transferPrice)).toBe(9);
+
+    // Sem mudança nenhuma: avisa.
+    const same = await editResellerSale(tenantId, resellerId, saleId, {
+      paymentMethod: "PIX",
+      prices: [{ itemId: item.id, unitPrice: 18 }],
+    });
+    expect(same.ok).toBe(false);
+
+    const listed = (await listResellerSales(tenantId, resellerId)).find((s) => s.id === saleId)!;
+    expect(listed.canEdit).toBe(true);
+
+    // Fechou o caixa: não edita mais.
+    expect((await createCashClosing(tenantId, resellerId)).ok).toBe(true);
+    const afterClose = await editResellerSale(tenantId, resellerId, saleId, { paymentMethod: "DEBIT", prices: [] });
+    expect(afterClose.ok).toBe(false);
+    expect((await listResellerSales(tenantId, resellerId)).find((s) => s.id === saleId)!.canEdit).toBe(false);
   });
 });

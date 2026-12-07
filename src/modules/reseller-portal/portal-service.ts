@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { normalizeUsername } from "@/lib/validations/customer-auth";
 import {
+  getResellerFinancialPosition,
   listPricedProducts,
   suggestedResellerPrice,
   suggestedTransferPrice,
@@ -225,6 +226,15 @@ export async function createRestockRequest(
   if (items.length === 0) return { ok: false, error: "Escolha pelo menos um produto." } as const;
   if (items.length > 100) return { ok: false, error: "Pedido grande demais." } as const;
 
+  // Bloqueio configurado pela loja (acerto vencido / limite de crédito).
+  const position = await getResellerFinancialPosition(tenantId, resellerId);
+  if (position.restockBlockedReason) {
+    return {
+      ok: false,
+      error: `Pedido de reposição bloqueado: ${position.restockBlockedReason}. Fale com a Eficaz BR para regularizar.`,
+    } as const;
+  }
+
   if (input.displayId) {
     const display = await prisma.display.findFirst({
       where: { id: input.displayId, tenantId, resellerId },
@@ -261,7 +271,7 @@ export async function createRestockRequest(
 
 export async function listRestockRequests(
   tenantId: string,
-  where: { resellerId?: string; status?: "OPEN" | "DONE" | "CANCELED" } = {}
+  where: { resellerId?: string; status?: "OPEN" | "PARTIAL" | "DONE" | "CANCELED" } = {}
 ) {
   const requests = await prisma.restockRequest.findMany({
     where: { tenantId, ...where },
@@ -287,6 +297,7 @@ export async function listRestockRequests(
       productId: i.productId,
       name: i.product.name,
       quantity: i.quantity,
+      fulfilledQuantity: i.fulfilledQuantity,
       unitPrice: Number(i.unitPrice),
       stockQty: i.product.stockQty,
     })),
@@ -299,8 +310,9 @@ export async function setRestockRequestStatus(
   status: "DONE" | "CANCELED",
   userId: string
 ) {
+  // Parcial também pode ser encerrado (atendido do jeito que ficou) ou cancelado o resto.
   const updated = await prisma.restockRequest.updateMany({
-    where: { id: requestId, tenantId, status: "OPEN" },
+    where: { id: requestId, tenantId, status: { in: ["OPEN", "PARTIAL"] } },
     data: { status, handledAt: new Date(), handledById: userId },
   });
   if (updated.count === 0) return { ok: false, error: "Pedido não encontrado ou já tratado." } as const;

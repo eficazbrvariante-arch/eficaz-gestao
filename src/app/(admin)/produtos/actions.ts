@@ -22,8 +22,31 @@ import { computeCatalogPrice } from "@/modules/products/catalog-price";
 import { recordPriceSnapshotIfChanged } from "@/modules/products/price-history";
 import { applyStockMovement } from "@/modules/products/stock-movement-service";
 import { checkLimit } from "@/lib/plans";
-import { canEditCommission, canManageProducts } from "@/lib/permissions";
+import { canEditCommission, canManageDisplays, canManageProducts } from "@/lib/permissions";
 import { getProductCostAccess } from "@/modules/products/product-cost-access";
+import { setDefaultResellerPrice } from "@/modules/displays/display-service";
+
+/**
+ * Confere o "Preço de expositor" antes de salvar o produto: não pode passar
+ * do preço que o revendedor cobra do cliente (o da tabela de expositores ou,
+ * sem ele, o preço de venda) — senão o ganho dele fica negativo.
+ */
+async function checkDisplayTransferPrice(
+  tenantId: string,
+  productId: string | null,
+  transfer: number | undefined,
+  salePrice: number
+) {
+  if (transfer === undefined) return null;
+  const table = productId
+    ? await prisma.resellerDefaultPrice.findFirst({ where: { tenantId, productId }, select: { price: true } })
+    : null;
+  const consumerPrice = table?.price != null ? Number(table.price) : salePrice;
+  if (transfer > consumerPrice) {
+    return "O preço de expositor não pode ser maior que o preço que o revendedor cobra do cliente.";
+  }
+  return null;
+}
 
 /**
  * `requireUser()` só confirma autenticação. As ações abaixo (produtos,
@@ -338,6 +361,17 @@ export async function createProductAction(input: ProductInput) {
   const limit = checkLimit(tenant.plan, "products", productCount);
   if (!limit.allowed) return { error: limit.error };
 
+  const canSetDisplayPrice = canManageDisplays(user.role);
+  if (canSetDisplayPrice) {
+    const priceError = await checkDisplayTransferPrice(
+      user.tenantId,
+      null,
+      parsed.data.displayTransferPrice,
+      parsed.data.salePrice
+    );
+    if (priceError) return { error: priceError };
+  }
+
   if (parsed.data.internalCode) {
     const existing = await prisma.product.findFirst({
       where: { tenantId: user.tenantId, internalCode: parsed.data.internalCode },
@@ -387,6 +421,13 @@ export async function createProductAction(input: ProductInput) {
     });
   }
 
+  if (canSetDisplayPrice && parsed.data.displayTransferPrice !== undefined) {
+    await setDefaultResellerPrice(user.tenantId, product.id, {
+      transferPrice: parsed.data.displayTransferPrice,
+    });
+    revalidatePath("/expositores/tabela-precos");
+  }
+
   revalidatePath("/produtos");
   redirect("/produtos");
 }
@@ -403,6 +444,17 @@ export async function updateProductAction(id: string, input: ProductInput) {
     include: { images: true },
   });
   if (!current) return { error: "Produto não encontrado." };
+
+  const canSetDisplayPrice = canManageDisplays(user.role);
+  if (canSetDisplayPrice) {
+    const priceError = await checkDisplayTransferPrice(
+      user.tenantId,
+      id,
+      parsed.data.displayTransferPrice,
+      parsed.data.salePrice
+    );
+    if (priceError) return { error: priceError };
+  }
 
   if (parsed.data.internalCode) {
     const existing = await prisma.product.findFirst({
@@ -472,6 +524,15 @@ export async function updateProductAction(id: string, input: ProductInput) {
         stockQty: variant.stockQty,
       })),
     });
+  }
+
+  // Campo em branco = tira o preço de expositor (a tabela continua com o
+  // preço de venda do expositor, se houver). Sem permissão, nunca mexe.
+  if (canSetDisplayPrice) {
+    await setDefaultResellerPrice(user.tenantId, id, {
+      transferPrice: parsed.data.displayTransferPrice ?? null,
+    });
+    revalidatePath("/expositores/tabela-precos");
   }
 
   revalidatePath("/produtos");

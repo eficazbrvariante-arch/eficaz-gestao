@@ -82,10 +82,15 @@ export type AuditAction =
   | "display.load"
   | "display.return"
   | "display.item_price"
+  | "display.min_quantity"
   | "display.settlement"
   | "display.settlement_paid"
   | "reseller.portal_access"
-  | "restock.handle";
+  | "restock.handle"
+  | "reseller_sale.edit"
+  | "reseller_sale.discount"
+  | "reseller_customer.delete"
+  | "reseller.finance";
 
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "sale.cancel": "Venda cancelada",
@@ -161,15 +166,21 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "display.load": "Mercadoria enviada para expositor",
   "display.return": "Mercadoria recolhida de expositor",
   "display.item_price": "Preço de produto alterado no expositor",
+  "display.min_quantity": "Estoque mínimo do expositor alterado",
   "display.settlement": "Acerto de expositor registrado",
   "display.settlement_paid": "Acerto de expositor recebido",
   "reseller.portal_access": "Acesso ao Portal do Representante alterado",
   "restock.handle": "Pedido de reposição de representante tratado",
+  "reseller_sale.edit": "Venda do PDV do representante corrigida (pagamento ou preço)",
+  "reseller_sale.discount": "Desconto ou brinde concedido no PDV do representante",
+  "reseller_customer.delete": "Cliente do representante excluído (dados pessoais apagados)",
+  "reseller.finance": "Limite, prazo ou bloqueio financeiro do revendedor alterado",
 };
 
 export type AuditEntry = {
   tenantId: string;
-  userId: string;
+  /** `null` quando quem agiu não é um usuário do painel (ex.: representante no portal). */
+  userId: string | null;
   userName: string;
   action: AuditAction;
   entity: string;

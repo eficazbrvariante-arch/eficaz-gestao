@@ -1,0 +1,89 @@
+import { round2 } from "./transfer";
+
+/**
+ * Posição financeira de um revendedor — fonte única dos números (cadastro,
+ * alertas, bloqueio de reposição e portal). Cada real aparece em um lugar só:
+ *   - mercadoria consignada: o que está nos expositores, pelo repasse;
+ *   - repasse em aberto: vendas do PDV ainda sem acerto (a mercadoria já
+ *     saiu do saldo do expositor quando a venda foi feita);
+ *   - acertos pendentes: valor do acerto menos o que já foi pago (as vendas
+ *     acertadas deixam de ser "repasse em aberto" no mesmo instante).
+ */
+export type SettlementBalance = {
+  netAmount: number;
+  paidAmount: number;
+  dueDate: Date | null;
+  paidAt: Date | null;
+};
+
+export function settlementOutstanding(s: Pick<SettlementBalance, "netAmount" | "paidAmount" | "paidAt">) {
+  if (s.paidAt) return 0;
+  return round2(Math.max(0, s.netAmount - s.paidAmount));
+}
+
+export function computeFinancialPosition(input: {
+  consigned: number;
+  openTransfer: number;
+  settlements: SettlementBalance[];
+  creditLimit: number | null;
+  now?: Date;
+}) {
+  const now = input.now ?? new Date();
+  let pendingSettlements = 0;
+  let overdueAmount = 0;
+  let overdueCount = 0;
+  let nextDue: Date | null = null;
+  for (const s of input.settlements) {
+    const open = settlementOutstanding(s);
+    if (open <= 0) continue;
+    pendingSettlements += open;
+    if (s.dueDate && s.dueDate.getTime() < now.getTime()) {
+      overdueAmount += open;
+      overdueCount += 1;
+    } else if (s.dueDate && (!nextDue || s.dueDate < nextDue)) {
+      nextDue = s.dueDate;
+    }
+  }
+  const consigned = round2(input.consigned);
+  const openTransfer = round2(input.openTransfer);
+  pendingSettlements = round2(pendingSettlements);
+  const exposure = round2(consigned + openTransfer + pendingSettlements);
+  const creditLimit = input.creditLimit;
+  return {
+    consigned,
+    openTransfer,
+    pendingSettlements,
+    overdueAmount: round2(overdueAmount),
+    overdueCount,
+    nextDue,
+    /** Tudo o que está com o revendedor ou devido por ele. */
+    exposure,
+    creditLimit,
+    available: creditLimit === null ? null : round2(creditLimit - exposure),
+    overLimit: creditLimit !== null && exposure > creditLimit,
+    /** 80% ou mais do limite usado. */
+    nearLimit: creditLimit !== null && creditLimit > 0 && exposure >= creditLimit * 0.8,
+    overdue: overdueCount > 0,
+  };
+}
+
+export type FinancialPosition = ReturnType<typeof computeFinancialPosition>;
+
+/** Motivo do bloqueio de reposição (nulo = liberado), conforme a configuração do revendedor. */
+export function restockBlockReason(
+  position: Pick<FinancialPosition, "overdue" | "overdueAmount" | "overLimit" | "exposure" | "creditLimit">,
+  flags: { blockRestockWhenOverdue: boolean; blockRestockWhenOverLimit: boolean }
+) {
+  if (flags.blockRestockWhenOverdue && position.overdue) {
+    return `acerto vencido em aberto (R$ ${position.overdueAmount.toFixed(2).replace(".", ",")})`;
+  }
+  if (flags.blockRestockWhenOverLimit && position.overLimit) {
+    return `limite de crédito excedido (R$ ${position.exposure.toFixed(2).replace(".", ",")} de R$ ${(position.creditLimit ?? 0).toFixed(2).replace(".", ",")})`;
+  }
+  return null;
+}
+
+/** Vencimento de um acerto feito agora, pelo prazo do revendedor. */
+export function dueDateFor(createdAt: Date, paymentTermDays: number) {
+  return new Date(createdAt.getTime() + Math.max(0, paymentTermDays) * 24 * 60 * 60 * 1000);
+}

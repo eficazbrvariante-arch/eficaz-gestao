@@ -4,26 +4,32 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { canManageDisplays } from "@/lib/permissions";
+import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
+import { parseMoneyInput } from "@/modules/displays/transfer";
+import { geocodeAddress, isValidPoint } from "@/modules/displays/geocode";
 import {
   displaySchema,
   pinSchema,
   portalAccessSchema,
+  resellerFinanceSchema,
   resellerPriceSchema,
   resellerSchema,
   settlementPaymentSchema,
+  type ResellerFinanceInput,
   type DisplayInput,
   type DisplaySettlementInput,
   type PortalAccessInput,
   type ResellerInput,
 } from "@/lib/validations/display";
 import { recordAudit } from "@/modules/audit/audit-service";
+import { formatBRL } from "@/lib/format";
 import {
   loadDisplay,
   receiveSettlement,
   returnFromDisplay,
   setDefaultResellerPrice,
   setResellerProductPrice,
+  setDisplayItemMinQuantity,
   settleDisplay,
   updateDisplayItemPrice,
 } from "@/modules/displays/display-service";
@@ -59,7 +65,9 @@ function normalizeReseller(data: ReturnType<typeof resellerSchema.parse>) {
     phone: data.phone || null,
     email: data.email || null,
     addressStreet: data.addressStreet || null,
+    addressNumber: data.addressNumber || null,
     addressCity: data.addressCity || null,
+    addressState: data.addressState ? data.addressState.toUpperCase() : null,
     status: data.status,
     notes: data.notes || null,
   };
@@ -71,8 +79,15 @@ export async function createResellerAction(input: ResellerInput): Promise<Action
   const parsed = resellerSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
+  const data = normalizeReseller(parsed.data);
+  const point = await geocodeAddress({
+    street: data.addressStreet,
+    number: data.addressNumber,
+    city: data.addressCity,
+    state: data.addressState,
+  });
   const reseller = await prisma.reseller.create({
-    data: { tenantId: user.tenantId, ...normalizeReseller(parsed.data) },
+    data: { tenantId: user.tenantId, ...data, ...(point && { ...point, geocodedAt: new Date() }) },
     select: { id: true },
   });
   revalidateDisplays();
@@ -86,16 +101,95 @@ export async function updateResellerAction(id: string, input: ResellerInput): Pr
   const parsed = resellerSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
-  const result = await prisma.reseller.updateMany({
+  const current = await prisma.reseller.findFirst({
     where: { id, tenantId: user.tenantId },
-    data: normalizeReseller(parsed.data),
+    select: { addressStreet: true, addressNumber: true, addressCity: true, addressState: true, latitude: true },
   });
-  if (result.count === 0) return { error: "Revendedor não encontrado." };
+  if (!current) return { error: "Revendedor não encontrado." };
+  const data = normalizeReseller(parsed.data);
+  // Endereço mudou (ou ainda sem ponto): busca de novo — o pino manual é substituído.
+  const addressChanged =
+    data.addressStreet !== current.addressStreet ||
+    data.addressNumber !== current.addressNumber ||
+    data.addressCity !== current.addressCity ||
+    data.addressState !== current.addressState;
+  let location: { latitude: number | null; longitude: number | null; geocodedAt: Date | null } | null = null;
+  let located: boolean | null = null;
+  if (addressChanged || current.latitude === null) {
+    const point = await geocodeAddress({
+      street: data.addressStreet,
+      number: data.addressNumber,
+      city: data.addressCity,
+      state: data.addressState,
+    });
+    located = point !== null;
+    if (point) location = { ...point, geocodedAt: new Date() };
+    else if (addressChanged) location = { latitude: null, longitude: null, geocodedAt: null };
+  }
+  await prisma.reseller.update({ where: { id }, data: { ...data, ...location } });
   revalidateDisplays();
+  revalidatePath(`/expositores/revendedores/${id}`);
+  revalidatePath("/expositores/mapa");
+  if (located === false && data.addressStreet && data.addressCity) {
+    return { success: "Revendedor atualizado. Não achamos o endereço no mapa — ajuste o pino na ficha." };
+  }
   return { success: "Revendedor atualizado." };
 }
 
+/** Pino ajustado à mão no mapa da ficha do revendedor. */
+export async function setResellerLocationAction(
+  id: string,
+  point: { latitude: number; longitude: number } | null
+): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  if (point && !isValidPoint(point.latitude, point.longitude)) return { error: "Ponto fora do Brasil." };
+  const result = await prisma.reseller.updateMany({
+    where: { id, tenantId: user.tenantId },
+    data: point
+      ? { latitude: point.latitude, longitude: point.longitude, geocodedAt: new Date() }
+      : { latitude: null, longitude: null, geocodedAt: null },
+  });
+  if (result.count === 0) return { error: "Revendedor não encontrado." };
+  revalidatePath(`/expositores/revendedores/${id}`);
+  revalidatePath("/expositores/mapa");
+  return { success: point ? "Localização salva." : "Localização removida." };
+}
+
+/** Busca de novo pelo endereço cadastrado (botão da ficha). */
+export async function geocodeResellerAction(id: string): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  const reseller = await prisma.reseller.findFirst({
+    where: { id, tenantId: user.tenantId },
+    select: { addressStreet: true, addressNumber: true, addressCity: true, addressState: true },
+  });
+  if (!reseller) return { error: "Revendedor não encontrado." };
+  if (!reseller.addressStreet || !reseller.addressCity) return { error: "Cadastre rua e cidade do ponto primeiro." };
+  const point = await geocodeAddress({
+    street: reseller.addressStreet,
+    number: reseller.addressNumber,
+    city: reseller.addressCity,
+    state: reseller.addressState,
+  });
+  if (!point) return { error: "Endereço não encontrado no mapa. Arraste o pino até o ponto." };
+  await prisma.reseller.update({ where: { id }, data: { ...point, geocodedAt: new Date() } });
+  revalidatePath(`/expositores/revendedores/${id}`);
+  revalidatePath("/expositores/mapa");
+  return { success: "Ponto localizado pelo endereço." };
+}
+
 // ---------------------------------------------------------------- Expositores
+
+/** Custo do expositor: só quem vê custo grava; vazio limpa; texto inválido = erro. */
+function acquisitionCostFrom(role: Parameters<typeof canViewProductCost>[0], raw: string | undefined) {
+  if (!canViewProductCost(role)) return { skip: true as const };
+  const text = (raw ?? "").trim();
+  if (!text) return { value: null };
+  const value = parseMoneyInput(text);
+  if (value === null) return { error: "Custo do expositor inválido." };
+  return { value };
+}
 
 export async function createDisplayAction(input: DisplayInput): Promise<ActionResult> {
   const user = await requireDisplayManager();
@@ -119,9 +213,12 @@ export async function createDisplayAction(input: DisplayInput): Promise<ActionRe
     if (!reseller) return { error: "Revendedor não encontrado." };
   }
 
+  const cost = acquisitionCostFrom(user.role, parsed.data.acquisitionCost);
+  if ("error" in cost) return { error: cost.error };
   const display = await prisma.display.create({
     data: {
       tenantId: user.tenantId,
+      ...("value" in cost && { acquisitionCost: cost.value }),
       code,
       name: parsed.data.name || null,
       resellerId,
@@ -168,11 +265,14 @@ export async function updateDisplayAction(id: string, input: DisplayInput): Prom
     if (!reseller) return { error: "Revendedor não encontrado." };
   }
   const movedToReseller = resellerId && resellerId !== display.resellerId;
+  const cost = acquisitionCostFrom(user.role, parsed.data.acquisitionCost);
+  if ("error" in cost) return { error: cost.error };
 
   await prisma.display.update({
     where: { id: display.id },
     data: {
       code,
+      ...("value" in cost && { acquisitionCost: cost.value }),
       name: parsed.data.name || null,
       resellerId,
       location: parsed.data.location || null,
@@ -225,11 +325,14 @@ export async function loadDisplayAction(
     unitPrice: number;
     transferPrice: number;
     saveAsResellerPrice?: boolean;
+    overrideBlock?: boolean;
+    restockRequestId?: string;
   }
 ): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
-  const result = await loadDisplay(user, displayId, input);
+  // Só o Admin libera carga de revendedor bloqueado (inadimplência / limite) — fica na auditoria.
+  const result = await loadDisplay(user, displayId, input, { canOverrideBlock: user.role === "ADMIN" });
   if (!result.ok) return { error: result.error };
   await recordAudit({
     tenantId: user.tenantId,
@@ -242,7 +345,33 @@ export async function loadDisplayAction(
   });
   revalidateDisplays(displayId);
   revalidatePath("/estoque");
+  if (result.data.fulfilled) {
+    revalidatePath("/expositores/pedidos");
+    revalidatePath("/representante/admin/reposicao");
+  }
   return { success: "Mercadoria enviada para o expositor." };
+}
+
+export async function setDisplayItemMinQuantityAction(
+  displayId: string,
+  productId: string,
+  minQuantity: number
+): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  const result = await setDisplayItemMinQuantity(user, displayId, productId, minQuantity);
+  if (!result.ok) return { error: result.error };
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name,
+    action: "display.min_quantity",
+    entity: "display",
+    entityId: displayId,
+    description: result.description,
+  });
+  revalidateDisplays(displayId);
+  return { success: "Mínimo salvo." };
 }
 
 export async function updateDisplayItemPriceAction(
@@ -312,13 +441,16 @@ export async function settleDisplayAction(
 
 export async function receiveSettlementAction(
   settlementId: string,
-  input: { paymentMethod: string }
+  input: { paymentMethod: string; amount?: number | string; notes?: string }
 ): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
-  const parsed = settlementPaymentSchema.safeParse(input);
-  if (!parsed.success) return { error: "Escolha a forma de pagamento." };
-  const result = await receiveSettlement(user, settlementId, parsed.data.paymentMethod);
+  const parsed = settlementPaymentSchema.safeParse({ ...input, amount: input.amount === "" ? undefined : input.amount });
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Escolha a forma de pagamento." };
+  const result = await receiveSettlement(user, settlementId, parsed.data.paymentMethod, {
+    amount: parsed.data.amount,
+    notes: parsed.data.notes || null,
+  });
   if (!result.ok) return { error: result.error };
   await recordAudit({
     tenantId: user.tenantId,
@@ -332,7 +464,8 @@ export async function receiveSettlementAction(
   revalidateDisplays();
   revalidatePath("/expositores/[id]", "page");
   revalidatePath("/caixa");
-  return { success: "Recebimento registrado." };
+  revalidatePath("/expositores/revendedores/[id]", "page");
+  return { success: result.data.settled ? "Acerto quitado." : "Parcela registrada." };
 }
 
 // ---------------------------------------------------------------- Tabelas de preço
@@ -445,4 +578,38 @@ export async function setRestockStatusAction(
   revalidateDisplays();
   revalidatePath("/expositores/pedidos");
   return { success: status === "DONE" ? "Pedido marcado como atendido." : "Pedido cancelado." };
+}
+
+// ---------------------------------------------------------------- Controle financeiro
+
+/** Limite, prazo e bloqueios do revendedor — só o Admin muda (auditado). */
+export async function updateResellerFinanceAction(resellerId: string, input: ResellerFinanceInput): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user || user.role !== "ADMIN") return { error: "Só o Admin muda limite, prazo e bloqueios." };
+  const parsed = resellerFinanceSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  const before = await prisma.reseller.findFirst({
+    where: { id: resellerId, tenantId: user.tenantId },
+    select: { name: true, creditLimit: true, paymentTermDays: true, blockRestockWhenOverdue: true, blockRestockWhenOverLimit: true },
+  });
+  if (!before) return { error: "Revendedor não encontrado." };
+  await prisma.reseller.update({ where: { id: resellerId }, data: parsed.data });
+  const money = (v: unknown) => (v === null || v === undefined ? "sem limite" : formatBRL(Number(v)));
+  const yes = (v: boolean) => (v ? "sim" : "não");
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name,
+    action: "reseller.finance",
+    entity: "reseller",
+    entityId: resellerId,
+    description:
+      `${before.name}: limite ${money(before.creditLimit)} → ${money(parsed.data.creditLimit)}; ` +
+      `prazo ${before.paymentTermDays} → ${parsed.data.paymentTermDays} dias; ` +
+      `bloquear se vencido ${yes(before.blockRestockWhenOverdue)} → ${yes(parsed.data.blockRestockWhenOverdue)}; ` +
+      `bloquear se passar do limite ${yes(before.blockRestockWhenOverLimit)} → ${yes(parsed.data.blockRestockWhenOverLimit)}.`,
+  });
+  revalidateDisplays();
+  revalidatePath("/expositores/revendedores/[id]", "page");
+  return { success: "Configuração financeira salva." };
 }

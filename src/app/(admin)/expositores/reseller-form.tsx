@@ -93,15 +93,30 @@ export function ResellerForm({
           <Input id="email" type="email" {...register("email")} />
           <FieldError message={errors.email?.message} />
         </div>
+      </div>
+
+      <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-6">
+        <div className="sm:col-span-3">
+          <Label htmlFor="addressStreet">Endereço comercial (rua)</Label>
+          <Input id="addressStreet" placeholder="Ex.: Rua das Flores" {...register("addressStreet")} />
+        </div>
         <div>
-          <Label htmlFor="addressStreet">Endereço</Label>
-          <Input id="addressStreet" {...register("addressStreet")} />
+          <Label htmlFor="addressNumber">Número</Label>
+          <Input id="addressNumber" {...register("addressNumber")} />
         </div>
         <div>
           <Label htmlFor="addressCity">Cidade</Label>
           <Input id="addressCity" {...register("addressCity")} />
         </div>
+        <div>
+          <Label htmlFor="addressState">UF</Label>
+          <Input id="addressState" maxLength={2} placeholder="SP" {...register("addressState")} />
+          <FieldError message={errors.addressState?.message} />
+        </div>
       </div>
+      <p className="-mt-2 mb-4 text-xs text-text-muted">
+        Só o endereço comercial do ponto é usado para colocá-lo no mapa da rede (OpenStreetMap).
+      </p>
 
       <p className="mb-4 max-w-xl text-xs text-text-muted">
         O ganho do revendedor é a diferença entre o preço de venda e o repasse à loja de cada produto — os dois

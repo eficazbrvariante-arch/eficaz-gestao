@@ -75,6 +75,13 @@ export const productSchema = z.object({
     .union([z.literal(""), z.coerce.number().min(0)])
     .optional()
     .transform((v) => (v === "" || v === undefined ? undefined : v)),
+  /// Preço de expositor: quanto o revendedor paga à loja por unidade (repasse
+  /// da tabela padrão, `ResellerDefaultPrice.transferPrice`). Em branco = sem
+  /// preço definido. Só gravado por quem gerencia expositores.
+  displayTransferPrice: z
+    .union([z.literal(""), z.coerce.number().min(0, "O preço de expositor não pode ser negativo")])
+    .optional()
+    .transform((v) => (v === "" || v === undefined ? undefined : v)),
   /// Início agendado da oferta relâmpago (datetime-local, opcional). Só faz sentido junto de `promoPrice`.
   promoStartedAt: z
     .union([z.literal(""), z.coerce.date()])

@@ -33,6 +33,7 @@ export function ProductForm({
   canManageCommission,
   canEditCommission,
   showCostField,
+  showDisplayPriceField = false,
 }: {
   productId?: string;
   defaultValues?: Partial<ProductFormValues>;
@@ -49,6 +50,8 @@ export function ProductForm({
    * navegador de quem não pode vê-lo.
    */
   showCostField: boolean;
+  /** "Preço de expositor" — só quem gerencia expositores (ver `canManageDisplays`). */
+  showDisplayPriceField?: boolean;
 }) {
   const [serverError, setServerError] = useState<string>();
   const [isPending, startTransition] = useTransition();
@@ -230,7 +233,7 @@ export function ProductForm({
           <Textarea id="description" rows={3} {...register("description")} />
         </div>
 
-        <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {showCostField && (
             <div>
               <Label htmlFor="costPrice">Preço de custo (R$)</Label>
@@ -248,6 +251,19 @@ export function ProductForm({
             <Input id="promoPrice" type="number" step="0.01" {...register("promoPrice")} />
             <FieldError message={errors.promoPrice?.message} />
           </div>
+          {showDisplayPriceField && (
+            <div>
+              <Label htmlFor="displayTransferPrice">Preço de expositor (R$)</Label>
+              <Input
+                id="displayTransferPrice"
+                type="number"
+                step="0.01"
+                {...register("displayTransferPrice")}
+              />
+              <p className="mt-1 text-xs text-slate-500">Quanto o representante paga por unidade.</p>
+              <FieldError message={errors.displayTransferPrice?.message} />
+            </div>
+          )}
         </div>
 
         {canManageCommission && (

@@ -10,14 +10,19 @@ import { FormBanner } from "@/components/ui/form-banner";
 import type { PortalCatalogItem } from "@/modules/reseller-portal/portal-service";
 import { createRestockRequestAction } from "../../../actions";
 
+export type PortalRestockSuggestion = { productId: string; name: string; suggested: number; reason: string };
+
 export function CatalogCart({
   catalog,
   displays,
   defaultDisplayId,
+  suggestions = {},
 }: {
   catalog: PortalCatalogItem[];
   displays: { id: string; code: string }[];
   defaultDisplayId: string;
+  /** Reposição sugerida por expositor (giro + mínimo); só entra no pedido se o representante adicionar. */
+  suggestions?: Record<string, PortalRestockSuggestion[]>;
 }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
@@ -34,6 +39,17 @@ export function CatalogCart({
   const byId = useMemo(() => new Map(catalog.map((p) => [p.id, p])), [catalog]);
   const lines = Object.entries(cart).filter(([, qty]) => qty > 0);
   const total = lines.reduce((acc, [id, qty]) => acc + qty * (byId.get(id)?.price ?? 0), 0);
+
+  const displaySuggestions = (suggestions[displayId] ?? []).filter((s) => s.suggested > 0 && byId.has(s.productId));
+
+  function addSuggestions() {
+    setFeedback({});
+    setCart((c) => {
+      const next = { ...c };
+      for (const s of displaySuggestions) next[s.productId] = Math.max(next[s.productId] ?? 0, s.suggested);
+      return next;
+    });
+  }
 
   function setQty(id: string, qty: number) {
     setCart((c) => ({ ...c, [id]: Math.max(0, Math.min(999, qty)) }));
@@ -59,6 +75,33 @@ export function CatalogCart({
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
       <div className="lg:col-span-2">
+        {displaySuggestions.length > 0 && (
+          <div className="mb-4 rounded-2xl border border-sky-200 bg-sky-50 p-4">
+            <p className="mb-1 text-sm font-semibold text-sky-900">
+              Sugeridos para {displays.find((d) => d.id === displayId)?.code ?? "o expositor"}
+            </p>
+            <p className="mb-2 text-xs text-sky-800">
+              Pelo que vendeu nos últimos 30 dias e pelo mínimo combinado. Confira antes de enviar.
+            </p>
+            <ul className="mb-3 space-y-1 text-sm">
+              {displaySuggestions.map((s) => (
+                <li key={s.productId} className="flex justify-between gap-2">
+                  <span className="text-slate-800">
+                    {s.suggested}x {s.name}
+                    {s.reason && <span className="block text-xs text-slate-500">{s.reason}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              onClick={addSuggestions}
+              className="rounded-md bg-sky-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-sky-800"
+            >
+              Adicionar sugeridos ao pedido
+            </button>
+          </div>
+        )}
         <Input
           placeholder="Buscar produto..."
           value={query}

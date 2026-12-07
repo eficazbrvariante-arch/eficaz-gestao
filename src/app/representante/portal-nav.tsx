@@ -11,6 +11,7 @@ import {
   Package,
   Receipt,
   ShoppingCart,
+  Users,
   Wallet,
 } from "lucide-react";
 import { lockAdminAction, resellerLogoutAction } from "./actions";
@@ -19,6 +20,7 @@ const ITEMS = [
   { href: "/representante", label: "Vender", long: "Vender (PDV)", icon: ShoppingCart, admin: false },
   { href: "/representante/admin", label: "Painel", long: "Meu painel", icon: House, admin: true },
   { href: "/representante/admin/vendas", label: "Vendas", long: "Histórico de vendas", icon: Receipt, admin: true },
+  { href: "/representante/admin/clientes", label: "Clientes", long: "Clientes", icon: Users, admin: true },
   { href: "/representante/admin/fechamento", label: "Caixa", long: "Fechamento de caixa", icon: Wallet, admin: true },
   { href: "/representante/admin/reposicao", label: "Reposição", long: "Reposição", icon: Package, admin: true },
   { href: "/representante/admin/acertos", label: "Acertos", long: "Acertos", icon: Handshake, admin: true },

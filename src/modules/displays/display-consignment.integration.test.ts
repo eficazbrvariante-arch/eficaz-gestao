@@ -96,7 +96,7 @@ describe("Expositores em consignação", () => {
     expect((await returnFromDisplay(actor, displayId, { productId: fone, quantity: 99 })).ok).toBe(false);
   });
 
-  it("3) acerto sem PDV: o que faltou na contagem entra sem registro, cobrado pelo repasse", async () => {
+  it("3) acerto sem PDV: o que faltou na contagem entra sem registro, cobrado pelo preço de venda", async () => {
     // Expositor tem 5 fones e 3 cabos. Contei 2 fones; cabos não informados (não mexeu).
     const result = await settleDisplay(actor, displayId, { counts: [{ productId: fone, remaining: 2 }] });
     expect(result.ok).toBe(true);
@@ -106,8 +106,9 @@ describe("Expositores em consignação", () => {
     expect(s.itemsSold).toBe(3);
     expect(s.unregisteredItems).toBe(3);
     expect(Number(s.grossAmount)).toBeCloseTo(59.7, 2);
-    expect(Number(s.commissionAmount)).toBeCloseTo(23.7, 2); // ganho do revendedor: 3 × (19,90 − 12)
-    expect(Number(s.netAmount)).toBeCloseTo(36, 2); // repasse: 3 × 12
+    // Venda não registrada é cobrada pelo preço de venda: o revendedor não ganha nessas unidades.
+    expect(Number(s.commissionAmount)).toBeCloseTo(0, 2);
+    expect(Number(s.netAmount)).toBeCloseTo(59.7, 2); // 3 × 19,90
     expect(s.paidAt).toBeNull();
 
     const item = await prisma.displayItem.findFirstOrThrow({ where: { displayId, productId: fone } });
@@ -130,7 +131,7 @@ describe("Expositores em consignação", () => {
     const before = await getCashSummary(tenantId, registerId);
     expect((await receiveSettlement(actor, pending.id, "CASH")).ok).toBe(true);
     const after = await getCashSummary(tenantId, registerId);
-    expect(after.expectedInDrawer).toBeCloseTo(before.expectedInDrawer + 36, 2);
+    expect(after.expectedInDrawer).toBeCloseTo(before.expectedInDrawer + 59.7, 2);
 
     expect((await receiveSettlement(actor, pending.id, "PIX")).ok).toBe(false);
     const { totals } = await getDisplaysOverview(tenantId);
@@ -242,14 +243,17 @@ describe("Expositores em consignação", () => {
       resellerTransfer: 10,
     });
 
+    // Extravio cobrado do revendedor usa o repasse — o novo (R$ 10) já vale.
     const result = await settleDisplay(actor, displayId, {
       counts: [{ productId: fone, remaining: before.quantity - 1 }],
+      occurrences: [{ productId: fone, type: "LOST", quantity: 1, chargeReseller: true, reason: "sumiu do ponto" }],
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const s = await prisma.displaySettlement.findUniqueOrThrow({ where: { id: result.data.settlementId } });
-    expect(Number(s.grossAmount)).toBeCloseTo(21.5, 2);
+    expect(Number(s.grossAmount)).toBeCloseTo(0, 2);
     expect(Number(s.netAmount)).toBeCloseTo(10, 2);
-    expect(Number(s.commissionAmount)).toBeCloseTo(11.5, 2);
+    expect(Number(s.lossesCharged)).toBeCloseTo(10, 2);
+    expect(Number(s.commissionAmount)).toBeCloseTo(0, 2);
   });
 });

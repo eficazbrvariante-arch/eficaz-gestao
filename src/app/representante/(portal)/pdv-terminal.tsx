@@ -2,12 +2,14 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Banknote, CreditCard, Minus, Plus, QrCode, Search, ShoppingCart, Trash2, Wallet } from "lucide-react";
+import { Banknote, CreditCard, Gift, Minus, Plus, QrCode, Search, ShoppingCart, Tag, Trash2, Wallet } from "lucide-react";
 import { formatBRL } from "@/lib/format";
 import { BarcodeScannerField } from "@/components/ui/barcode-scanner-field";
 import type { PdvProduct, ResellerReceipt } from "@/modules/reseller-portal/pdv-service";
+import { applyDiscounts, parseMoneyInput, type DiscountInput } from "@/modules/displays/transfer";
 import { createResellerSaleAction } from "../actions";
 import { SaleReceipt } from "./sale-receipt";
+import { CustomerPicker, type PickedCustomer } from "./customer-picker";
 
 type Method = "PIX" | "CASH" | "DEBIT" | "CREDIT";
 
@@ -22,6 +24,22 @@ function newRequestId() {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+/** Desconto como digitado na tela (texto), antes de virar número. */
+type DiscountDraft = { type: DiscountInput["type"]; raw: string };
+
+function toDiscount(draft: DiscountDraft | undefined): DiscountInput | null {
+  if (!draft) return null;
+  const value = parseMoneyInput(draft.raw);
+  if (value === null || value <= 0) return null;
+  return { type: draft.type, value: draft.type === "PERCENT" ? Math.min(value, 100) : value };
+}
+
+function withoutKey<T>(record: Record<string, T>, key: string) {
+  const next = { ...record };
+  delete next[key];
+  return next;
 }
 
 const normalize = (text: string) =>
@@ -47,6 +65,12 @@ export function PdvTerminal({
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [receipt, setReceipt] = useState<ResellerReceipt | null>(null);
+  const [lineDiscounts, setLineDiscounts] = useState<Record<string, DiscountDraft>>({});
+  const [editingDiscount, setEditingDiscount] = useState<string | null>(null);
+  const [saleDiscount, setSaleDiscount] = useState<DiscountDraft | null>(null);
+  const [pinStep, setPinStep] = useState<{ loss: number } | null>(null);
+  const [pin, setPin] = useState("");
+  const [customer, setCustomer] = useState<PickedCustomer | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const available = useMemo(() => products.filter((p) => p.displayId === displayId), [products, displayId]);
@@ -63,7 +87,19 @@ export function PdvTerminal({
     .filter(([id, qty]) => qty > 0 && byId.has(id))
     .map(([id, qty]) => ({ product: byId.get(id)!, quantity: qty }));
   const units = lines.reduce((acc, l) => acc + l.quantity, 0);
-  const total = Math.round(lines.reduce((acc, l) => acc + l.quantity * l.product.price, 0) * 100) / 100;
+  // Prévia na tela; o servidor recalcula tudo (e confere o repasse, que a tela não conhece).
+  const priced = applyDiscounts(
+    lines.map((l) => ({
+      productId: l.product.productId,
+      quantity: l.quantity,
+      listPrice: l.product.price,
+      transferPrice: 0,
+      discount: toDiscount(lineDiscounts[l.product.productId]),
+    })),
+    toDiscount(saleDiscount ?? undefined)
+  );
+  const pricedById = new Map(priced.lines.map((l) => [l.productId, l]));
+  const total = priced.total;
 
   function setQty(productId: string, quantity: number) {
     const product = byId.get(productId);
@@ -74,7 +110,17 @@ export function PdvTerminal({
     } else {
       setNotice(undefined);
     }
+    setPinStep(null);
     setCart((c) => ({ ...c, [productId]: Math.max(0, quantity) }));
+    if (quantity <= 0) {
+      setLineDiscounts((cur) => withoutKey(cur, productId));
+      if (editingDiscount === productId) setEditingDiscount(null);
+    }
+  }
+
+  function setLineDiscount(productId: string, draft: DiscountDraft | null) {
+    setPinStep(null);
+    setLineDiscounts((cur) => (draft ? { ...cur, [productId]: draft } : withoutKey(cur, productId)));
   }
 
   function add(product: PdvProduct) {
@@ -104,9 +150,18 @@ export function PdvTerminal({
     setDisplayId(id);
     setCart({});
     setMethod(null);
+    clearDiscounts();
   }
 
-  function finish() {
+  function clearDiscounts() {
+    setLineDiscounts({});
+    setEditingDiscount(null);
+    setSaleDiscount(null);
+    setPinStep(null);
+    setPin("");
+  }
+
+  function finish(withPin?: string) {
     if (!method || lines.length === 0) return;
     setError(undefined);
     startTransition(async () => {
@@ -114,14 +169,30 @@ export function PdvTerminal({
         displayId,
         clientRequestId: requestId,
         paymentMethod: method,
-        items: lines.map((l) => ({ productId: l.product.productId, quantity: l.quantity })),
+        items: lines.map((l) => ({
+          productId: l.product.productId,
+          quantity: l.quantity,
+          discount: toDiscount(lineDiscounts[l.product.productId]),
+        })),
+        saleDiscount: toDiscount(saleDiscount ?? undefined),
+        pin: withPin,
+        customerId: customer?.id ?? null,
       });
       if (result.error || !result.receipt) {
         // Mantém o mesmo `requestId`: tentar de novo nunca grava duas vendas.
         setError(result.error ?? "Não foi possível registrar a venda.");
+        if (result.pinRequired) {
+          // Abaixo do repasse (ou brinde): o servidor informa o prejuízo e pede o PIN.
+          setPinStep((cur) => ({ loss: result.loss ?? cur?.loss ?? 0 }));
+          setPin("");
+        } else {
+          setPinStep(null);
+        }
         router.refresh();
         return;
       }
+      setPinStep(null);
+      setPin("");
       setReceipt(result.receipt);
       router.refresh();
     });
@@ -131,6 +202,8 @@ export function PdvTerminal({
     setReceipt(null);
     setCart({});
     setMethod(null);
+    clearDiscounts();
+    setCustomer(null);
     setError(undefined);
     setNotice(undefined);
     setRequestId(newRequestId());
@@ -250,11 +323,22 @@ export function PdvTerminal({
           <p className="mb-4 text-sm text-neutral-500">Toque num produto ou leia o código para adicionar.</p>
         ) : (
           <ul className="mb-4 divide-y divide-neutral-100">
-            {lines.map(({ product, quantity }) => (
+            {lines.map(({ product, quantity }) => {
+              const line = pricedById.get(product.productId);
+              const draft = lineDiscounts[product.productId];
+              const lineCut = line ? line.discountAmount : 0;
+              return (
               <li key={product.productId} className="py-2">
                 <div className="flex justify-between gap-2">
                   <span className="text-sm font-medium text-neutral-900">{product.name}</span>
-                  <span className="text-sm font-semibold text-neutral-900">{formatBRL(quantity * product.price)}</span>
+                  <span className="text-right text-sm font-semibold text-neutral-900">
+                    {lineCut > 0 && (
+                      <span className="block text-xs font-normal text-neutral-400 line-through">
+                        {formatBRL(quantity * product.price)}
+                      </span>
+                    )}
+                    {formatBRL(line?.total ?? quantity * product.price)}
+                  </span>
                 </div>
                 <div className="mt-1 flex items-center gap-2">
                   <button
@@ -285,15 +369,105 @@ export function PdvTerminal({
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingDiscount(editingDiscount === product.productId ? null : product.productId)}
+                    className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium ${
+                      draft ? "border-amber-400 bg-amber-50 text-amber-800" : "border-neutral-300 text-neutral-600"
+                    }`}
+                    aria-expanded={editingDiscount === product.productId}
+                  >
+                    <Tag className="h-3 w-3" />
+                    {draft && lineCut > 0
+                      ? `Desconto ${draft.type === "PERCENT" ? `${draft.raw}%` : formatBRL(lineCut)}`
+                      : "Desconto"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLineDiscount(product.productId, { type: "PERCENT", raw: "100" })}
+                    className="flex items-center gap-1 rounded-lg border border-neutral-300 px-2 py-1 text-xs font-medium text-neutral-600"
+                    title="Dar este item de brinde (R$ 0,00) — precisa do PIN do administrativo"
+                  >
+                    <Gift className="h-3 w-3" />
+                    Brinde
+                  </button>
+                  {draft && (
+                    <button
+                      type="button"
+                      onClick={() => setLineDiscount(product.productId, null)}
+                      className="text-xs text-neutral-500 underline"
+                    >
+                      tirar desconto
+                    </button>
+                  )}
+                </div>
+                {editingDiscount === product.productId && (
+                  <DiscountEditor
+                    label={`Desconto em ${product.name}`}
+                    value={draft ?? { type: "AMOUNT", raw: "" }}
+                    onChange={(next) => setLineDiscount(product.productId, next.raw.trim() ? next : null)}
+                  />
+                )}
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
 
-        <div className="mb-4 flex items-baseline justify-between border-t border-neutral-200 pt-3">
+        {lines.length > 0 && (
+          <div className="mb-3">
+            {saleDiscount ? (
+              <DiscountEditor
+                label="Desconto no total da venda"
+                value={saleDiscount}
+                onChange={(next) => {
+                  setPinStep(null);
+                  setSaleDiscount(next);
+                }}
+                onRemove={() => {
+                  setPinStep(null);
+                  setSaleDiscount(null);
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSaleDiscount({ type: "AMOUNT", raw: "" })}
+                className="flex items-center gap-1 text-sm font-medium text-green-700 hover:underline"
+              >
+                <Tag className="h-4 w-4" />
+                Dar desconto no total
+              </button>
+            )}
+          </div>
+        )}
+
+        {priced.discountTotal > 0 && (
+          <div className="mb-1 space-y-0.5 border-t border-neutral-200 pt-3 text-sm text-neutral-600">
+            <p className="flex justify-between">
+              <span>Subtotal</span>
+              <span>{formatBRL(priced.subtotal)}</span>
+            </p>
+            <p className="flex justify-between text-amber-700">
+              <span>Desconto</span>
+              <span>− {formatBRL(priced.discountTotal)}</span>
+            </p>
+          </div>
+        )}
+        <div
+          className={`mb-4 flex items-baseline justify-between pt-3 ${priced.discountTotal > 0 ? "" : "border-t border-neutral-200"}`}
+        >
           <span className="text-neutral-600">Total</span>
           <span className="text-3xl font-bold text-neutral-900">{formatBRL(total)}</span>
         </div>
+        {priced.discountTotal > 0 && (
+          <p className="-mt-3 mb-4 text-xs text-neutral-500">
+            O desconto sai do seu ganho — o repasse à Eficaz BR não muda.
+          </p>
+        )}
+
+        {lines.length > 0 && <CustomerPicker value={customer} onChange={setCustomer} />}
 
         <p className="mb-2 text-sm font-medium text-neutral-700">Forma de pagamento</p>
         <div className="mb-4 grid grid-cols-2 gap-2">
@@ -317,24 +491,121 @@ export function PdvTerminal({
           })}
         </div>
 
-        {error && (
+        {error && !pinStep && (
           <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
             {error}
           </p>
         )}
 
+        {pinStep && (
+          <div className="mb-3 rounded-xl border-2 border-red-200 bg-red-50 p-3" role="alert">
+            <p className="text-sm font-bold text-red-800">
+              Você assume um prejuízo de {formatBRL(pinStep.loss)} nesta venda.
+            </p>
+            <p className="mb-2 text-xs text-red-700">
+              O preço ficou abaixo do repasse{total === 0 ? " (brinde)" : ""}. O repasse à Eficaz BR continua o mesmo; a
+              diferença sai do seu ganho. Digite o PIN do administrativo para confirmar.
+            </p>
+            {error && !error.startsWith("Esta venda fica abaixo") && (
+              <p className="mb-2 text-xs font-semibold text-red-800">{error}</p>
+            )}
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              autoFocus
+              maxLength={6}
+              value={pin}
+              onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, ""))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && pin.length >= 4) finish(pin);
+              }}
+              aria-label="PIN do administrativo"
+              className="mb-2 w-full rounded-xl border border-red-300 bg-white px-3 py-2 text-center text-lg tracking-widest"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPinStep(null);
+                  setError(undefined);
+                }}
+                className="rounded-xl border-2 border-neutral-300 bg-white px-3 py-2 text-sm font-semibold text-neutral-700"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                onClick={() => finish(pin)}
+                disabled={isPending || pin.length < 4}
+                className="rounded-xl bg-red-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
+              >
+                {isPending ? "Conferindo..." : "Confirmar com PIN"}
+              </button>
+            </div>
+          </div>
+        )}
+
         <button
           type="button"
-          onClick={finish}
-          disabled={isPending || lines.length === 0 || !method}
+          onClick={() => finish()}
+          disabled={isPending || lines.length === 0 || !method || !!pinStep}
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-green-600 px-4 py-4 text-lg font-bold text-white shadow hover:bg-green-700 disabled:cursor-not-allowed disabled:bg-neutral-300"
         >
-          {isPending ? "Registrando..." : `Finalizar venda${total > 0 ? ` · ${formatBRL(total)}` : ""}`}
+          {isPending ? "Registrando..." : `Finalizar venda${lines.length > 0 ? ` · ${formatBRL(total)}` : ""}`}
         </button>
         {lines.length > 0 && !method && (
           <p className="mt-2 text-center text-xs text-neutral-500">Escolha a forma de pagamento.</p>
         )}
       </aside>
+    </div>
+  );
+}
+
+/** Campo de desconto: R$ ou %, valor digitado à mão. */
+function DiscountEditor({
+  label,
+  value,
+  onChange,
+  onRemove,
+}: {
+  label: string;
+  value: DiscountDraft;
+  onChange: (next: DiscountDraft) => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <div className="mt-2 rounded-xl bg-neutral-50 p-2">
+      <p className="mb-1 text-xs font-medium text-neutral-600">{label}</p>
+      <div className="flex items-center gap-2">
+        <div className="flex overflow-hidden rounded-lg border border-neutral-300 text-xs font-semibold">
+          {(["AMOUNT", "PERCENT"] as const).map((type) => (
+            <button
+              key={type}
+              type="button"
+              onClick={() => onChange({ ...value, type })}
+              className={value.type === type ? "bg-green-600 px-3 py-2 text-white" : "bg-white px-3 py-2 text-neutral-700"}
+              aria-pressed={value.type === type}
+            >
+              {type === "AMOUNT" ? "R$" : "%"}
+            </button>
+          ))}
+        </div>
+        <input
+          inputMode="decimal"
+          autoFocus
+          value={value.raw}
+          onChange={(e) => onChange({ ...value, raw: e.target.value })}
+          placeholder={value.type === "AMOUNT" ? "0,00" : "0"}
+          aria-label={label}
+          className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-base"
+        />
+        {onRemove && (
+          <button type="button" onClick={onRemove} className="text-xs text-neutral-500 underline">
+            tirar
+          </button>
+        )}
+      </div>
     </div>
   );
 }
