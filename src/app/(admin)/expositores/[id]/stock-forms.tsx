@@ -461,23 +461,51 @@ export function EditItemPriceButton({
   );
 }
 
-export function ReceiveSettlementForm({ settlementId }: { settlementId: string }) {
+/**
+ * Recebe um acerto pendente — inteiro ou em parcelas. Vazio = o que falta.
+ */
+export function ReceiveSettlementForm({
+  settlementId,
+  outstanding,
+}: {
+  settlementId: string;
+  /** Quanto falta receber (valor do acerto menos parcelas já pagas). */
+  outstanding?: number;
+}) {
   const router = useRouter();
   const [method, setMethod] = useState("PIX");
+  const [amount, setAmount] = useState("");
   const [error, setError] = useState<string>();
   const [isPending, startTransition] = useTransition();
 
   function submit() {
     setError(undefined);
+    const value = amount.trim() ? parseMoneyInput(amount) : undefined;
+    if (value === null) {
+      setError("Valor inválido.");
+      return;
+    }
     startTransition(async () => {
-      const result = await receiveSettlementAction(settlementId, { paymentMethod: method });
+      const result = await receiveSettlementAction(settlementId, { paymentMethod: method, amount: value });
       if (result.error) setError(result.error);
-      else router.refresh();
+      else {
+        setAmount("");
+        router.refresh();
+      }
     });
   }
 
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
+      <Input
+        inputMode="decimal"
+        value={amount}
+        onChange={(e) => setAmount(e.target.value)}
+        placeholder={outstanding !== undefined ? toText(outstanding) : "Valor"}
+        aria-label="Valor recebido (vazio = tudo)"
+        title="Vazio = recebe tudo o que falta. Digite um valor menor para receber em parcelas."
+        className="w-24 py-1 text-right"
+      />
       <Select value={method} onChange={(e) => setMethod(e.target.value)} className="w-28 py-1">
         {Object.entries(PAYMENT_LABELS).map(([value, label]) => (
           <option key={value} value={value}>

@@ -5,7 +5,13 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { settleDisplay } from "@/modules/displays/display-service";
+import {
+  getResellerFinancialPosition,
+  loadDisplay,
+  receiveSettlement,
+  settleDisplay,
+} from "@/modules/displays/display-service";
+import { createRestockRequest } from "./portal-service";
 import bcrypt from "bcryptjs";
 import { cancelResellerSale, createResellerSale, editResellerSale } from "./pdv-service";
 import {
@@ -480,5 +486,110 @@ describe("Etapa 4 — conferência e perdas", () => {
     const unregistered = movements.find((m) => m.type === "SOLD" && m.resellerSaleId === null)!;
     expect(Number(unregistered.transferPrice)).toBe(20);
     expect(Number(unregistered.commissionAmount)).toBe(0);
+  });
+});
+
+describe("Etapa 5 — controle financeiro", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const position = () => getResellerFinancialPosition(tenantId, otherResellerId);
+
+  it("posição financeira sem dupla contagem: venda sai da consignação e vira repasse em aberto", async () => {
+    const before = await position();
+    expect(before.consigned).toBe(50); // 5 cabos × repasse 10
+    expect(before.openTransfer).toBe(0);
+
+    const r = await createResellerSale(
+      tenantId,
+      otherResellerId,
+      sale([{ productId: cabo, quantity: 1 }], { displayId: otherDisplayId })
+    );
+    if (!r.ok) throw new Error(r.error);
+    const after = await position();
+    expect(after.consigned).toBe(40);
+    expect(after.openTransfer).toBe(10);
+    expect(after.exposure).toBe(before.exposure); // mesmo dinheiro, outro lugar
+  });
+
+  it("acerto ganha vencimento pelo prazo do revendedor e sai do repasse em aberto", async () => {
+    const before = await position();
+    const s = await settleDisplay(actor, otherDisplayId, { counts: [] });
+    if (!s.ok) throw new Error(s.error);
+    const settlement = await prisma.displaySettlement.findUniqueOrThrow({ where: { id: s.data.settlementId } });
+    const days = Math.round((settlement.dueDate!.getTime() - settlement.createdAt.getTime()) / DAY);
+    expect(days).toBe(7);
+    const after = await position();
+    expect(after.openTransfer).toBe(0);
+    expect(after.pendingSettlements).toBe(10);
+    expect(after.exposure).toBe(before.exposure);
+  });
+
+  it("pagamento em parcelas: quita só quando completa; não aceita passar do saldo", async () => {
+    const settlement = await prisma.displaySettlement.findFirstOrThrow({
+      where: { resellerId: otherResellerId, paidAt: null },
+    });
+    const first = await receiveSettlement(actor, settlement.id, "PIX", { amount: 4 });
+    if (!first.ok) throw new Error(first.error);
+    expect(first.data).toMatchObject({ settled: false, remaining: 6 });
+    expect((await position()).pendingSettlements).toBe(6);
+
+    const tooMuch = await receiveSettlement(actor, settlement.id, "PIX", { amount: 7 });
+    expect(tooMuch.ok).toBe(false);
+
+    const rest = await receiveSettlement(actor, settlement.id, "DEBIT");
+    if (!rest.ok) throw new Error(rest.error);
+    expect(rest.data.settled).toBe(true);
+    const paid = await prisma.displaySettlement.findUniqueOrThrow({
+      where: { id: settlement.id },
+      include: { payments: true },
+    });
+    expect(Number(paid.paidAmount)).toBe(10);
+    expect(paid.paidAt).not.toBeNull();
+    expect(paid.payments.map((p) => Number(p.amount)).sort()).toEqual([4, 6]);
+    expect((await position()).pendingSettlements).toBe(0);
+    expect((await receiveSettlement(actor, settlement.id, "PIX")).ok).toBe(false);
+  });
+
+  it("bloqueio por acerto vencido: portal recusa reposição; carga só com liberação do Admin", async () => {
+    const r = await createResellerSale(
+      tenantId,
+      otherResellerId,
+      sale([{ productId: cabo, quantity: 1 }], { displayId: otherDisplayId })
+    );
+    if (!r.ok) throw new Error(r.error);
+    const s = await settleDisplay(actor, otherDisplayId, { counts: [] });
+    if (!s.ok) throw new Error(s.error);
+    await prisma.displaySettlement.update({
+      where: { id: s.data.settlementId },
+      data: { dueDate: new Date(Date.now() - 2 * DAY) },
+    });
+
+    // Sem a opção ligada, nada bloqueia.
+    expect((await position()).restockBlockedReason).toBeNull();
+    await prisma.reseller.update({ where: { id: otherResellerId }, data: { blockRestockWhenOverdue: true } });
+    const p = await position();
+    expect(p.overdue).toBe(true);
+    expect(p.restockBlockedReason).toContain("vencido");
+
+    const request = await createRestockRequest(tenantId, otherResellerId, { items: [{ productId: cabo, quantity: 1 }] });
+    expect(request.ok).toBe(false);
+
+    const load = { productId: cabo, quantity: 1, unitPrice: 22, transferPrice: 10 };
+    expect((await loadDisplay(actor, otherDisplayId, load)).ok).toBe(false);
+    expect((await loadDisplay(actor, otherDisplayId, { ...load, overrideBlock: true })).ok).toBe(false);
+    const allowed = await loadDisplay(actor, otherDisplayId, { ...load, overrideBlock: true }, { canOverrideBlock: true });
+    if (!allowed.ok) throw new Error(allowed.error);
+    expect(allowed.data.overridden).toContain("vencido");
+  });
+
+  it("bloqueio por limite de crédito", async () => {
+    await prisma.reseller.update({
+      where: { id: otherResellerId },
+      data: { blockRestockWhenOverdue: false, blockRestockWhenOverLimit: true, creditLimit: 20 },
+    });
+    const p = await position();
+    expect(p.overLimit).toBe(true);
+    expect(p.restockBlockedReason).toContain("limite");
+    await prisma.reseller.update({ where: { id: otherResellerId }, data: { creditLimit: 100_000 } });
+    expect((await position()).restockBlockedReason).toBeNull();
   });
 });

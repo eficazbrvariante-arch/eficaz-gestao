@@ -29,6 +29,11 @@ import {
 } from "./stock-forms";
 import { LoadForm } from "./load-form";
 
+/** Acerto vencido (fora do render, para o componente continuar puro). */
+function isPastDue(date: Date) {
+  return date.getTime() < Date.now();
+}
+
 export default async function ExpositorPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const user = await requireUser();
@@ -306,7 +311,25 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                               {formatDate(s.paidAt)}
                             </Badge>
                           ) : (
-                            <ReceiveSettlementForm settlementId={s.id} />
+                            <>
+                              {Number(s.paidAmount) > 0 && (
+                                <span className="mb-1 block text-xs text-text-muted">
+                                  pago {formatBRL(Number(s.paidAmount))} de {formatBRL(Number(s.netAmount))}
+                                </span>
+                              )}
+                              {s.dueDate && (
+                                <span
+                                  className={`mb-1 block text-xs ${isPastDue(s.dueDate) ? "font-medium text-danger" : "text-text-muted"}`}
+                                >
+                                  {isPastDue(s.dueDate) ? "vencido em " : "vence em "}
+                                  {formatDate(s.dueDate)}
+                                </span>
+                              )}
+                              <ReceiveSettlementForm
+                                settlementId={s.id}
+                                outstanding={Math.round((Number(s.netAmount) - Number(s.paidAmount)) * 100) / 100}
+                              />
+                            </>
                           )}
                         </td>
                       </tr>
@@ -396,6 +419,7 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
               <LoadForm
                 displayId={display.id}
                 resellerName={display.reseller?.name ?? null}
+                canOverrideBlock={user.role === "ADMIN"}
                 products={products.map((p) => ({ ...p, costPrice: showCost ? p.costPrice : null }))}
               />
             </Card>

@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { computeFinancialPosition, dueDateFor, restockBlockReason, settlementOutstanding } from "./financial";
+
+const now = new Date("2026-12-07T15:00:00Z");
+const day = 24 * 60 * 60 * 1000;
+
+describe("settlementOutstanding", () => {
+  it("valor menos pagamentos; quitado = 0", () => {
+    expect(settlementOutstanding({ netAmount: 100, paidAmount: 30, paidAt: null })).toBe(70);
+    expect(settlementOutstanding({ netAmount: 100, paidAmount: 100, paidAt: now })).toBe(0);
+  });
+});
+
+describe("computeFinancialPosition", () => {
+  const settlements = [
+    { netAmount: 100, paidAmount: 40, dueDate: new Date(now.getTime() - 2 * day), paidAt: null }, // vencido: 60
+    { netAmount: 50, paidAmount: 0, dueDate: new Date(now.getTime() + 3 * day), paidAt: null }, // a vencer: 50
+    { netAmount: 80, paidAmount: 80, dueDate: new Date(now.getTime() - 9 * day), paidAt: now }, // quitado
+  ];
+
+  it("soma cada valor uma vez só", () => {
+    const p = computeFinancialPosition({ consigned: 300, openTransfer: 45, settlements, creditLimit: 500, now });
+    expect(p).toMatchObject({
+      consigned: 300,
+      openTransfer: 45,
+      pendingSettlements: 110,
+      overdueAmount: 60,
+      overdueCount: 1,
+      exposure: 455,
+      available: 45,
+      overLimit: false,
+      nearLimit: true,
+      overdue: true,
+    });
+    expect(p.nextDue?.getTime()).toBe(now.getTime() + 3 * day);
+  });
+
+  it("sem limite: nunca excede", () => {
+    const p = computeFinancialPosition({ consigned: 10_000, openTransfer: 0, settlements: [], creditLimit: null, now });
+    expect(p).toMatchObject({ overLimit: false, available: null, overdue: false });
+  });
+
+  it("limite excedido", () => {
+    expect(computeFinancialPosition({ consigned: 600, openTransfer: 0, settlements: [], creditLimit: 500, now }).overLimit).toBe(
+      true
+    );
+  });
+});
+
+describe("restockBlockReason", () => {
+  const position = { overdue: true, overdueAmount: 60, overLimit: true, exposure: 600, creditLimit: 500 };
+
+  it("só bloqueia o que estiver ligado no cadastro", () => {
+    expect(restockBlockReason(position, { blockRestockWhenOverdue: false, blockRestockWhenOverLimit: false })).toBeNull();
+    expect(restockBlockReason(position, { blockRestockWhenOverdue: true, blockRestockWhenOverLimit: false })).toContain(
+      "vencido"
+    );
+    expect(restockBlockReason(position, { blockRestockWhenOverdue: false, blockRestockWhenOverLimit: true })).toContain(
+      "limite"
+    );
+  });
+
+  it("em dia e dentro do limite: liberado", () => {
+    expect(
+      restockBlockReason(
+        { overdue: false, overdueAmount: 0, overLimit: false, exposure: 10, creditLimit: 500 },
+        { blockRestockWhenOverdue: true, blockRestockWhenOverLimit: true }
+      )
+    ).toBeNull();
+  });
+});
+
+describe("dueDateFor", () => {
+  it("data do acerto + prazo", () => {
+    expect(dueDateFor(now, 7).getTime()).toBe(now.getTime() + 7 * day);
+  });
+});

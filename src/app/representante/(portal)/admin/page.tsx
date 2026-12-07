@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Box, Coins, Handshake, Package, ShoppingCart, Store, TrendingUp } from "lucide-react";
 import { formatBRL } from "@/lib/format";
 import { getResellerAdminOverview } from "@/modules/reseller-portal/pdv-service";
+import { getResellerFinancialPosition } from "@/modules/displays/display-service";
 import { PortalCard, PortalPageTitle, PortalStat } from "../../portal-shell";
 import { adminGate } from "./admin-gate";
 
@@ -19,11 +20,37 @@ function ValueBox({ label, value, gain }: { label: string; value: string; gain?:
 export default async function RepresentanteAdminPage() {
   const { session, gate } = await adminGate();
   if (!session) return gate;
-  const data = await getResellerAdminOverview(session.tenantId, session.resellerId);
+  const [data, finance] = await Promise.all([
+    getResellerAdminOverview(session.tenantId, session.resellerId),
+    getResellerFinancialPosition(session.tenantId, session.resellerId),
+  ]);
 
   return (
     <div className="space-y-6">
       <PortalPageTitle title={`Olá, ${session.name}!`} description="Acompanhe suas vendas e seus ganhos." />
+
+      {(finance.overdue || finance.overLimit || finance.nearLimit) && (
+        <div
+          className={`rounded-xl border-2 p-4 text-sm ${finance.overdue || finance.overLimit ? "border-red-300 bg-red-50 text-red-800" : "border-amber-300 bg-amber-50 text-amber-900"}`}
+          role="alert"
+        >
+          {finance.overdue && <p className="font-semibold">Você tem acerto vencido: {formatBRL(finance.overdueAmount)}.</p>}
+          {finance.overLimit ? (
+            <p className="font-semibold">
+              Limite de crédito excedido: {formatBRL(finance.exposure)} de {formatBRL(finance.creditLimit ?? 0)}.
+            </p>
+          ) : (
+            finance.nearLimit && (
+              <p>
+                Perto do limite de crédito: {formatBRL(finance.exposure)} de {formatBRL(finance.creditLimit ?? 0)}.
+              </p>
+            )
+          )}
+          {finance.restockBlockedReason && (
+            <p className="mt-1">Pedidos de reposição estão bloqueados até regularizar. Fale com a Eficaz BR.</p>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <PortalStat icon={<Box className="h-6 w-6" />} label="Produtos no expositor" value={`${data.stock.units} unidades`} />

@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { normalizeUsername } from "@/lib/validations/customer-auth";
 import {
+  getResellerFinancialPosition,
   listPricedProducts,
   suggestedResellerPrice,
   suggestedTransferPrice,
@@ -224,6 +225,15 @@ export async function createRestockRequest(
   const items = input.items.filter((i) => Number.isInteger(i.quantity) && i.quantity > 0);
   if (items.length === 0) return { ok: false, error: "Escolha pelo menos um produto." } as const;
   if (items.length > 100) return { ok: false, error: "Pedido grande demais." } as const;
+
+  // Bloqueio configurado pela loja (acerto vencido / limite de crédito).
+  const position = await getResellerFinancialPosition(tenantId, resellerId);
+  if (position.restockBlockedReason) {
+    return {
+      ok: false,
+      error: `Pedido de reposição bloqueado: ${position.restockBlockedReason}. Fale com a Eficaz BR para regularizar.`,
+    } as const;
+  }
 
   if (input.displayId) {
     const display = await prisma.display.findFirst({

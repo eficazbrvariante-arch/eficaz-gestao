@@ -9,15 +9,18 @@ import {
   displaySchema,
   pinSchema,
   portalAccessSchema,
+  resellerFinanceSchema,
   resellerPriceSchema,
   resellerSchema,
   settlementPaymentSchema,
+  type ResellerFinanceInput,
   type DisplayInput,
   type DisplaySettlementInput,
   type PortalAccessInput,
   type ResellerInput,
 } from "@/lib/validations/display";
 import { recordAudit } from "@/modules/audit/audit-service";
+import { formatBRL } from "@/lib/format";
 import {
   loadDisplay,
   receiveSettlement,
@@ -225,11 +228,13 @@ export async function loadDisplayAction(
     unitPrice: number;
     transferPrice: number;
     saveAsResellerPrice?: boolean;
+    overrideBlock?: boolean;
   }
 ): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
-  const result = await loadDisplay(user, displayId, input);
+  // Só o Admin libera carga de revendedor bloqueado (inadimplência / limite) — fica na auditoria.
+  const result = await loadDisplay(user, displayId, input, { canOverrideBlock: user.role === "ADMIN" });
   if (!result.ok) return { error: result.error };
   await recordAudit({
     tenantId: user.tenantId,
@@ -312,13 +317,16 @@ export async function settleDisplayAction(
 
 export async function receiveSettlementAction(
   settlementId: string,
-  input: { paymentMethod: string }
+  input: { paymentMethod: string; amount?: number | string; notes?: string }
 ): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
-  const parsed = settlementPaymentSchema.safeParse(input);
-  if (!parsed.success) return { error: "Escolha a forma de pagamento." };
-  const result = await receiveSettlement(user, settlementId, parsed.data.paymentMethod);
+  const parsed = settlementPaymentSchema.safeParse({ ...input, amount: input.amount === "" ? undefined : input.amount });
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Escolha a forma de pagamento." };
+  const result = await receiveSettlement(user, settlementId, parsed.data.paymentMethod, {
+    amount: parsed.data.amount,
+    notes: parsed.data.notes || null,
+  });
   if (!result.ok) return { error: result.error };
   await recordAudit({
     tenantId: user.tenantId,
@@ -332,7 +340,8 @@ export async function receiveSettlementAction(
   revalidateDisplays();
   revalidatePath("/expositores/[id]", "page");
   revalidatePath("/caixa");
-  return { success: "Recebimento registrado." };
+  revalidatePath("/expositores/revendedores/[id]", "page");
+  return { success: result.data.settled ? "Acerto quitado." : "Parcela registrada." };
 }
 
 // ---------------------------------------------------------------- Tabelas de preço
@@ -445,4 +454,38 @@ export async function setRestockStatusAction(
   revalidateDisplays();
   revalidatePath("/expositores/pedidos");
   return { success: status === "DONE" ? "Pedido marcado como atendido." : "Pedido cancelado." };
+}
+
+// ---------------------------------------------------------------- Controle financeiro
+
+/** Limite, prazo e bloqueios do revendedor — só o Admin muda (auditado). */
+export async function updateResellerFinanceAction(resellerId: string, input: ResellerFinanceInput): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user || user.role !== "ADMIN") return { error: "Só o Admin muda limite, prazo e bloqueios." };
+  const parsed = resellerFinanceSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  const before = await prisma.reseller.findFirst({
+    where: { id: resellerId, tenantId: user.tenantId },
+    select: { name: true, creditLimit: true, paymentTermDays: true, blockRestockWhenOverdue: true, blockRestockWhenOverLimit: true },
+  });
+  if (!before) return { error: "Revendedor não encontrado." };
+  await prisma.reseller.update({ where: { id: resellerId }, data: parsed.data });
+  const money = (v: unknown) => (v === null || v === undefined ? "sem limite" : formatBRL(Number(v)));
+  const yes = (v: boolean) => (v ? "sim" : "não");
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name,
+    action: "reseller.finance",
+    entity: "reseller",
+    entityId: resellerId,
+    description:
+      `${before.name}: limite ${money(before.creditLimit)} → ${money(parsed.data.creditLimit)}; ` +
+      `prazo ${before.paymentTermDays} → ${parsed.data.paymentTermDays} dias; ` +
+      `bloquear se vencido ${yes(before.blockRestockWhenOverdue)} → ${yes(parsed.data.blockRestockWhenOverdue)}; ` +
+      `bloquear se passar do limite ${yes(before.blockRestockWhenOverLimit)} → ${yes(parsed.data.blockRestockWhenOverLimit)}.`,
+  });
+  revalidateDisplays();
+  revalidatePath("/expositores/revendedores/[id]", "page");
+  return { success: "Configuração financeira salva." };
 }

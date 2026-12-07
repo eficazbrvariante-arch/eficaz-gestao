@@ -7,7 +7,7 @@ import { StatCard } from "@/components/admin/stat-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
 import { CopyField } from "@/components/ui/copy-field";
-import { getDisplaysOverview } from "@/modules/displays/display-service";
+import { getDisplaysOverview, getFinancialAlerts } from "@/modules/displays/display-service";
 import { prisma } from "@/lib/prisma";
 import { NoDisplayPermission } from "./no-permission";
 import {
@@ -23,9 +23,10 @@ export default async function ExpositoresPage() {
   const user = await requireUser();
   if (!canManageDisplays(user.role)) return <NoDisplayPermission />;
 
-  const [{ displays, totals, resellerCounts }, openRequests] = await Promise.all([
+  const [{ displays, totals, resellerCounts }, openRequests, financialAlerts] = await Promise.all([
     getDisplaysOverview(user.tenantId),
     prisma.restockRequest.count({ where: { tenantId: user.tenantId, status: "OPEN" } }),
+    getFinancialAlerts(user.tenantId),
   ]);
 
   // Mesmo link do card "Portal do Representante" na página de cada expositor.
@@ -67,6 +68,29 @@ export default async function ExpositoresPage() {
           </>
         }
       />
+
+      {financialAlerts.length > 0 && (
+        <div className="mb-6 rounded-lg border border-danger/30 bg-danger/5 p-4">
+          <p className="mb-2 text-sm font-semibold text-foreground">Alertas financeiros</p>
+          <ul className="space-y-1 text-sm">
+            {financialAlerts.map((a) => (
+              <li key={a.id}>
+                <Link href={`/expositores/revendedores/${a.id}`} className="font-medium text-brand hover:underline">
+                  {a.name}
+                </Link>
+                <span className="text-text-secondary">
+                  {a.overdue ? ` · acerto vencido ${formatBRL(a.overdueAmount)}` : ""}
+                  {a.overLimit
+                    ? ` · limite excedido (${formatBRL(a.exposure)} de ${formatBRL(a.creditLimit ?? 0)})`
+                    : a.nearLimit
+                      ? ` · perto do limite (${formatBRL(a.exposure)} de ${formatBRL(a.creditLimit ?? 0)})`
+                      : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard

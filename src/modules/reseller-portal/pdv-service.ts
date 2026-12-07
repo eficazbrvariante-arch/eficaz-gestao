@@ -585,7 +585,7 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
       }),
       prisma.displaySettlement.aggregate({
         where: { tenantId, resellerId, paidAt: null },
-        _sum: { netAmount: true },
+        _sum: { netAmount: true, paidAmount: true },
       }),
       prisma.displaySettlement.findMany({
         where: { tenantId, resellerId },
@@ -624,6 +624,8 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
   });
 
   const stock = summarizeLines(displayRows.flatMap((d) => d.items));
+  // Acertos pendentes menos as parcelas já pagas.
+  const settledUnpaid = round2(Number(unpaidSettlements._sum.netAmount ?? 0) - Number(unpaidSettlements._sum.paidAmount ?? 0));
   const realizedTotal = Number(realized._sum.total ?? 0);
   const realizedTransfer = Number(realized._sum.transferTotal ?? 0);
   const monthTotal = Number(monthRealized._sum.total ?? 0);
@@ -643,8 +645,8 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
       unsettledTransfer: Number(unsettled._sum.transferTotal ?? 0),
       unsettledSales: unsettled._count,
       /** Acertos feitos pela loja e ainda não pagos. */
-      settledUnpaid: Number(unpaidSettlements._sum.netAmount ?? 0),
-      total: round2(Number(unsettled._sum.transferTotal ?? 0) + Number(unpaidSettlements._sum.netAmount ?? 0)),
+      settledUnpaid: settledUnpaid,
+      total: round2(Number(unsettled._sum.transferTotal ?? 0) + settledUnpaid),
     },
     settlements: settlements.map((s) => ({
       id: s.id,

@@ -8,7 +8,12 @@ import { formatBRL, formatDate, formatDateTime } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { listPricedProducts } from "@/modules/displays/display-service";
+import {
+  getResellerFinancialPosition,
+  listPricedProducts,
+  listSettlementPayments,
+} from "@/modules/displays/display-service";
+import { ResellerFinanceForm } from "../../finance-form";
 import { listRestockRequests } from "@/modules/reseller-portal/portal-service";
 import { PortalAccessForm } from "../../portal-access-form";
 import { RestockRequestList } from "../../restock-request-list";
@@ -43,6 +48,10 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
   const products = await listPricedProducts(user.tenantId, { resellerId: reseller.id });
   const customPrices = products.filter((p) => p.resellerPrice !== null || p.resellerTransfer !== null).length;
   const requests = await listRestockRequests(user.tenantId, { resellerId: reseller.id });
+  const [finance, payments] = await Promise.all([
+    getResellerFinancialPosition(user.tenantId, reseller.id),
+    listSettlementPayments(user.tenantId, reseller.id, 30),
+  ]);
 
   const headerList = await headers();
   const host = headerList.get("host") ?? "app.eficazbr.com.br";
@@ -52,7 +61,7 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
   const totalNet = reseller.settlements.reduce((acc, s) => acc + Number(s.netAmount), 0);
   const pending = reseller.settlements
     .filter((s) => !s.paidAt)
-    .reduce((acc, s) => acc + Number(s.netAmount), 0);
+    .reduce((acc, s) => acc + Number(s.netAmount) - Number(s.paidAmount), 0);
 
   return (
     <div>
@@ -86,6 +95,68 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
               notes: reseller.notes ?? "",
             }}
           />
+        </Card>
+
+        <Card className="xl:col-span-2">
+          <CardTitle>Financeiro</CardTitle>
+          {(finance.overdue || finance.overLimit) && (
+            <p className="mb-3 rounded-md bg-danger/10 px-3 py-2 text-sm text-danger">
+              {finance.overdue && `Acerto vencido: ${formatBRL(finance.overdueAmount)} (${finance.overdueCount}). `}
+              {finance.overLimit && `Limite excedido: ${formatBRL(finance.exposure)} de ${formatBRL(finance.creditLimit ?? 0)}. `}
+              {finance.restockBlockedReason ? "Reposição bloqueada." : ""}
+            </p>
+          )}
+          {!finance.overLimit && finance.nearLimit && (
+            <p className="mb-3 rounded-md bg-warning/10 px-3 py-2 text-sm text-warning">
+              Perto do limite: {formatBRL(finance.exposure)} de {formatBRL(finance.creditLimit ?? 0)}.
+            </p>
+          )}
+          <div className="mb-4 grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
+            {[
+              { label: "Mercadoria consignada (repasse)", value: finance.consigned },
+              { label: "Repasse em aberto (vendas sem acerto)", value: finance.openTransfer },
+              { label: "Acertos pendentes", value: finance.pendingSettlements },
+              { label: "Total com o revendedor", value: finance.exposure },
+            ].map((k) => (
+              <div key={k.label} className="rounded-md border border-border p-3">
+                <p className="text-xs text-text-muted">{k.label}</p>
+                <p className="text-lg font-semibold text-foreground">{formatBRL(k.value)}</p>
+              </div>
+            ))}
+          </div>
+          <p className="mb-4 text-xs text-text-muted">
+            Limite: {finance.creditLimit === null ? "sem limite" : `${formatBRL(finance.creditLimit)} · disponível ${formatBRL(finance.available ?? 0)}`}
+            {finance.nextDue ? ` · próximo vencimento ${formatDate(finance.nextDue)}` : ""}. Cada valor entra uma vez só: a
+            venda sai da mercadoria consignada na hora e o repasse em aberto vira acerto quando a loja acerta.
+          </p>
+          <ResellerFinanceForm
+            resellerId={reseller.id}
+            canEdit={user.role === "ADMIN"}
+            defaults={{
+              creditLimit: reseller.creditLimit !== null ? Number(reseller.creditLimit) : null,
+              paymentTermDays: reseller.paymentTermDays,
+              blockRestockWhenOverdue: reseller.blockRestockWhenOverdue,
+              blockRestockWhenOverLimit: reseller.blockRestockWhenOverLimit,
+            }}
+          />
+          <p className="mb-2 mt-5 text-sm font-medium text-foreground">Histórico de pagamentos</p>
+          {payments.length === 0 ? (
+            <p className="text-sm text-text-muted">Nenhum pagamento ainda.</p>
+          ) : (
+            <ul className="divide-y divide-border text-sm">
+              {payments.map((p) => (
+                <li key={p.id} className="flex flex-wrap justify-between gap-2 py-2">
+                  <span className="text-text-secondary">
+                    {formatDateTime(p.paidAt)} · {p.displayCode} (acerto de {formatDate(p.settlementDate)},{" "}
+                    {formatBRL(p.settlementAmount)}){p.userName ? ` · ${p.userName}` : ""}
+                  </span>
+                  <span className="font-medium text-foreground">
+                    {formatBRL(p.amount)} · {PAYMENT_LABELS[p.paymentMethod] ?? p.paymentMethod}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
 
         <div className="space-y-6">

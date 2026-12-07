@@ -10,6 +10,7 @@ import {
   type DisplaySettlementInput,
 } from "@/lib/validations/display";
 import { resolveTransferPrice, round2, summarizeLines } from "./transfer";
+import { computeFinancialPosition, dueDateFor, restockBlockReason, settlementOutstanding } from "./financial";
 import {
   allocateMissing,
   isLoss,
@@ -52,7 +53,15 @@ async function findDisplay(tx: Tx, tenantId: string, displayId: string) {
   const display = await tx.display.findFirst({
     where: { id: displayId, tenantId },
     include: {
-      reseller: { select: { id: true, name: true } },
+      reseller: {
+        select: {
+          id: true,
+          name: true,
+          paymentTermDays: true,
+          blockRestockWhenOverdue: true,
+          blockRestockWhenOverLimit: true,
+        },
+      },
     },
   });
   if (!display) throw new DisplayError("Expositor não encontrado.");
@@ -102,16 +111,37 @@ async function run<T>(fn: () => Promise<T>): Promise<ServiceResult<T>> {
 }
 
 /** Carga: sai do estoque da loja e entra no saldo do expositor. */
-export async function loadDisplay(actor: Actor, displayId: string, input: unknown) {
+export async function loadDisplay(
+  actor: Actor,
+  displayId: string,
+  input: unknown,
+  options: { canOverrideBlock?: boolean } = {}
+) {
   const parsed = displayLoadSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." } as const;
   }
-  const { productId, quantity, unitPrice, transferPrice, saveAsResellerPrice } = parsed.data;
+  const { productId, quantity, unitPrice, transferPrice, saveAsResellerPrice, overrideBlock } = parsed.data;
 
   return run(() =>
     prisma.$transaction(async (tx) => {
       const display = await findDisplay(tx, actor.tenantId, displayId);
+      // Bloqueio configurável (inadimplência / limite): só o Admin libera, confirmando.
+      let overridden: string | null = null;
+      if (display.reseller && (display.reseller.blockRestockWhenOverdue || display.reseller.blockRestockWhenOverLimit)) {
+        const position = await getResellerFinancialPosition(actor.tenantId, display.reseller.id, tx);
+        const reason = restockBlockReason(position, display.reseller);
+        if (reason) {
+          if (!overrideBlock || !options.canOverrideBlock) {
+            throw new DisplayError(
+              `Reposição bloqueada para ${display.reseller.name}: ${reason}. ${
+                options.canOverrideBlock ? "Confirme para liberar esta carga mesmo assim." : "Só o Admin pode liberar esta carga."
+              }`
+            );
+          }
+          overridden = reason;
+        }
+      }
       if (saveAsResellerPrice && !display.reseller) {
         throw new DisplayError("Este expositor não está em nenhum revendedor para guardar o preço.");
       }
@@ -180,7 +210,12 @@ export async function loadDisplay(actor: Actor, displayId: string, input: unknow
           userId: actor.id,
         },
       });
-      return { description: `${quantity}x ${product.name} → ${display.code}` };
+      return {
+        description: `${quantity}x ${product.name} → ${display.code}${
+          overridden ? ` (carga liberada pelo Admin apesar do bloqueio: ${overridden})` : ""
+        }`,
+        overridden,
+      };
     })
   );
 }
@@ -457,6 +492,7 @@ export async function settleDisplay(
       const unregisteredItems = occurrenceTotals.unregisteredUnits;
 
       const paid = !!paymentMethod || netAmount === 0;
+      const createdAt = new Date();
       const cashMovementId =
         paymentMethod === "CASH" && netAmount > 0
           ? await recordCashReceipt(
@@ -481,13 +517,30 @@ export async function settleDisplay(
           lossesCharged: occurrenceTotals.lossesCharged,
           lossesAbsorbed: occurrenceTotals.lossesAbsorbed,
           returnedItems: occurrenceTotals.returnedUnits,
+          dueDate: dueDateFor(createdAt, display.reseller?.paymentTermDays ?? 7),
+          paidAmount: paid ? netAmount : 0,
           paymentMethod: netAmount > 0 ? (paymentMethod as PaymentMethod | null) : null,
-          paidAt: paid ? new Date() : null,
+          paidAt: paid ? createdAt : null,
           cashMovementId,
+          createdAt,
           notes: parsed.data.notes || null,
           userId: actor.id,
         },
       });
+
+      if (paid && netAmount > 0 && paymentMethod) {
+        await tx.settlementPayment.create({
+          data: {
+            tenantId: actor.tenantId,
+            settlementId: settlement.id,
+            amount: netAmount,
+            paymentMethod: paymentMethod as PaymentMethod,
+            paidAt: createdAt,
+            cashMovementId,
+            userId: actor.id,
+          },
+        });
+      }
 
       if (pendingSales.length > 0) {
         // Condicional em `settlementId: null`: dois acertos ao mesmo tempo não pegam a mesma venda.
@@ -686,7 +739,8 @@ export async function getPendingPdvSales(tenantId: string, displayId: string) {
 export async function receiveSettlement(
   actor: Actor,
   settlementId: string,
-  paymentMethod: PaymentMethod
+  paymentMethod: PaymentMethod,
+  options: { amount?: number; notes?: string | null } = {}
 ) {
   return run(() =>
     prisma.$transaction(async (tx) => {
@@ -698,25 +752,54 @@ export async function receiveSettlement(
       if (settlement.paidAt) throw new DisplayError("Este acerto já foi recebido.");
 
       const netAmount = Number(settlement.netAmount);
+      const paidBefore = Number(settlement.paidAmount);
+      const outstanding = settlementOutstanding({ netAmount, paidAmount: paidBefore, paidAt: null });
+      const amount = round2(options.amount ?? outstanding);
+      if (!(amount > 0)) throw new DisplayError("Informe o valor recebido.");
+      if (amount > outstanding) {
+        throw new DisplayError(`O valor passa do que falta receber (${formatBRL(outstanding)}).`);
+      }
       const cashMovementId =
         paymentMethod === "CASH"
           ? await recordCashReceipt(
               tx,
               actor,
-              netAmount,
+              amount,
               `Acerto expositor ${settlement.display.code}${settlement.reseller ? ` — ${settlement.reseller.name}` : ""}`
             )
           : null;
 
-      // Condicional em `paidAt: null`: dois cliques não recebem duas vezes.
+      const paidAfter = round2(paidBefore + amount);
+      const settled = paidAfter >= netAmount;
+      // Condicional no valor pago lido: dois cliques não recebem duas vezes.
       const updated = await tx.displaySettlement.updateMany({
-        where: { id: settlement.id, paidAt: null },
-        data: { paidAt: new Date(), paymentMethod, cashMovementId },
+        where: { id: settlement.id, paidAt: null, paidAmount: settlement.paidAmount },
+        data: {
+          paidAmount: paidAfter,
+          ...(settled ? { paidAt: new Date(), paymentMethod } : {}),
+          // O suprimento do caixa fica em cada pagamento; no acerto só o da quitação, se em dinheiro.
+          ...(settled && cashMovementId ? { cashMovementId } : {}),
+        },
       });
-      if (updated.count === 0) throw new DisplayError("Este acerto já foi recebido.");
+      if (updated.count === 0) throw new DisplayError("Este acerto mudou agora há pouco. Atualize a tela.");
+      await tx.settlementPayment.create({
+        data: {
+          tenantId: actor.tenantId,
+          settlementId: settlement.id,
+          amount,
+          paymentMethod,
+          cashMovementId,
+          notes: options.notes || null,
+          userId: actor.id,
+        },
+      });
 
       return {
-        description: `${settlement.display.code}: ${formatBRL(netAmount)} recebido`,
+        settled,
+        remaining: round2(netAmount - paidAfter),
+        description: settled
+          ? `${settlement.display.code}: ${formatBRL(amount)} recebido — acerto quitado (${formatBRL(netAmount)})`
+          : `${settlement.display.code}: parcela de ${formatBRL(amount)} recebida — faltam ${formatBRL(round2(netAmount - paidAfter))}`,
       };
     })
   );
@@ -743,7 +826,7 @@ export async function getDisplaysOverview(tenantId: string) {
     }),
     prisma.displaySettlement.aggregate({
       where: { tenantId, paidAt: null },
-      _sum: { netAmount: true },
+      _sum: { netAmount: true, paidAmount: true },
       _count: true,
     }),
     prisma.displaySettlement.aggregate({
@@ -789,7 +872,8 @@ export async function getDisplaysOverview(tenantId: string) {
       retailValue: round2(rows.reduce((acc, r) => acc + r.retailValue, 0)),
       costValue: round2(rows.reduce((acc, r) => acc + r.costValue, 0)),
       units: rows.reduce((acc, r) => acc + r.units, 0),
-      pendingAmount: Number(pending._sum.netAmount ?? 0),
+      // Pendente = valor dos acertos em aberto menos as parcelas já pagas.
+      pendingAmount: round2(Number(pending._sum.netAmount ?? 0) - Number(pending._sum.paidAmount ?? 0)),
       pendingCount: pending._count,
       /** Repasse das vendas do PDV do portal que ainda não entraram em acerto. */
       unsettledPdvTransfer: Number(unsettledPdv._sum.transferTotal ?? 0),
@@ -966,4 +1050,110 @@ function describeOccurrences(
         }`
     );
   return parts.length > 0 ? `. Ocorrências: ${parts.join("; ")}` : "";
+}
+
+// ---------------------------------------------------------------- Controle financeiro
+
+/**
+ * Posição financeira do revendedor (ver `financial.ts`): mercadoria
+ * consignada pelo repasse, repasse em aberto, acertos pendentes/vencidos e
+ * limite. Fonte única para cadastro, alertas, portal e bloqueio.
+ */
+export async function getResellerFinancialPosition(
+  tenantId: string,
+  resellerId: string,
+  client: Tx | typeof prisma = prisma,
+  now = new Date()
+) {
+  const [reseller, items, open, settlements] = await Promise.all([
+    client.reseller.findFirst({
+      where: { id: resellerId, tenantId },
+      select: { creditLimit: true, blockRestockWhenOverdue: true, blockRestockWhenOverLimit: true },
+    }),
+    client.displayItem.findMany({
+      where: { tenantId, quantity: { gt: 0 }, display: { resellerId, status: { not: "RETIRED" } } },
+      select: { productId: true, quantity: true, unitPrice: true, transferPrice: true },
+    }),
+    client.resellerSale.aggregate({
+      where: { tenantId, resellerId, status: "COMPLETED", settlementId: null },
+      _sum: { transferTotal: true },
+    }),
+    client.displaySettlement.findMany({
+      where: { tenantId, resellerId, paidAt: null },
+      select: { netAmount: true, paidAmount: true, dueDate: true, paidAt: true },
+    }),
+  ]);
+  const transfers = await resolveItemTransfers(client, tenantId, resellerId, items);
+  const consigned = items.reduce(
+    (acc, i) => acc + i.quantity * (transfers.get(i.productId) ?? Number(i.unitPrice)),
+    0
+  );
+  const position = computeFinancialPosition({
+    consigned,
+    openTransfer: Number(open._sum.transferTotal ?? 0),
+    settlements: settlements.map((s) => ({
+      netAmount: Number(s.netAmount),
+      paidAmount: Number(s.paidAmount),
+      dueDate: s.dueDate,
+      paidAt: s.paidAt,
+    })),
+    creditLimit: reseller?.creditLimit != null ? Number(reseller.creditLimit) : null,
+    now,
+  });
+  return {
+    ...position,
+    restockBlockedReason: reseller ? restockBlockReason(position, reseller) : null,
+  };
+}
+
+/** Pagamentos (parcelas) dos acertos de um revendedor, mais recentes primeiro. */
+export async function listSettlementPayments(tenantId: string, resellerId: string, take = 50) {
+  const payments = await prisma.settlementPayment.findMany({
+    where: { tenantId, settlement: { resellerId } },
+    orderBy: { paidAt: "desc" },
+    take,
+    include: {
+      settlement: { select: { id: true, createdAt: true, netAmount: true, display: { select: { code: true } } } },
+      user: { select: { name: true } },
+    },
+  });
+  return payments.map((p) => ({
+    id: p.id,
+    amount: Number(p.amount),
+    paymentMethod: p.paymentMethod,
+    paidAt: p.paidAt,
+    notes: p.notes,
+    userName: p.user?.name ?? null,
+    settlementId: p.settlement.id,
+    settlementDate: p.settlement.createdAt,
+    settlementAmount: Number(p.settlement.netAmount),
+    displayCode: p.settlement.display.code,
+  }));
+}
+
+/** Alertas da rede: revendedores com acerto vencido ou limite estourado/perto. */
+export async function getFinancialAlerts(tenantId: string) {
+  const resellers = await prisma.reseller.findMany({
+    where: {
+      tenantId,
+      OR: [{ creditLimit: { not: null } }, { settlements: { some: { paidAt: null } } }],
+    },
+    select: { id: true, name: true },
+  });
+  const now = new Date();
+  const rows = await Promise.all(
+    resellers.map(async (r) => ({ ...r, position: await getResellerFinancialPosition(tenantId, r.id, prisma, now) }))
+  );
+  return rows
+    .filter((r) => r.position.overdue || r.position.overLimit || r.position.nearLimit)
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      overdue: r.position.overdue,
+      overdueAmount: r.position.overdueAmount,
+      overLimit: r.position.overLimit,
+      nearLimit: r.position.nearLimit,
+      exposure: r.position.exposure,
+      creditLimit: r.position.creditLimit,
+    }));
 }

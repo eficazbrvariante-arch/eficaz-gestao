@@ -120,11 +120,14 @@ export function LoadForm({
   displayId,
   products,
   resellerName,
+  canOverrideBlock = false,
 }: {
   displayId: string;
   products: LoadableProduct[];
   /** Nulo quando o expositor ainda não está em nenhum ponto. */
   resellerName: string | null;
+  /** Admin pode liberar a carga de revendedor bloqueado (inadimplência/limite), confirmando. */
+  canOverrideBlock?: boolean;
 }) {
   const router = useRouter();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -220,8 +223,10 @@ export function LoadForm({
       const failed: LoadLine[] = [];
       const errors: string[] = [];
       let sent = 0;
+      // null = ainda não perguntou; a confirmação vale para a carga inteira.
+      let override: boolean | null = null;
       for (const c of checked) {
-        const result = await loadDisplayAction(displayId, {
+        const payload = {
           productId: c.line.product.id,
           quantity: c.quantity,
           unitPrice: c.price!,
@@ -230,7 +235,14 @@ export function LoadForm({
             !!resellerName &&
             saveAsResellerPrice &&
             (c.price !== c.line.product.resellerPrice || c.transfer !== c.line.product.resellerTransfer),
-        });
+        };
+        let result = await loadDisplayAction(displayId, { ...payload, overrideBlock: override === true });
+        if (result.error?.startsWith("Reposição bloqueada") && canOverrideBlock && override === null) {
+          override = window.confirm(`${result.error}
+
+Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
+          if (override) result = await loadDisplayAction(displayId, { ...payload, overrideBlock: true });
+        }
         if (result.error) {
           failed.push(c.line);
           errors.push(`${c.line.product.name}: ${result.error}`);

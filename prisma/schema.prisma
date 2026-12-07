@@ -186,6 +186,7 @@ model Tenant {
   displayMovements               DisplayMovement[]
   displaySettlements             DisplaySettlement[]
   displayOccurrences             DisplayOccurrence[]
+  settlementPayments             SettlementPayment[]
   resellerDefaultPrices          ResellerDefaultPrice[]
   resellerProductPrices          ResellerProductPrice[]
   resellerDefaultCommissions     ResellerDefaultCommission[]
@@ -333,6 +334,7 @@ model User {
   displayMovements       DisplayMovement[]   @relation("DisplayMovementUser")
   displaySettlements     DisplaySettlement[] @relation("DisplaySettlementUser")
   displayOccurrences     DisplayOccurrence[] @relation("DisplayOccurrenceUser")
+  settlementPayments     SettlementPayment[] @relation("SettlementPaymentUser")
   restockRequestsHandled RestockRequest[]    @relation("RestockRequestHandledBy")
 
   @@map("users")
@@ -2811,38 +2813,47 @@ enum ResellerStatus {
 }
 
 model Reseller {
-  id                 String         @id @default(cuid())
-  tenantId           String
-  name               String
-  document           String?
-  contactName        String?
-  phone              String?
-  email              String?
-  addressStreet      String?
-  addressCity        String?
+  id                        String         @id @default(cuid())
+  tenantId                  String
+  name                      String
+  document                  String?
+  contactName               String?
+  phone                     String?
+  email                     String?
+  addressStreet             String?
+  addressCity               String?
   /// Comissão (%) do revendedor sobre o valor vendido no expositor —
   /// descontada no acerto. Copiada para o acerto no momento em que ele é
   /// feito, então mudar aqui não reescreve acertos antigos.
-  commissionPercent  Decimal        @default(0) @db.Decimal(5, 2)
+  commissionPercent         Decimal        @default(0) @db.Decimal(5, 2)
   /// Comissão geral do revendedor: PERCENT usa `commissionPercent` (% do
   /// valor vendido); FIXED usa `commissionFixed` (R$ por unidade vendida).
   /// Vale para os produtos sem comissão própria (ver
   /// `ResellerProductCommission` / `ResellerDefaultCommission`).
-  commissionType     CommissionType @default(PERCENT)
-  commissionFixed    Decimal        @default(0) @db.Decimal(10, 2)
-  status             ResellerStatus @default(PROSPECT)
-  notes              String?
+  commissionType            CommissionType @default(PERCENT)
+  commissionFixed           Decimal        @default(0) @db.Decimal(10, 2)
+  status                    ResellerStatus @default(PROSPECT)
+  notes                     String?
   /// Login do Portal do Representante (criado pela loja), único no sistema.
-  portalUsername     String?        @unique
-  portalPasswordHash String?
+  portalUsername            String?        @unique
+  portalPasswordHash        String?
   /// Desligar bloqueia o acesso na hora (sessões abertas também param de valer).
-  portalEnabled      Boolean        @default(false)
-  portalLastLoginAt  DateTime?
+  portalEnabled             Boolean        @default(false)
+  portalLastLoginAt         DateTime?
   /// PIN do administrativo do portal (hash). Separa o atendimento (PDV) da
   /// área com ganhos, repasses e acertos.
-  portalPinHash      String?
-  createdAt          DateTime       @default(now())
-  updatedAt          DateTime       @updatedAt
+  portalPinHash             String?
+  /// Limite de crédito: mercadoria consignada (pelo repasse) + repasse em
+  /// aberto + acertos pendentes. Nulo = sem limite.
+  creditLimit               Decimal?       @db.Decimal(12, 2)
+  /// Prazo para pagar cada acerto, em dias.
+  paymentTermDays           Int            @default(7)
+  /// Bloqueia pedido de reposição no portal (e pede confirmação do Admin na
+  /// carga) quando há acerto vencido / quando o limite foi excedido.
+  blockRestockWhenOverdue   Boolean        @default(false)
+  blockRestockWhenOverLimit Boolean        @default(false)
+  createdAt                 DateTime       @default(now())
+  updatedAt                 DateTime       @updatedAt
 
   tenant          Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   displays        Display[]
@@ -2922,6 +2933,29 @@ model DisplayItem {
 /// expositor para a loja. SOLD: vendido no ponto, apurado num acerto.
 /// O que explica a falta de um produto na conferência do expositor.
 /// "Venda registrada" são as vendas do PDV do portal (automático).
+/// Pagamento (parcela) de um acerto de expositor.
+model SettlementPayment {
+  id             String        @id @default(cuid())
+  tenantId       String
+  settlementId   String
+  amount         Decimal       @db.Decimal(12, 2)
+  paymentMethod  PaymentMethod
+  paidAt         DateTime      @default(now())
+  /// Suprimento no caixa aberto quando recebido em dinheiro.
+  cashMovementId String?
+  notes          String?
+  userId         String?
+  createdAt      DateTime      @default(now())
+
+  tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  settlement DisplaySettlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  user       User?             @relation("SettlementPaymentUser", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([settlementId])
+  @@index([tenantId, paidAt])
+  @@map("settlement_payments")
+}
+
 enum DisplayOccurrenceType {
   /// Vendido sem registrar no PDV — cobrado pelo preço de venda.
   UNREGISTERED_SALE
@@ -3037,6 +3071,11 @@ model DisplaySettlement {
   lossesAbsorbed    Decimal        @default(0) @db.Decimal(12, 2)
   /// Unidades devolvidas ao estoque da loja na conferência.
   returnedItems     Int            @default(0)
+  /// Vencimento (data do acerto + prazo do revendedor).
+  dueDate           DateTime?
+  /// Soma dos pagamentos (parcelas). Quitado quando chega em `netAmount` —
+  /// aí `paidAt` é preenchido.
+  paidAmount        Decimal        @default(0) @db.Decimal(12, 2)
   paymentMethod     PaymentMethod?
   paidAt            DateTime?
   /// Suprimento lançado no caixa aberto quando o acerto foi recebido em
@@ -3053,6 +3092,7 @@ model DisplaySettlement {
   movements   DisplayMovement[]
   pdvSales    ResellerSale[]
   occurrences DisplayOccurrence[]
+  payments    SettlementPayment[]
 
   @@index([tenantId, createdAt])
   @@index([displayId, createdAt])

@@ -43,6 +43,8 @@ export const displayLoadSchema = z
     transferPrice: transferField,
     /** Grava preço e repasse como os combinados com o revendedor, para as próximas cargas. */
     saveAsResellerPrice: z.boolean().optional(),
+    /** Admin confirma a carga mesmo com o revendedor bloqueado (inadimplência/limite). */
+    overrideBlock: z.boolean().optional(),
   })
   .refine((d) => d.transferPrice <= d.unitPrice, transferNotAbovePrice);
 
@@ -131,6 +133,9 @@ export type DisplaySettlementInput = z.input<typeof displaySettlementSchema>;
 
 export const settlementPaymentSchema = z.object({
   paymentMethod: z.enum(SETTLEMENT_PAYMENT_METHODS),
+  /** Valor desta parcela. Vazio = o que falta para quitar. */
+  amount: z.coerce.number().positive("Informe o valor").max(10_000_000).optional(),
+  notes: z.string().trim().max(200).optional().or(z.literal("")),
 });
 
 export const portalAccessSchema = z.object({
@@ -241,3 +246,13 @@ export function formatCustomerPhone(phone: string) {
     ? `(${phone.slice(0, 2)}) ${phone.slice(2, 7)}-${phone.slice(7)}`
     : `(${phone.slice(0, 2)}) ${phone.slice(2, 6)}-${phone.slice(6)}`;
 }
+
+/** Configuração financeira do revendedor (limite, prazo e bloqueios). */
+export const resellerFinanceSchema = z.object({
+  /** Vazio = sem limite. */
+  creditLimit: z.coerce.number().min(0, "Limite inválido").max(10_000_000).nullable(),
+  paymentTermDays: z.coerce.number().int("Prazo em dias inteiros").min(0).max(180),
+  blockRestockWhenOverdue: z.boolean(),
+  blockRestockWhenOverLimit: z.boolean(),
+});
+export type ResellerFinanceInput = z.input<typeof resellerFinanceSchema>;
