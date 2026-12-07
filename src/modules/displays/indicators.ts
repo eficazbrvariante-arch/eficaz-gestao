@@ -60,6 +60,8 @@ export type IndicatorInput = {
   /** Custo dos expositores cadastrados dentro do período. */
   displaysCostInPeriod: number;
   periodDays: number;
+  /** Capital de cada expositor ativo (aparece no ranking mesmo sem venda). */
+  displayCapital?: { displayId: string; code: string; resellerName: string | null; stockAtCost: number; displayCost: number }[];
 };
 
 type DisplayRow = {
@@ -72,6 +74,8 @@ type DisplayRow = {
   cost: number;
   grossProfit: number;
   losses: number;
+  stockAtCost: number;
+  displayCost: number;
 };
 
 type ProductRow = { productId: string; name: string; units: number; revenue: number; grossProfit: number };
@@ -90,6 +94,21 @@ export function computeIndicators(input: IndicatorInput) {
   let units = 0;
   let estimatedUnits = 0;
   const byDisplay = new Map<string, DisplayRow>();
+  for (const c of input.displayCapital ?? []) {
+    byDisplay.set(c.displayId, {
+      displayId: c.displayId,
+      code: c.code,
+      resellerName: c.resellerName,
+      units: 0,
+      revenue: 0,
+      transfer: 0,
+      cost: 0,
+      grossProfit: 0,
+      losses: 0,
+      stockAtCost: c.stockAtCost,
+      displayCost: c.displayCost,
+    });
+  }
   const byProduct = new Map<string, ProductRow>();
 
   for (const m of input.movements) {
@@ -115,6 +134,8 @@ export function computeIndicators(input: IndicatorInput) {
       cost: 0,
       grossProfit: 0,
       losses: 0,
+      stockAtCost: 0,
+      displayCost: 0,
     };
     d.units += qty;
     d.revenue += lineRevenue;
@@ -165,15 +186,23 @@ export function computeIndicators(input: IndicatorInput) {
   const monthlyNet = input.periodDays > 0 ? (netProfit / input.periodDays) * 30 : 0;
 
   const displays = [...byDisplay.values()]
-    .map((d) => ({
-      ...d,
-      units: d.units,
-      revenue: round2(d.revenue),
-      transfer: round2(d.transfer),
-      cost: round2(d.cost),
-      grossProfit: round2(d.transfer - d.cost),
-      losses: round2(d.losses),
-    }))
+    .map((d) => {
+      const capital = d.stockAtCost + d.displayCost;
+      // Retorno do ponto: lucro bruto menos perdas absorvidas, no ritmo do período.
+      const monthly = input.periodDays > 0 ? ((d.transfer - d.cost - d.losses) / input.periodDays) * 30 : 0;
+      return {
+        ...d,
+        revenue: round2(d.revenue),
+        transfer: round2(d.transfer),
+        cost: round2(d.cost),
+        grossProfit: round2(d.transfer - d.cost),
+        losses: round2(d.losses),
+        stockAtCost: round2(d.stockAtCost),
+        displayCost: round2(d.displayCost),
+        capital: round2(capital),
+        paybackMonths: monthly > 0 && capital > 0 ? round2(capital / monthly) : null,
+      };
+    })
     .sort((a, b) => b.grossProfit - a.grossProfit || b.revenue - a.revenue);
   const products = [...byProduct.values()]
     .filter((p) => p.units > 0)

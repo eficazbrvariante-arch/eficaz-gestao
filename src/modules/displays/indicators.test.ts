@@ -81,4 +81,20 @@ describe("indicadores da rede", () => {
     expect(r.displays.map((d) => d.code)).toEqual(["EXP-002", "EXP-001"]);
     expect(r.products.map((p) => p.name)).toEqual(["Fone", "Cabo"]);
   });
+
+  it("capital e retorno por ponto; ponto sem venda aparece no ranking", () => {
+    const r = computeIndicators({
+      ...empty,
+      movements: [move({ quantity: 10 })], // d1: bruto 30 em 30 dias
+      occurrences: [],
+      displayCapital: [
+        { displayId: "d1", code: "EXP-001", resellerName: "Ponto A", stockAtCost: 60, displayCost: 240 },
+        { displayId: "d2", code: "EXP-002", resellerName: "Ponto B", stockAtCost: 50, displayCost: 0 },
+      ],
+    });
+    const d1 = r.displays.find((d) => d.code === "EXP-001")!;
+    expect(d1).toMatchObject({ capital: 300, paybackMonths: 10, units: 10 });
+    const d2 = r.displays.find((d) => d.code === "EXP-002")!;
+    expect(d2).toMatchObject({ capital: 50, paybackMonths: null, units: 0 });
+  });
 });

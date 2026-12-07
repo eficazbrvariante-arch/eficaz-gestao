@@ -110,7 +110,7 @@ export default async function IndicadoresExpositoresPage({
         <Card>
           <CardTitle>Ranking de expositores</CardTitle>
           {r.displays.length === 0 ? (
-            <p className="text-sm text-text-muted">Nenhuma venda no período.</p>
+            <p className="text-sm text-text-muted">Nenhum expositor ativo.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -121,7 +121,9 @@ export default async function IndicadoresExpositoresPage({
                     <th className="py-2 pr-2 text-right font-medium">Faturamento</th>
                     <th className="py-2 pr-2 text-right font-medium">Repasse</th>
                     <th className="py-2 pr-2 text-right font-medium">Lucro bruto</th>
-                    <th className="py-2 text-right font-medium">Perdas</th>
+                    <th className="py-2 pr-2 text-right font-medium">Perdas</th>
+                    <th className="py-2 pr-2 text-right font-medium">Capital</th>
+                    <th className="py-2 text-right font-medium">Retorno</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -139,7 +141,16 @@ export default async function IndicadoresExpositoresPage({
                       <td className={d.grossProfit < 0 ? "py-2 pr-2 text-right text-danger" : "py-2 pr-2 text-right text-success"}>
                         {money(d.grossProfit)}
                       </td>
-                      <td className="py-2 text-right text-text-secondary">{d.losses > 0 ? money(d.losses) : "—"}</td>
+                      <td className="py-2 pr-2 text-right text-text-secondary">{d.losses > 0 ? money(d.losses) : "—"}</td>
+                      <td
+                        className="py-2 pr-2 text-right text-text-secondary"
+                        title={`${money(d.stockAtCost)} em mercadoria + ${money(d.displayCost)} do expositor`}
+                      >
+                        {money(d.capital)}
+                      </td>
+                      <td className="py-2 text-right text-text-secondary">
+                        {d.paybackMonths !== null ? `${d.paybackMonths.toLocaleString("pt-BR")} m` : "—"}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -233,7 +244,8 @@ export default async function IndicadoresExpositoresPage({
               <dt className="font-medium text-foreground">Capital, giro e retorno</dt>
               <dd>
                 Capital = mercadoria nos pontos a custo + custo dos expositores. Giro = custo vendido ÷ estoque a
-                custo. Retorno = meses para o lucro líquido, no ritmo do período, pagar o capital.
+                custo. Retorno = meses para o lucro líquido, no ritmo do período, pagar o capital. No ranking, o
+                retorno de cada ponto usa o lucro bruto dele menos as perdas absorvidas.
               </dd>
             </div>
           </dl>

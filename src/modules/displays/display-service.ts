@@ -1322,11 +1322,11 @@ export async function getDisplayIndicators(tenantId: string, start: Date, end: D
     }),
     prisma.displayItem.findMany({
       where: { tenantId, quantity: { gt: 0 }, display: { status: { not: "RETIRED" } } },
-      select: { quantity: true, product: { select: { costPrice: true } } },
+      select: { displayId: true, quantity: true, product: { select: { costPrice: true } } },
     }),
     prisma.display.findMany({
       where: { tenantId, status: { not: "RETIRED" } },
-      select: { acquisitionCost: true, createdAt: true },
+      select: { id: true, code: true, acquisitionCost: true, createdAt: true, reseller: { select: { name: true } } },
     }),
   ]);
 
@@ -1373,6 +1373,15 @@ export async function getDisplayIndicators(tenantId: string, start: Date, end: D
       .filter((d) => d.createdAt >= start && d.createdAt < end)
       .reduce((acc, d) => acc + Number(d.acquisitionCost ?? 0), 0),
     periodDays,
+    displayCapital: displays.map((d) => ({
+      displayId: d.id,
+      code: d.code,
+      resellerName: d.reseller?.name ?? null,
+      stockAtCost: stock
+        .filter((i) => i.displayId === d.id)
+        .reduce((acc, i) => acc + i.quantity * Number(i.product.costPrice ?? 0), 0),
+      displayCost: Number(d.acquisitionCost ?? 0),
+    })),
   });
 }
 
