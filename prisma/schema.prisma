@@ -185,6 +185,7 @@ model Tenant {
   displayItems                   DisplayItem[]
   displayMovements               DisplayMovement[]
   displaySettlements             DisplaySettlement[]
+  displayOccurrences             DisplayOccurrence[]
   resellerDefaultPrices          ResellerDefaultPrice[]
   resellerProductPrices          ResellerProductPrice[]
   resellerDefaultCommissions     ResellerDefaultCommission[]
@@ -331,6 +332,7 @@ model User {
 
   displayMovements       DisplayMovement[]   @relation("DisplayMovementUser")
   displaySettlements     DisplaySettlement[] @relation("DisplaySettlementUser")
+  displayOccurrences     DisplayOccurrence[] @relation("DisplayOccurrenceUser")
   restockRequestsHandled RestockRequest[]    @relation("RestockRequestHandledBy")
 
   @@map("users")
@@ -614,6 +616,7 @@ model Product {
   variants                  ProductVariant[]
   displayItems              DisplayItem[]
   displayMovements          DisplayMovement[]
+  displayOccurrences        DisplayOccurrence[]
   resellerDefaultPrice      ResellerDefaultPrice?
   resellerPrices            ResellerProductPrice[]
   resellerDefaultCommission ResellerDefaultCommission?
@@ -2883,6 +2886,7 @@ model Display {
   items           DisplayItem[]
   movements       DisplayMovement[]
   settlements     DisplaySettlement[]
+  occurrences     DisplayOccurrence[]
   restockRequests RestockRequest[]
   sales           ResellerSale[]
 
@@ -2916,6 +2920,54 @@ model DisplayItem {
 
 /// LOAD: saiu do estoque da loja para o expositor. RETURN: voltou do
 /// expositor para a loja. SOLD: vendido no ponto, apurado num acerto.
+/// O que explica a falta de um produto na conferência do expositor.
+/// "Venda registrada" são as vendas do PDV do portal (automático).
+enum DisplayOccurrenceType {
+  /// Vendido sem registrar no PDV — cobrado pelo preço de venda.
+  UNREGISTERED_SALE
+  LOST
+  THEFT
+  DAMAGED
+  /// Devolvido à loja: volta ao estoque central, sem cobrança.
+  RETURNED
+}
+
+/// Ocorrência apurada na conferência (acerto). Extravio, furto e dano: a loja
+/// escolhe cobrar do representante (pelo repasse) ou a Eficaz BR absorver.
+model DisplayOccurrence {
+  id                String                @id @default(cuid())
+  tenantId          String
+  displayId         String
+  settlementId      String?
+  productId         String
+  type              DisplayOccurrenceType
+  quantity          Int
+  /// Preço de venda, repasse e custo por unidade no momento da conferência.
+  unitPrice         Decimal               @db.Decimal(10, 2)
+  transferPrice     Decimal               @db.Decimal(10, 2)
+  costPrice         Decimal?              @db.Decimal(10, 2)
+  chargedToReseller Boolean               @default(false)
+  /// Valor cobrado do representante (0 quando a Eficaz BR absorve ou na devolução).
+  chargedAmount     Decimal               @default(0) @db.Decimal(12, 2)
+  reason            String?
+  /// Quem responde pela ocorrência (nome informado na conferência).
+  responsible       String?
+  photos            String[]              @default([])
+  userId            String?
+  createdAt         DateTime              @default(now())
+
+  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  display    Display            @relation(fields: [displayId], references: [id], onDelete: Cascade)
+  settlement DisplaySettlement? @relation(fields: [settlementId], references: [id], onDelete: SetNull)
+  product    Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user       User?              @relation("DisplayOccurrenceUser", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([displayId, createdAt])
+  @@index([settlementId])
+  @@map("display_occurrences")
+}
+
 enum DisplayMovementType {
   LOAD
   RETURN
@@ -2979,6 +3031,12 @@ model DisplaySettlement {
   itemsSold         Int
   /// Unidades que faltaram na contagem sem venda registrada no PDV do portal.
   unregisteredItems Int            @default(0)
+  /// Perdas (extravio, furto, dano) cobradas do representante, pelo repasse — já somadas em `netAmount`.
+  lossesCharged     Decimal        @default(0) @db.Decimal(12, 2)
+  /// Perdas que a Eficaz BR absorveu, pelo custo do produto (não entram em `netAmount`).
+  lossesAbsorbed    Decimal        @default(0) @db.Decimal(12, 2)
+  /// Unidades devolvidas ao estoque da loja na conferência.
+  returnedItems     Int            @default(0)
   paymentMethod     PaymentMethod?
   paidAt            DateTime?
   /// Suprimento lançado no caixa aberto quando o acerto foi recebido em
@@ -2988,12 +3046,13 @@ model DisplaySettlement {
   userId            String
   createdAt         DateTime       @default(now())
 
-  tenant    Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  display   Display           @relation(fields: [displayId], references: [id], onDelete: Cascade)
-  reseller  Reseller?         @relation(fields: [resellerId], references: [id], onDelete: SetNull)
-  user      User              @relation("DisplaySettlementUser", fields: [userId], references: [id])
-  movements DisplayMovement[]
-  pdvSales  ResellerSale[]
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  display     Display             @relation(fields: [displayId], references: [id], onDelete: Cascade)
+  reseller    Reseller?           @relation(fields: [resellerId], references: [id], onDelete: SetNull)
+  user        User                @relation("DisplaySettlementUser", fields: [userId], references: [id])
+  movements   DisplayMovement[]
+  pdvSales    ResellerSale[]
+  occurrences DisplayOccurrence[]
 
   @@index([tenantId, createdAt])
   @@index([displayId, createdAt])

@@ -652,6 +652,9 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
       displayCode: s.display.code,
       itemsSold: s.itemsSold,
       unregisteredItems: s.unregisteredItems,
+      /** Perdas cobradas (extravio, furto, dano), já somadas no repasse. */
+      lossesCharged: Number(s.lossesCharged),
+      returnedItems: s.returnedItems,
       grossAmount: Number(s.grossAmount),
       gain: Number(s.commissionAmount),
       netAmount: Number(s.netAmount),

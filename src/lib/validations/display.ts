@@ -75,6 +75,38 @@ export const displayReturnSchema = z.object({
 
 export const SETTLEMENT_PAYMENT_METHODS = ["CASH", "PIX", "DEBIT", "CREDIT"] as const;
 
+/** Foto de ocorrência: só arquivos enviados ao storage do Vercel Blob do sistema. */
+const occurrencePhotoSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(
+    (value) => {
+      try {
+        const url = new URL(value);
+        return url.protocol === "https:" && url.hostname.endsWith(".public.blob.vercel-storage.com");
+      } catch {
+        return false;
+      }
+    },
+    { message: "Foto inválida" }
+  );
+
+export const displayOccurrenceSchema = z
+  .object({
+    productId: z.string().min(1),
+    type: z.enum(["UNREGISTERED_SALE", "LOST", "THEFT", "DAMAGED", "RETURNED"]),
+    quantity: z.coerce.number().int().min(0).max(9999),
+    /** Só em extravio, furto e dano: cobrar do representante (pelo repasse) ou absorver. */
+    chargeReseller: z.boolean().default(false),
+    reason: z.string().trim().max(300).optional().or(z.literal("")),
+    responsible: z.string().trim().max(80).optional().or(z.literal("")),
+    photos: z.array(occurrencePhotoSchema).max(5).default([]),
+  })
+  .refine((o) => o.quantity === 0 || !["LOST", "THEFT", "DAMAGED"].includes(o.type) || (o.reason ?? "").length >= 3, {
+    message: "Explique o motivo de cada perda (extravio, furto ou dano)",
+  });
+
 export const displaySettlementSchema = z.object({
   /** Contagem na visita: quanto de cada produto ainda está no expositor. */
   counts: z
@@ -86,6 +118,11 @@ export const displaySettlementSchema = z.object({
     )
     // Vazio é válido: o expositor pode ter zerado só com vendas do PDV do portal.
     .max(500),
+  /**
+   * O que explica a falta de cada produto. Falta não explicada vira "venda
+   * não registrada" (ver `allocateMissing`).
+   */
+  occurrences: z.array(displayOccurrenceSchema).max(500).optional(),
   /** Vazio = fica "a receber". */
   paymentMethod: z.enum(SETTLEMENT_PAYMENT_METHODS).optional().or(z.literal("")),
   notes: optionalText,

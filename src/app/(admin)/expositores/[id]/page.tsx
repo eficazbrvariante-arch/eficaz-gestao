@@ -19,6 +19,7 @@ import {
   MOVEMENT_LABELS,
   PAYMENT_LABELS,
 } from "../labels";
+import { OCCURRENCE_LABELS } from "@/modules/displays/occurrences";
 import {
   EditItemPriceButton,
   ReceiveSettlementForm,
@@ -55,6 +56,13 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
           user: { select: { name: true } },
           resellerSale: { select: { number: true } },
         },
+      },
+      // Venda não registrada já aparece no acerto; aqui só perdas e devoluções.
+      occurrences: {
+        where: { type: { not: "UNREGISTERED_SALE" } },
+        orderBy: { createdAt: "desc" },
+        take: 30,
+        include: { product: { select: { name: true } }, user: { select: { name: true } } },
       },
     },
   });
@@ -268,6 +276,9 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                           {s.unregisteredItems > 0 && (
                             <span className="block text-xs text-warning">{s.unregisteredItems} sem registro</span>
                           )}
+                          {s.returnedItems > 0 && (
+                            <span className="block text-xs text-text-muted">{s.returnedItems} devolvida(s)</span>
+                          )}
                         </td>
                         <td className="py-2 pr-2 text-right text-text-secondary">
                           {formatBRL(Number(s.grossAmount))}
@@ -277,6 +288,16 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                         </td>
                         <td className="py-2 pr-2 text-right font-medium text-foreground">
                           {formatBRL(Number(s.netAmount))}
+                          {Number(s.lossesCharged) > 0 && (
+                            <span className="block text-xs font-normal text-text-muted">
+                              inclui {formatBRL(Number(s.lossesCharged))} de perdas
+                            </span>
+                          )}
+                          {showCost && Number(s.lossesAbsorbed) > 0 && (
+                            <span className="block text-xs font-normal text-danger">
+                              Eficaz absorveu {formatBRL(Number(s.lossesAbsorbed))}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2 text-right">
                           {s.paidAt ? (
@@ -295,6 +316,47 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
               </div>
             )}
           </Card>
+
+          {display.occurrences.length > 0 && (
+            <Card>
+              <CardTitle>Ocorrências da conferência</CardTitle>
+              <ul className="divide-y divide-border text-sm">
+                {display.occurrences.map((o) => (
+                  <li key={o.id} className="py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-foreground">
+                        {o.quantity}x {o.product.name}
+                      </span>
+                      <Badge variant={o.type === "RETURNED" ? "neutral" : "danger"}>{OCCURRENCE_LABELS[o.type]}</Badge>
+                    </div>
+                    <p className="text-xs text-text-secondary">
+                      {formatDateTime(o.createdAt)}
+                      {o.user ? ` · registrado por ${o.user.name}` : ""}
+                      {o.responsible ? ` · responsável: ${o.responsible}` : ""}
+                    </p>
+                    {o.type !== "RETURNED" && (
+                      <p className="text-xs text-text-secondary">
+                        {o.chargedToReseller
+                          ? `Cobrado do revendedor: ${formatBRL(Number(o.chargedAmount))}`
+                          : "Absorvido pela Eficaz BR"}
+                      </p>
+                    )}
+                    {o.reason && <p className="text-xs text-text-muted">“{o.reason}”</p>}
+                    {o.photos.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-2">
+                        {o.photos.map((url) => (
+                          <a key={url} href={url} target="_blank" rel="noopener noreferrer">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={url} alt="Foto da ocorrência" className="h-14 w-14 rounded border border-border object-cover" />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
         </div>
 
         <div className="space-y-6 xl:col-span-2">

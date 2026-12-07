@@ -202,13 +202,14 @@ describe("PDV do Portal do Representante", () => {
     expect(s.itemsSold).toBe(11);
     expect(s.unregisteredItems).toBe(1);
     expect(Number(s.grossAmount)).toBe(220);
-    expect(Number(s.netAmount)).toBe(99);
-    expect(Number(s.commissionAmount)).toBe(121);
+    // 10 vendidos no PDV (repasse 90, ganho 110) + 1 sem registro cobrado pelo preço de venda (20).
+    expect(Number(s.netAmount)).toBe(110);
+    expect(Number(s.commissionAmount)).toBe(110);
     expect(s.paidAt).toBeNull();
     expect(await qty(cabo)).toBe(2);
 
     let overview = await getResellerAdminOverview(tenantId, resellerId);
-    expect(overview.pending).toMatchObject({ unsettledTransfer: 0, settledUnpaid: 99, total: 99 });
+    expect(overview.pending).toMatchObject({ unsettledTransfer: 0, settledUnpaid: 110, total: 110 });
 
     // Vendas acertadas não entram de novo no próximo acerto.
     const second = await settleDisplay(actor, displayId, { counts: [] });

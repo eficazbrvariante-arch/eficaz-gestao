@@ -10,6 +10,14 @@ import {
   type DisplaySettlementInput,
 } from "@/lib/validations/display";
 import { resolveTransferPrice, round2, summarizeLines } from "./transfer";
+import {
+  allocateMissing,
+  isLoss,
+  occurrenceCharge,
+  OCCURRENCE_LABELS,
+  summarizeOccurrences,
+  type OccurrenceType,
+} from "./occurrences";
 
 /**
  * Expositores em consignação.
@@ -280,13 +288,16 @@ export async function returnFromDisplay(actor: Actor, displayId: string, input: 
 }
 
 /**
- * Acerto da visita. Junta:
- *   - as vendas do PDV do portal ainda não acertadas (já saíram do saldo);
- *   - o que faltou na contagem sem venda registrada ("vendido sem registro"),
- *     cobrado pelo repasse que vale hoje — e baixado do saldo agora.
+ * Acerto da visita (conferência). Junta:
+ *   - as vendas do PDV do portal ainda não acertadas (já saíram do saldo),
+ *     cobradas pelo repasse;
+ *   - a falta na contagem, explicada por ocorrência (ver `occurrences.ts`):
+ *     venda não registrada (cobrada pelo preço de venda), extravio/furto/dano
+ *     (cobrado pelo repasse ou absorvido pela Eficaz BR) e devolução (volta
+ *     ao estoque da loja). Falta sem explicação = venda não registrada.
  * Produto não informado na contagem é tratado como "bate com o sistema".
- * O valor a receber é o repasse; o ganho do revendedor fica em
- * `commissionAmount` (venda − repasse).
+ * `netAmount` = tudo o que o representante paga; `commissionAmount` = o
+ * ganho dele nas vendas do PDV (venda não registrada não dá ganho).
  */
 export async function settleDisplay(
   actor: Actor,
@@ -316,8 +327,17 @@ export async function settleDisplay(
         }),
       ]);
       const countByProduct = new Map(parsed.data.counts.map((c) => [c.productId, c.remaining]));
+      const informedByProduct = new Map<string, NonNullable<typeof parsed.data.occurrences>>();
+      for (const o of parsed.data.occurrences ?? []) {
+        informedByProduct.set(o.productId, [...(informedByProduct.get(o.productId) ?? []), o]);
+      }
+      for (const productId of informedByProduct.keys()) {
+        if (!items.some((i) => i.productId === productId)) {
+          throw new DisplayError("Ocorrência de um produto que não está neste expositor.");
+        }
+      }
 
-      const unregistered: { item: (typeof items)[number]; quantity: number }[] = [];
+      const missingItems: { item: (typeof items)[number]; quantity: number }[] = [];
       for (const item of items) {
         const remaining = countByProduct.get(item.productId) ?? item.quantity;
         if (remaining > item.quantity) {
@@ -325,15 +345,71 @@ export async function settleDisplay(
             `${item.product.name}: a contagem (${remaining}) é maior que o saldo do expositor (${item.quantity}). Se levou mais mercadoria, registre uma carga antes.`
           );
         }
-        if (remaining < item.quantity) unregistered.push({ item, quantity: item.quantity - remaining });
+        if (remaining < item.quantity) missingItems.push({ item, quantity: item.quantity - remaining });
+        else if ((informedByProduct.get(item.productId) ?? []).some((o) => o.quantity > 0)) {
+          throw new DisplayError(`${item.product.name}: não faltou nada na contagem para explicar.`);
+        }
       }
 
       const transfers = await resolveItemTransfers(
         tx,
         actor.tenantId,
         display.reseller?.id ?? null,
-        unregistered.map((u) => u.item)
+        missingItems.map((u) => u.item)
       );
+      const productCosts = new Map(
+        (
+          await tx.product.findMany({
+            where: { tenantId: actor.tenantId, id: { in: items.map((i) => i.productId) } },
+            select: { id: true, costPrice: true },
+          })
+        ).map((p) => [p.id, Number(p.costPrice)])
+      );
+
+      // Cada falta repartida entre as ocorrências (o resto = venda não registrada).
+      type Occurrence = {
+        item: (typeof items)[number];
+        type: OccurrenceType;
+        quantity: number;
+        unitPrice: number;
+        transferPrice: number;
+        costPrice: number;
+        chargeReseller: boolean;
+        reason: string | null;
+        responsible: string | null;
+        photos: string[];
+      };
+      const occurrences: Occurrence[] = [];
+      for (const { item, quantity } of missingItems) {
+        const unitPrice = Number(item.unitPrice);
+        const transferPrice = transfers.get(item.productId) ?? unitPrice;
+        const costPrice = productCosts.get(item.productId) ?? 0;
+        const informed = (informedByProduct.get(item.productId) ?? []).map((o) => ({
+          type: o.type,
+          quantity: o.quantity,
+          chargeReseller: isLoss(o.type) ? o.chargeReseller : false,
+          reason: o.reason || null,
+          responsible: o.responsible || null,
+          photos: o.photos,
+        }));
+        const allocation = allocateMissing(quantity, informed, (rest) => ({
+          type: "UNREGISTERED_SALE" as const,
+          quantity: rest,
+          chargeReseller: false,
+          reason: null,
+          responsible: null,
+          photos: [],
+        }));
+        if (!allocation.ok) {
+          throw new DisplayError(
+            `${item.product.name}: faltaram ${quantity} un., mas as ocorrências somam ${allocation.explained}.`
+          );
+        }
+        for (const o of allocation.lines) {
+          occurrences.push({ item, unitPrice, transferPrice, costPrice, ...o });
+        }
+      }
+      const occurrenceTotals = summarizeOccurrences(occurrences);
 
       // Uma linha por produto: vendas do PDV + vendido sem registro (totais do acerto).
       type Line = { quantity: number; total: number; transfer: number };
@@ -363,20 +439,22 @@ export async function settleDisplay(
           if (!hasMovements) add(movementLines, i.productId, i.quantity, Number(i.unitPrice), Number(i.transferPrice));
         }
       }
-      for (const u of unregistered) {
-        const transfer = transfers.get(u.item.productId) ?? Number(u.item.unitPrice);
-        add(lines, u.item.productId, u.quantity, Number(u.item.unitPrice), transfer);
-        add(movementLines, u.item.productId, u.quantity, Number(u.item.unitPrice), transfer);
+      // Venda não registrada: a loja recebe o preço de venda (repasse = preço, ganho zero).
+      for (const o of occurrences) {
+        if (o.type !== "UNREGISTERED_SALE") continue;
+        add(lines, o.item.productId, o.quantity, o.unitPrice, o.unitPrice);
+        add(movementLines, o.item.productId, o.quantity, o.unitPrice, o.unitPrice);
       }
 
       const summary = summarizeLines(
         [...lines.values()].map((l) => ({ quantity: 1, unitPrice: l.total, transferPrice: l.transfer }))
       );
       const grossAmount = summary.total;
-      const netAmount = summary.transfer;
+      // Perdas cobradas entram no que o representante paga (não são venda).
+      const netAmount = round2(summary.transfer + occurrenceTotals.lossesCharged);
       const commissionAmount = summary.gain;
       const itemsSold = [...lines.values()].reduce((acc, l) => acc + l.quantity, 0);
-      const unregisteredItems = unregistered.reduce((acc, u) => acc + u.quantity, 0);
+      const unregisteredItems = occurrenceTotals.unregisteredUnits;
 
       const paid = !!paymentMethod || netAmount === 0;
       const cashMovementId =
@@ -400,6 +478,9 @@ export async function settleDisplay(
           netAmount,
           itemsSold,
           unregisteredItems,
+          lossesCharged: occurrenceTotals.lossesCharged,
+          lossesAbsorbed: occurrenceTotals.lossesAbsorbed,
+          returnedItems: occurrenceTotals.returnedUnits,
           paymentMethod: netAmount > 0 ? (paymentMethod as PaymentMethod | null) : null,
           paidAt: paid ? new Date() : null,
           cashMovementId,
@@ -418,11 +499,78 @@ export async function settleDisplay(
           throw new DisplayError("As vendas do portal mudaram durante o acerto. Tente de novo.");
         }
       }
-      for (const u of unregistered) {
+      for (const u of missingItems) {
         await tx.displayItem.update({
           where: { id: u.item.id },
           data: { quantity: { decrement: u.quantity } },
         });
+      }
+      // Ocorrências: registro com motivo, fotos e responsável; perdas viram
+      // movimento LOSS; devolução volta ao estoque da loja (movimento RETURN).
+      for (const o of occurrences) {
+        const charge = occurrenceCharge(o);
+        await tx.displayOccurrence.create({
+          data: {
+            tenantId: actor.tenantId,
+            displayId: display.id,
+            settlementId: settlement.id,
+            productId: o.item.productId,
+            type: o.type,
+            quantity: o.quantity,
+            unitPrice: o.unitPrice,
+            transferPrice: o.transferPrice,
+            costPrice: o.costPrice,
+            chargedToReseller: charge.chargedToReseller,
+            chargedAmount: charge.charged,
+            reason: o.reason,
+            responsible: o.responsible,
+            photos: o.photos,
+            userId: actor.id,
+          },
+        });
+        if (isLoss(o.type)) {
+          await tx.displayMovement.create({
+            data: {
+              tenantId: actor.tenantId,
+              displayId: display.id,
+              productId: o.item.productId,
+              type: "LOSS",
+              quantity: o.quantity,
+              unitPrice: o.unitPrice,
+              transferPrice: o.transferPrice,
+              costPrice: o.costPrice,
+              settlementId: settlement.id,
+              userId: actor.id,
+            },
+          });
+        } else if (o.type === "RETURNED") {
+          await tx.product.update({
+            where: { id: o.item.productId },
+            data: { stockQty: { increment: o.quantity } },
+          });
+          await tx.stockMovement.create({
+            data: {
+              tenantId: actor.tenantId,
+              productId: o.item.productId,
+              type: "IN",
+              quantity: o.quantity,
+              reason: `Devolvido na conferência do expositor ${display.code}`,
+              userId: actor.id,
+            },
+          });
+          await tx.displayMovement.create({
+            data: {
+              tenantId: actor.tenantId,
+              displayId: display.id,
+              productId: o.item.productId,
+              type: "RETURN",
+              quantity: o.quantity,
+              unitPrice: o.unitPrice,
+              settlementId: settlement.id,
+              userId: actor.id,
+            },
+          });
+        }
       }
       // Vendas do PDV já têm o movimento SOLD desde a hora da venda: só ligam ao acerto.
       if (saleMovementIds.length > 0) {
@@ -431,14 +579,16 @@ export async function settleDisplay(
           data: { settlementId: settlement.id },
         });
       }
-      const costs = new Map(
-        (
-          await tx.product.findMany({
-            where: { tenantId: actor.tenantId, id: { in: [...movementLines.keys()] } },
-            select: { id: true, costPrice: true },
-          })
-        ).map((p) => [p.id, Number(p.costPrice)])
-      );
+      const costs = new Map(productCosts);
+      const missingCosts = [...movementLines.keys()].filter((id) => !costs.has(id));
+      if (missingCosts.length > 0) {
+        for (const p of await tx.product.findMany({
+          where: { tenantId: actor.tenantId, id: { in: missingCosts } },
+          select: { id: true, costPrice: true },
+        })) {
+          costs.set(p.id, Number(p.costPrice));
+        }
+      }
       for (const [productId, line] of movementLines) {
         await tx.displayMovement.create({
           data: {
@@ -459,7 +609,7 @@ export async function settleDisplay(
 
       return {
         settlementId: settlement.id,
-        description: `${display.code}: ${itemsSold} un. vendidas${unregisteredItems ? ` (${unregisteredItems} sem registro)` : ""}, ${formatBRL(grossAmount)} vendido, ${formatBRL(netAmount)} de repasse${paid ? "" : " (a receber)"}`,
+        description: `${display.code}: ${itemsSold} un. vendidas${unregisteredItems ? ` (${unregisteredItems} sem registro)` : ""}, ${formatBRL(grossAmount)} vendido, ${formatBRL(netAmount)} a receber${paid ? "" : " (pendente)"}${describeOccurrences(occurrences)}`,
       };
     })
   );
@@ -801,4 +951,19 @@ export async function setResellerProductPrice(
     });
   }
   return { ok: true } as const;
+}
+
+/** Resumo das ocorrências para a auditoria do acerto. */
+function describeOccurrences(
+  occurrences: { type: OccurrenceType; quantity: number; item: { product: { name: string } }; chargeReseller: boolean }[]
+) {
+  const parts = occurrences
+    .filter((o) => o.type !== "UNREGISTERED_SALE")
+    .map(
+      (o) =>
+        `${o.quantity}x ${o.item.product.name} ${OCCURRENCE_LABELS[o.type].toLowerCase()}${
+          isLoss(o.type) ? (o.chargeReseller ? " (cobrado do representante)" : " (absorvido pela Eficaz BR)") : ""
+        }`
+    );
+  return parts.length > 0 ? `. Ocorrências: ${parts.join("; ")}` : "";
 }

@@ -130,9 +130,9 @@ describe("Etapa 1 — movimento do expositor no momento da venda", () => {
     expect(Number(unregistered.costPrice)).toBe(6);
 
     const settlement = await prisma.displaySettlement.findUniqueOrThrow({ where: { id: s.data.settlementId } });
-    // 2 vendidos no PDV + 1 sem registro = 3 un.; repasse 3 × 9 = 27; a venda cancelada não entra.
+    // 2 vendidos no PDV (repasse 2 × 9) + 1 sem registro pelo preço de venda (20) = 38; a cancelada não entra.
     expect(settlement.itemsSold).toBe(3);
-    expect(Number(settlement.netAmount)).toBe(27);
+    expect(Number(settlement.netAmount)).toBe(38);
   });
 
   it("isolamento: outro revendedor não usa o expositor deste ponto", async () => {
@@ -399,5 +399,86 @@ describe("Etapa 3 — clientes do representante", () => {
     expect(await prisma.resellerCustomer.findUnique({ where: { id: maria.id } })).toBeNull();
     expect(await prisma.resellerSale.count({ where: { customerId: maria.id } })).toBe(0);
     expect(await prisma.resellerSale.count({ where: { resellerId, customerId: null } })).toBeGreaterThan(0);
+  });
+});
+
+describe("Etapa 4 — conferência e perdas", () => {
+  const PHOTO = "https://abc123.public.blob.vercel-storage.com/ocorrencia-xyz.jpg";
+
+  it("recusa: perda sem motivo, explicar mais do que faltou, produto sem falta e foto de fora", async () => {
+    const cabos = await qty(cabo);
+    const fones = await qty(fone);
+    const occurrencesBefore = await prisma.displayOccurrence.count({ where: { displayId } });
+    const counts = [{ productId: cabo, remaining: cabos - 2 }];
+    const tries = [
+      [{ productId: cabo, type: "LOST" as const, quantity: 1, chargeReseller: true }],
+      [{ productId: cabo, type: "THEFT" as const, quantity: 3, reason: "furto na loja" }],
+      [{ productId: fone, type: "DAMAGED" as const, quantity: 1, reason: "caiu" }],
+      [{ productId: cabo, type: "DAMAGED" as const, quantity: 1, reason: "caiu", photos: ["https://exemplo.com/x.jpg"] }],
+    ];
+    for (const occurrences of tries) {
+      const r = await settleDisplay(actor, displayId, { counts, occurrences });
+      expect(r.ok).toBe(false);
+    }
+    expect(await qty(cabo)).toBe(cabos);
+    expect(await qty(fone)).toBe(fones);
+    expect(await prisma.displayOccurrence.count({ where: { displayId } })).toBe(occurrencesBefore);
+  });
+
+  it("acerto com ocorrências: cobra venda não registrada pelo preço, perda cobrada pelo repasse, absorvida pelo custo e devolução ao estoque", async () => {
+    const cabos = await qty(cabo);
+    const stockBefore = (await prisma.product.findUniqueOrThrow({ where: { id: cabo } })).stockQty;
+    const pending = await prisma.resellerSale.aggregate({
+      where: { displayId, status: "COMPLETED", settlementId: null },
+      _sum: { transferTotal: true, total: true },
+    });
+    const pdvTransfer = Number(pending._sum.transferTotal ?? 0);
+    const pdvTotal = Number(pending._sum.total ?? 0);
+
+    const r = await settleDisplay(actor, displayId, {
+      counts: [{ productId: cabo, remaining: cabos - 4 }],
+      occurrences: [
+        { productId: cabo, type: "LOST", quantity: 1, chargeReseller: true, reason: "não achou no ponto" },
+        {
+          productId: cabo,
+          type: "THEFT",
+          quantity: 1,
+          chargeReseller: false,
+          reason: "furto registrado em BO",
+          responsible: "Gerente do ponto",
+          photos: [PHOTO],
+        },
+        { productId: cabo, type: "RETURNED", quantity: 1 },
+      ],
+      paymentMethod: "PIX",
+    });
+    if (!r.ok) throw new Error(r.error);
+
+    const s = await prisma.displaySettlement.findUniqueOrThrow({ where: { id: r.data.settlementId } });
+    // 1 un. sem explicação = venda não registrada (R$ 20); extravio cobrado = repasse (R$ 9).
+    expect(Number(s.netAmount)).toBe(Math.round((pdvTransfer + 20 + 9) * 100) / 100);
+    expect(Number(s.grossAmount)).toBe(Math.round((pdvTotal + 20) * 100) / 100);
+    expect(Number(s.lossesCharged)).toBe(9);
+    expect(Number(s.lossesAbsorbed)).toBe(6); // furto absorvido pelo custo
+    expect(s.returnedItems).toBe(1);
+    expect(s.unregisteredItems).toBe(1);
+
+    expect(await qty(cabo)).toBe(cabos - 4);
+    expect((await prisma.product.findUniqueOrThrow({ where: { id: cabo } })).stockQty).toBe(stockBefore + 1);
+
+    const occurrences = await prisma.displayOccurrence.findMany({ where: { settlementId: s.id } });
+    expect(occurrences.map((o) => o.type).sort()).toEqual(["LOST", "RETURNED", "THEFT", "UNREGISTERED_SALE"]);
+    const theft = occurrences.find((o) => o.type === "THEFT")!;
+    expect(theft).toMatchObject({ chargedToReseller: false, responsible: "Gerente do ponto", photos: [PHOTO], userId: actor.id });
+    expect(Number(theft.chargedAmount)).toBe(0);
+    const lost = occurrences.find((o) => o.type === "LOST")!;
+    expect(Number(lost.chargedAmount)).toBe(9);
+
+    const movements = await prisma.displayMovement.findMany({ where: { settlementId: s.id, productId: cabo } });
+    expect(movements.filter((m) => m.type === "LOSS").map((m) => m.quantity)).toEqual([1, 1]);
+    expect(movements.filter((m) => m.type === "RETURN").map((m) => m.quantity)).toEqual([1]);
+    const unregistered = movements.find((m) => m.type === "SOLD" && m.resellerSaleId === null)!;
+    expect(Number(unregistered.transferPrice)).toBe(20);
+    expect(Number(unregistered.commissionAmount)).toBe(0);
   });
 });
