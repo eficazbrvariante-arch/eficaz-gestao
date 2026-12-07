@@ -123,6 +123,8 @@ export type ResellerReceipt = {
   discountTotal: number;
   displayCode: string;
   resellerName: string;
+  /** Primeiro nome do cliente ligado à venda (o comprovante não leva telefone). */
+  customerFirstName: string | null;
   items: { name: string; quantity: number; unitPrice: number; listPrice: number; discount: number; total: number }[];
 };
 
@@ -138,6 +140,7 @@ async function loadReceipt(
       items: true,
       display: { select: { code: true } },
       reseller: { select: { name: true } },
+      customer: { select: { name: true } },
     },
   });
   if (!sale) return null;
@@ -152,6 +155,7 @@ async function loadReceipt(
     discountTotal: Number(sale.discountTotal),
     displayCode: sale.display.code,
     resellerName: sale.reseller.name,
+    customerFirstName: sale.customer?.name.trim().split(" ")[0] ?? null,
     items: sale.items.map((i) => ({
       name: i.name,
       quantity: i.quantity,
@@ -219,6 +223,16 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
             select: { id: true },
           });
           if (!display) throw new PdvError("Expositor não encontrado.");
+
+          // Cliente opcional — só os do próprio representante.
+          const customerId = parsed.data.customerId || null;
+          if (customerId) {
+            const customer = await tx.resellerCustomer.findFirst({
+              where: { id: customerId, tenantId, resellerId },
+              select: { id: true },
+            });
+            if (!customer) throw new PdvError("Cliente não encontrado. Busque pelo telefone de novo.");
+          }
 
           const items = await tx.displayItem.findMany({
             where: { displayId: display.id, productId: { in: [...quantities.keys()] } },
@@ -293,6 +307,7 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
               discountTotal: priced.discountTotal,
               belowTransfer: priced.belowTransfer,
               pinAuthorized: priced.belowTransfer && pinOk,
+              customerId,
               items: { create: lines },
             },
           });

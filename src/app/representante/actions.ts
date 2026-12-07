@@ -5,7 +5,19 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { passwordSchema } from "@/lib/validations/customer-auth";
-import { pinSchema, restockItemsSchema, type ResellerSaleInput } from "@/lib/validations/display";
+import {
+  normalizeCustomerPhone,
+  pinSchema,
+  restockItemsSchema,
+  type ResellerCustomerInput,
+  type ResellerSaleInput,
+} from "@/lib/validations/display";
+import {
+  createResellerCustomer,
+  deleteResellerCustomer,
+  findCustomerByPhone,
+  updateResellerCustomer,
+} from "@/modules/reseller-portal/customer-service";
 import {
   endResellerSession,
   getResellerSession,
@@ -107,6 +119,27 @@ export async function createResellerSaleAction(
   }
   revalidatePath("/representante", "layout");
   return { receipt };
+}
+
+// ---------------------------------------------------------------- Clientes (PDV: buscar e cadastrar)
+
+/** Busca pelo telefone no PDV: devolve só o nome (o resto fica no administrativo). */
+export async function findCustomerAction(phone: string): Promise<{ error?: string; customer?: { id: string; name: string } | null }> {
+  const session = await getResellerSession();
+  if (!session) return EXPIRED;
+  if (!normalizeCustomerPhone(String(phone ?? ""))) return { error: "Telefone com DDD, ex.: (11) 98765-4321" };
+  return { customer: await findCustomerByPhone(session.tenantId, session.resellerId, String(phone)) };
+}
+
+export async function createCustomerAction(
+  input: ResellerCustomerInput
+): Promise<{ error?: string; customer?: { id: string; name: string } }> {
+  const session = await getResellerSession();
+  if (!session) return EXPIRED;
+  const result = await createResellerCustomer(session.tenantId, session.resellerId, input);
+  if (!result.ok) return { error: result.error };
+  revalidatePath("/representante/admin/clientes");
+  return { customer: { id: result.data.id, name: result.data.name } };
 }
 
 // ---------------------------------------------------------------- Administrativo (PIN)
@@ -213,6 +246,35 @@ export async function editSaleAction(
 
   revalidatePath("/representante", "layout");
   return { success: `Venda nº ${data.number} corrigida.` };
+}
+
+export async function updateCustomerAction(customerId: string, input: ResellerCustomerInput): Promise<Result> {
+  const session = await requireResellerAdmin();
+  if (!session) return ADMIN_LOCKED;
+  const result = await updateResellerCustomer(session.tenantId, session.resellerId, customerId, input);
+  if (!result.ok) return { error: result.error };
+  revalidatePath("/representante/admin/clientes", "layout");
+  return { success: "Cliente atualizado." };
+}
+
+/** Exclusão a pedido do cliente: apaga os dados pessoais; as vendas ficam, sem o vínculo. */
+export async function deleteCustomerAction(customerId: string): Promise<Result> {
+  const session = await requireResellerAdmin();
+  if (!session) return ADMIN_LOCKED;
+  const result = await deleteResellerCustomer(session.tenantId, session.resellerId, customerId);
+  if (!result.ok) return { error: result.error };
+  await recordAudit({
+    tenantId: session.tenantId,
+    userId: null,
+    userName: `${session.name} (representante)`,
+    action: "reseller_customer.delete",
+    entity: "ResellerCustomer",
+    entityId: customerId,
+    // Sem nome nem telefone: o registro de auditoria não guarda o dado apagado.
+    description: "Excluiu um cliente do cadastro do portal (as vendas continuam, sem o vínculo).",
+  });
+  revalidatePath("/representante/admin/clientes", "layout");
+  return { success: "Cliente excluído." };
 }
 
 export async function closeCashAction(): Promise<Result> {

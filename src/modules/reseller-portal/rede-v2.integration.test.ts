@@ -8,6 +8,14 @@ import { prisma } from "@/lib/prisma";
 import { settleDisplay } from "@/modules/displays/display-service";
 import bcrypt from "bcryptjs";
 import { cancelResellerSale, createResellerSale, editResellerSale } from "./pdv-service";
+import {
+  createResellerCustomer,
+  deleteResellerCustomer,
+  findCustomerByPhone,
+  getResellerCustomer,
+  listResellerCustomers,
+  todayDayMonth,
+} from "./customer-service";
 
 const SUBDOMAIN = "qa-rede-v2-test";
 
@@ -273,5 +281,123 @@ describe("Etapa 2 — descontos e brindes no PDV", () => {
     const settlement = await prisma.displaySettlement.findUniqueOrThrow({ where: { id: s.data.settlementId } });
     expect(Number(settlement.netAmount)).toBe(95);
     expect(await pendingTransfer()).toBe(0);
+  });
+});
+
+describe("Etapa 3 — clientes do representante", () => {
+  const base = {
+    name: "Maria Cliente",
+    phone: "(11) 98765-4321",
+    acceptsWhatsapp: true,
+    acceptsPromotions: false,
+    consent: true as const,
+  };
+
+  it("cadastro exige consentimento e telefone válido; telefone repetido devolve o mesmo cliente", async () => {
+    const noConsent = await createResellerCustomer(tenantId, resellerId, { ...base, consent: false as unknown as true });
+    expect(noConsent.ok).toBe(false);
+    const badPhone = await createResellerCustomer(tenantId, resellerId, { ...base, phone: "1234" });
+    expect(badPhone.ok).toBe(false);
+    const badBirthday = await createResellerCustomer(tenantId, resellerId, { ...base, birthDay: 31, birthMonth: 2 });
+    expect(badBirthday.ok).toBe(false);
+
+    const first = await createResellerCustomer(tenantId, resellerId, { ...base, instagram: "@maria" });
+    if (!first.ok) throw new Error(first.error);
+    expect(first.data.created).toBe(true);
+    const saved = await prisma.resellerCustomer.findUniqueOrThrow({ where: { id: first.data.id } });
+    expect(saved.phone).toBe("11987654321");
+    expect(saved.instagram).toBe("maria");
+    expect(saved.consentAt).not.toBeNull();
+    expect(saved.consentText).toBeTruthy();
+
+    const again = await createResellerCustomer(tenantId, resellerId, { ...base, phone: "+55 11 98765-4321" });
+    expect(again.ok && again.data).toMatchObject({ id: first.data.id, created: false });
+  });
+
+  it("isolamento: outro representante não acha nem usa o cliente; pode ter o mesmo telefone como cliente próprio", async () => {
+    const mine = await findCustomerByPhone(tenantId, resellerId, "11987654321");
+    expect(mine?.name).toBe("Maria Cliente");
+    expect(await findCustomerByPhone(tenantId, otherResellerId, "11987654321")).toBeNull();
+
+    const theirs = await createResellerCustomer(tenantId, otherResellerId, { ...base, name: "Maria no B" });
+    if (!theirs.ok) throw new Error(theirs.error);
+    expect(theirs.data.id).not.toBe(mine!.id);
+
+    // Venda do Ponto A com cliente do Ponto B: recusada.
+    const r = await createResellerSale(tenantId, resellerId, sale([{ productId: cabo, quantity: 1 }], { customerId: theirs.data.id }));
+    expect(r.ok).toBe(false);
+    expect(await getResellerCustomer(tenantId, resellerId, theirs.data.id)).toBeNull();
+    expect((await deleteResellerCustomer(tenantId, resellerId, theirs.data.id)).ok).toBe(false);
+  });
+
+  it("venda ligada ao cliente: ficha com total, frequência e última compra; ranking ordena pelo total", async () => {
+    const maria = (await findCustomerByPhone(tenantId, resellerId, "11987654321"))!;
+    const joao = await createResellerCustomer(tenantId, resellerId, { ...base, name: "João", phone: "11911112222" });
+    if (!joao.ok) throw new Error(joao.error);
+
+    const s1 = await createResellerSale(tenantId, resellerId, sale([{ productId: cabo, quantity: 1 }], { customerId: maria.id }));
+    const s2 = await createResellerSale(tenantId, resellerId, sale([{ productId: fone, quantity: 1 }], { customerId: maria.id }));
+    const s3 = await createResellerSale(tenantId, resellerId, sale([{ productId: cabo, quantity: 1 }], { customerId: joao.data.id }));
+    if (!s1.ok || !s2.ok || !s3.ok) throw new Error("venda não gravou");
+    expect(s1.data.customerFirstName).toBe("Maria");
+    // Simula a primeira compra da Maria 10 dias antes.
+    await prisma.resellerSale.update({
+      where: { id: s1.data.id },
+      data: { createdAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000) },
+    });
+    // Venda cancelada não conta.
+    const s4 = await createResellerSale(tenantId, resellerId, sale([{ productId: cabo, quantity: 1 }], { customerId: joao.data.id }));
+    if (!s4.ok) throw new Error(s4.error);
+    await cancelResellerSale(tenantId, resellerId, s4.data.id, "teste");
+
+    const detail = await getResellerCustomer(tenantId, resellerId, maria.id);
+    expect(detail?.purchases).toBe(2);
+    expect(detail?.totalSpent).toBe(60);
+    expect(detail?.averageTicket).toBe(30);
+
+    const ranking = await listResellerCustomers(tenantId, resellerId, "ranking");
+    expect(ranking.map((c) => c.name)).toEqual(["Maria Cliente", "João"]);
+    expect(ranking[0].everyDays).toBe(10);
+    expect(ranking[1]).toMatchObject({ purchases: 1, totalSpent: 20 });
+  });
+
+  it("aniversariantes do dia (fuso da loja) e clientes sem comprar há 30/60/90 dias", async () => {
+    const { day, month } = todayDayMonth();
+    const bday = await createResellerCustomer(tenantId, resellerId, {
+      ...base,
+      name: "Aniversariante",
+      phone: "11933334444",
+      birthDay: day,
+      birthMonth: month,
+    });
+    if (!bday.ok) throw new Error(bday.error);
+    const birthdays = await listResellerCustomers(tenantId, resellerId, "aniversariantes");
+    expect(birthdays.map((c) => c.name)).toEqual(["Aniversariante"]);
+
+    const old = await createResellerCustomer(tenantId, resellerId, { ...base, name: "Sumido", phone: "11955556666" });
+    if (!old.ok) throw new Error(old.error);
+    const s = await createResellerSale(tenantId, resellerId, sale([{ productId: cabo, quantity: 1 }], { customerId: old.data.id }));
+    if (!s.ok) throw new Error(s.error);
+    await prisma.resellerSale.update({
+      where: { id: s.data.id },
+      data: { createdAt: new Date(Date.now() - 65 * 24 * 60 * 60 * 1000) },
+    });
+
+    const names = async (f: "inativos30" | "inativos60" | "inativos90") =>
+      (await listResellerCustomers(tenantId, resellerId, f)).map((c) => c.name);
+    expect(await names("inativos30")).toEqual(["Sumido"]);
+    expect(await names("inativos60")).toEqual(["Sumido"]);
+    expect(await names("inativos90")).toEqual([]);
+  });
+
+  it("exclusão a pedido do cliente apaga os dados e mantém as vendas sem o vínculo", async () => {
+    const maria = (await findCustomerByPhone(tenantId, resellerId, "11987654321"))!;
+    const salesBefore = await prisma.resellerSale.count({ where: { customerId: maria.id } });
+    expect(salesBefore).toBe(2);
+    const d = await deleteResellerCustomer(tenantId, resellerId, maria.id);
+    expect(d.ok).toBe(true);
+    expect(await prisma.resellerCustomer.findUnique({ where: { id: maria.id } })).toBeNull();
+    expect(await prisma.resellerSale.count({ where: { customerId: maria.id } })).toBe(0);
+    expect(await prisma.resellerSale.count({ where: { resellerId, customerId: null } })).toBeGreaterThan(0);
   });
 });

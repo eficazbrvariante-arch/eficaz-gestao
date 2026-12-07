@@ -9,6 +9,7 @@ import type { PdvProduct, ResellerReceipt } from "@/modules/reseller-portal/pdv-
 import { applyDiscounts, parseMoneyInput, type DiscountInput } from "@/modules/displays/transfer";
 import { createResellerSaleAction } from "../actions";
 import { SaleReceipt } from "./sale-receipt";
+import { CustomerPicker, type PickedCustomer } from "./customer-picker";
 
 type Method = "PIX" | "CASH" | "DEBIT" | "CREDIT";
 
@@ -69,6 +70,7 @@ export function PdvTerminal({
   const [saleDiscount, setSaleDiscount] = useState<DiscountDraft | null>(null);
   const [pinStep, setPinStep] = useState<{ loss: number } | null>(null);
   const [pin, setPin] = useState("");
+  const [customer, setCustomer] = useState<PickedCustomer | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const available = useMemo(() => products.filter((p) => p.displayId === displayId), [products, displayId]);
@@ -174,6 +176,7 @@ export function PdvTerminal({
         })),
         saleDiscount: toDiscount(saleDiscount ?? undefined),
         pin: withPin,
+        customerId: customer?.id ?? null,
       });
       if (result.error || !result.receipt) {
         // Mantém o mesmo `requestId`: tentar de novo nunca grava duas vendas.
@@ -200,6 +203,7 @@ export function PdvTerminal({
     setCart({});
     setMethod(null);
     clearDiscounts();
+    setCustomer(null);
     setError(undefined);
     setNotice(undefined);
     setRequestId(newRequestId());
@@ -462,6 +466,8 @@ export function PdvTerminal({
             O desconto sai do seu ganho — o repasse à Eficaz BR não muda.
           </p>
         )}
+
+        {lines.length > 0 && <CustomerPicker value={customer} onChange={setCustomer} />}
 
         <p className="mb-2 text-sm font-medium text-neutral-700">Forma de pagamento</p>
         <div className="mb-4 grid grid-cols-2 gap-2">

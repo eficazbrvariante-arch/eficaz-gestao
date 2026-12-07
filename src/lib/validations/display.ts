@@ -150,3 +150,57 @@ export const resellerSaleSchema = z.object({
 export type ResellerSaleInput = z.input<typeof resellerSaleSchema>;
 
 export const pinSchema = z.string().trim().regex(/^[0-9]{4,6}$/,"O PIN deve ter de 4 a 6 números");
+
+// ---------------------------------------------------------------- Clientes do representante
+
+/** Texto do consentimento mostrado no cadastro — gravado junto com o cliente. */
+export const CUSTOMER_CONSENT_TEXT =
+  "O cliente autorizou o cadastro do nome, telefone e aniversário para registro das compras e, se marcado, " +
+  "o contato por WhatsApp e o envio de promoções. Pode pedir a exclusão dos dados a qualquer momento.";
+
+/** Telefone brasileiro só com dígitos e DDD (10 ou 11 dígitos); tira o 55 do começo. */
+export function normalizeCustomerPhone(raw: string) {
+  let digits = String(raw ?? "").replace(/[^0-9]/g, "");
+  if ((digits.length === 12 || digits.length === 13) && digits.startsWith("55")) digits = digits.slice(2);
+  return digits.length === 10 || digits.length === 11 ? digits : null;
+}
+
+const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+export const resellerCustomerSchema = z
+  .object({
+    name: z.string().trim().min(2, "Informe o nome").max(80, "Nome muito longo"),
+    phone: z
+      .string()
+      .trim()
+      .transform((v, ctx) => {
+        const phone = normalizeCustomerPhone(v);
+        if (!phone) ctx.addIssue({ code: "custom", message: "Telefone com DDD, ex.: (11) 98765-4321" });
+        return phone ?? "";
+      }),
+    birthDay: z.coerce.number().int().min(1).max(31).nullish(),
+    birthMonth: z.coerce.number().int().min(1).max(12).nullish(),
+    instagram: z
+      .string()
+      .trim()
+      .max(40)
+      .transform((v) => v.replace(/^@+/, "").trim() || null)
+      .nullish(),
+    acceptsWhatsapp: z.boolean().default(false),
+    acceptsPromotions: z.boolean().default(false),
+    consent: z.literal(true, { message: "Confirme que o cliente autorizou o cadastro" }),
+  })
+  .refine((c) => (c.birthDay == null) === (c.birthMonth == null), {
+    message: "Informe o dia e o mês do aniversário (ou deixe os dois em branco)",
+  })
+  .refine((c) => c.birthDay == null || c.birthMonth == null || c.birthDay <= DAYS_IN_MONTH[c.birthMonth - 1], {
+    message: "Dia do aniversário inválido para o mês",
+  });
+export type ResellerCustomerInput = z.input<typeof resellerCustomerSchema>;
+
+/** (11) 98765-4321 a partir dos dígitos gravados. */
+export function formatCustomerPhone(phone: string) {
+  return phone.length === 11
+    ? `(${phone.slice(0, 2)}) ${phone.slice(2, 7)}-${phone.slice(7)}`
+    : `(${phone.slice(0, 2)}) ${phone.slice(2, 6)}-${phone.slice(6)}`;
+}

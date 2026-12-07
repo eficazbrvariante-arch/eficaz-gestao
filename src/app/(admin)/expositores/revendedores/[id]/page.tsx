@@ -32,9 +32,12 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
         take: 20,
         include: { display: { select: { code: true } } },
       },
+      // Só a contagem: os dados dos clientes ficam com o representante.
+      _count: { select: { customers: true } },
     },
   });
   if (!reseller) notFound();
+  const customerCount = reseller._count.customers;
 
   const showCost = canViewProductCost(user.role);
   const products = await listPricedProducts(user.tenantId, { resellerId: reseller.id });
@@ -55,7 +58,7 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
     <div>
       <PageHeader
         title={reseller.name}
-        description={`Últimos acertos: ${formatBRL(totalNet)} líquido · ${formatBRL(pending)} a receber`}
+        description={`Últimos acertos: ${formatBRL(totalNet)} líquido · ${formatBRL(pending)} a receber · ${customerCount} ${customerCount === 1 ? "cliente cadastrado" : "clientes cadastrados"} no portal`}
         actions={
           <Link
             href="/expositores/revendedores"

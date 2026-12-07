@@ -19,6 +19,7 @@ function receiptText(receipt: ResellerReceipt) {
     "Comprovante de venda nº " + receipt.number + " — " + formatDateTime(receipt.createdAt),
     "_Não é documento fiscal_",
   ];
+  if (receipt.customerFirstName) lines.push("Cliente: " + receipt.customerFirstName);
   if (receipt.status === "CANCELED") lines.push("*VENDA CANCELADA*");
   lines.push("");
   for (const item of receipt.items) {
@@ -80,6 +81,7 @@ export function SaleReceipt({ receipt, onNewSale }: { receipt: ResellerReceipt; 
           <span>Venda nº {receipt.number}</span>
           <span>{formatDateTime(receipt.createdAt)}</span>
         </div>
+        {receipt.customerFirstName && <p className="mb-2 text-xs">Cliente: {receipt.customerFirstName}</p>}
         {receipt.status === "CANCELED" && (
           <p className="mb-2 text-center font-sans font-bold text-red-600">VENDA CANCELADA</p>
         )}

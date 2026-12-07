@@ -191,6 +191,7 @@ model Tenant {
   resellerProductCommissions     ResellerProductCommission[]
   restockRequests                RestockRequest[]
   resellerSales                  ResellerSale[]
+  resellerCustomers              ResellerCustomer[]
   resellerCashClosings           ResellerCashClosing[]
 
   // Central de Atendimento WhatsApp (ver bloco "Fase 9" no fim do arquivo).
@@ -2849,6 +2850,7 @@ model Reseller {
   restockRequests RestockRequest[]
   sales           ResellerSale[]
   cashClosings    ResellerCashClosing[]
+  customers       ResellerCustomer[]
 
   @@index([tenantId, status])
   @@map("resellers")
@@ -2955,7 +2957,7 @@ model DisplayMovement {
   product      Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
   settlement   DisplaySettlement? @relation(fields: [settlementId], references: [id], onDelete: SetNull)
   resellerSale ResellerSale?      @relation(fields: [resellerSaleId], references: [id], onDelete: SetNull)
-  user         User?              @relation("DisplayMovementUser", fields: [userId], references: [id])
+  user         User?              @relation("DisplayMovementUser", fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([tenantId, createdAt])
   @@index([displayId, createdAt])
@@ -3196,10 +3198,13 @@ model ResellerSale {
   cancelReason    String?
   closingId       String?
   settlementId    String?
+  /// Cliente do representante (opcional, cadastrado no PDV).
+  customerId      String?
   createdAt       DateTime           @default(now())
 
   tenant     Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   reseller   Reseller             @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+  customer   ResellerCustomer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
   display    Display              @relation(fields: [displayId], references: [id], onDelete: Cascade)
   closing    ResellerCashClosing? @relation(fields: [closingId], references: [id], onDelete: SetNull)
   settlement DisplaySettlement?   @relation(fields: [settlementId], references: [id], onDelete: SetNull)
@@ -3210,11 +3215,44 @@ model ResellerSale {
   @@unique([resellerId, clientRequestId])
   @@index([tenantId, createdAt])
   @@index([displayId, settlementId])
+  @@index([customerId])
   @@map("reseller_sales")
 }
 
+/// Cliente de um representante, cadastrado no PDV do portal (opcional).
+/// Dados pessoais: só o próprio representante vê (administrativo com PIN);
+/// a loja vê apenas contagens. Um telefone por representante.
+model ResellerCustomer {
+  id                String    @id @default(cuid())
+  tenantId          String
+  resellerId        String
+  name              String
+  /// Só dígitos, com DDD (ex.: 11987654321).
+  phone             String
+  birthDay          Int?
+  birthMonth        Int?
+  instagram         String?
+  /// Preferências de comunicação.
+  acceptsWhatsapp   Boolean   @default(false)
+  acceptsPromotions Boolean   @default(false)
+  /// Consentimento (LGPD): quando foi dado e o texto mostrado na hora.
+  consentAt         DateTime?
+  consentText       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reseller Reseller       @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+  sales    ResellerSale[]
+
+  @@unique([resellerId, phone])
+  @@index([tenantId])
+  @@index([resellerId, birthMonth, birthDay])
+  @@map("reseller_customers")
+}
+
 model ResellerSaleItem {
-  id            String  @id @default(cuid())
+  id            String   @id @default(cuid())
   saleId        String
   productId     String
   /// Nome do produto no momento da venda (comprovante).
