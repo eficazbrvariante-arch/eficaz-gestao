@@ -2,10 +2,12 @@ import { prisma } from "@/lib/prisma";
 import { getPortalCatalog } from "@/modules/reseller-portal/portal-service";
 import { PortalPageTitle } from "../../../portal-shell";
 import { adminGate } from "../admin-gate";
-import { CatalogCart } from "./catalog-cart";
+import { getRestockSuggestions } from "@/modules/displays/display-service";
+import { CatalogCart, type PortalRestockSuggestion } from "./catalog-cart";
 
 const REQUEST_STATUS = {
   OPEN: { label: "Aguardando", className: "bg-amber-100 text-amber-800" },
+  PARTIAL: { label: "Parcialmente atendido", className: "bg-sky-100 text-sky-800" },
   DONE: { label: "Atendido", className: "bg-green-100 text-green-800" },
   CANCELED: { label: "Cancelado", className: "bg-neutral-100 text-neutral-600" },
 } as const;
@@ -33,6 +35,13 @@ export default async function RepresentanteReposicaoPage({
       include: { items: { include: { product: { select: { name: true } } } } },
     }),
   ]);
+  const suggestionLists = await Promise.all(displays.map((d) => getRestockSuggestions(session.tenantId, d.id)));
+  const suggestions: Record<string, PortalRestockSuggestion[]> = Object.fromEntries(
+    displays.map((d, idx) => [
+      d.id,
+      suggestionLists[idx].map((s) => ({ productId: s.productId, name: s.name, suggested: s.suggested, reason: s.reason })),
+    ])
+  );
 
   return (
     <div className="space-y-8">
@@ -45,6 +54,7 @@ export default async function RepresentanteReposicaoPage({
           catalog={catalog}
           displays={displays}
           defaultDisplayId={displays.some((d) => d.id === expositor) ? expositor! : (displays[0]?.id ?? "")}
+          suggestions={suggestions}
         />
       </div>
 
@@ -58,7 +68,13 @@ export default async function RepresentanteReposicaoPage({
               <li key={r.id} className="flex flex-wrap items-start justify-between gap-2 py-3 text-sm">
                 <div>
                   <p className="text-neutral-900">
-                    {r.items.map((i) => `${i.quantity}x ${i.product.name}`).join(", ")}
+                    {r.items
+                      .map((i) =>
+                        r.status === "PARTIAL"
+                          ? `${i.quantity}x ${i.product.name} (${i.fulfilledQuantity} entregue)`
+                          : `${i.quantity}x ${i.product.name}`
+                      )
+                      .join(", ")}
                   </p>
                   <p className="text-xs text-neutral-500">{r.createdAt.toLocaleDateString("pt-BR")}</p>
                 </div>

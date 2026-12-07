@@ -116,11 +116,29 @@ function ProductThumb({ url }: { url: string | null }) {
  * de venda e repasse — sugeridos pela tabela (revendedor → padrão → loja) e
  * editáveis na hora.
  */
+/** Carga já montada ao abrir: vinda de um pedido de reposição ou da sugestão. */
+export type LoadPrefill = {
+  label: string;
+  restockRequestId?: string;
+  items: { productId: string; quantity: number }[];
+};
+
+function prefillLines(products: LoadableProduct[], prefill?: LoadPrefill): LoadLine[] {
+  if (!prefill) return [];
+  const byId = new Map(products.map((p) => [p.id, p]));
+  return prefill.items.flatMap(({ productId, quantity }) => {
+    const product = byId.get(productId);
+    if (!product || quantity < 1) return [];
+    return [{ ...newLine(product), quantity: String(Math.min(quantity, product.stockQty)) }];
+  });
+}
+
 export function LoadForm({
   displayId,
   products,
   resellerName,
   canOverrideBlock = false,
+  prefill,
 }: {
   displayId: string;
   products: LoadableProduct[];
@@ -128,6 +146,7 @@ export function LoadForm({
   resellerName: string | null;
   /** Admin pode liberar a carga de revendedor bloqueado (inadimplência/limite), confirmando. */
   canOverrideBlock?: boolean;
+  prefill?: LoadPrefill;
 }) {
   const router = useRouter();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -135,7 +154,9 @@ export function LoadForm({
   const [term, setTerm] = useState("");
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [lines, setLines] = useState<LoadLine[]>([]);
+  const [lines, setLines] = useState<LoadLine[]>(() => prefillLines(products, prefill));
+  const [restockRequestId, setRestockRequestId] = useState(prefill?.restockRequestId);
+  const missingFromPrefill = prefill ? prefill.items.filter((i) => !products.some((p) => p.id === i.productId)).length : 0;
   const [saveAsResellerPrice, setSaveAsResellerPrice] = useState(true);
   const [feedback, setFeedback] = useState<Feedback>({});
   const [isPending, startTransition] = useTransition();
@@ -231,6 +252,7 @@ export function LoadForm({
           quantity: c.quantity,
           unitPrice: c.price!,
           transferPrice: c.transfer!,
+          restockRequestId,
           saveAsResellerPrice:
             !!resellerName &&
             saveAsResellerPrice &&
@@ -251,6 +273,7 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
         }
       }
       setLines(failed);
+      if (failed.length === 0) setRestockRequestId(undefined);
       setFeedback({
         success: sent > 0 ? `${sent} produto(s) enviados para o expositor.` : undefined,
         error: errors.length > 0 ? `Não enviados — ${errors.join(" · ")}` : undefined,
@@ -263,6 +286,18 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
     <div>
       <FormBanner message={feedback.error} variant="error" />
       <FormBanner message={feedback.success} variant="success" />
+      {prefill && restockRequestId !== undefined && (
+        <p className="mb-3 rounded-md bg-info/10 px-3 py-2 text-sm text-info">
+          {prefill.label} — confira as quantidades antes de enviar; o pedido é marcado como parcial ou atendido
+          sozinho.
+          {missingFromPrefill > 0 && ` ${missingFromPrefill} produto(s) do pedido estão sem estoque na loja.`}
+        </p>
+      )}
+      {prefill && !prefill.restockRequestId && lines.length > 0 && (
+        <p className="mb-3 rounded-md bg-info/10 px-3 py-2 text-sm text-info">
+          {prefill.label} — nada é enviado sem você confirmar no botão abaixo.
+        </p>
+      )}
 
       <div ref={searchBoxRef} className="relative mb-3">
         <label htmlFor="load-search" className="mb-1 block text-sm font-medium text-foreground">

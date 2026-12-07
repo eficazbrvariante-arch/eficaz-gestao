@@ -82,6 +82,7 @@ export type AuditAction =
   | "display.load"
   | "display.return"
   | "display.item_price"
+  | "display.min_quantity"
   | "display.settlement"
   | "display.settlement_paid"
   | "reseller.portal_access"
@@ -165,6 +166,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "display.load": "Mercadoria enviada para expositor",
   "display.return": "Mercadoria recolhida de expositor",
   "display.item_price": "Preço de produto alterado no expositor",
+  "display.min_quantity": "Estoque mínimo do expositor alterado",
   "display.settlement": "Acerto de expositor registrado",
   "display.settlement_paid": "Acerto de expositor recebido",
   "reseller.portal_access": "Acesso ao Portal do Representante alterado",

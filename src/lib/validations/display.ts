@@ -45,6 +45,8 @@ export const displayLoadSchema = z
     saveAsResellerPrice: z.boolean().optional(),
     /** Admin confirma a carga mesmo com o revendedor bloqueado (inadimplência/limite). */
     overrideBlock: z.boolean().optional(),
+    /** Pedido de reposição que esta carga atende (parcial ou total). */
+    restockRequestId: z.string().trim().max(40).optional(),
   })
   .refine((d) => d.transferPrice <= d.unitPrice, transferNotAbovePrice);
 

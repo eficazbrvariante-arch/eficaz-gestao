@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/lib/prisma";
 import {
   getResellerFinancialPosition,
+  getRestockSuggestions,
   loadDisplay,
   receiveSettlement,
   settleDisplay,
@@ -591,5 +592,66 @@ describe("Etapa 5 — controle financeiro", () => {
     expect(p.restockBlockedReason).toContain("limite");
     await prisma.reseller.update({ where: { id: otherResellerId }, data: { creditLimit: 100_000 } });
     expect((await position()).restockBlockedReason).toBeNull();
+  });
+});
+
+describe("Etapa 6 — reposição inteligente", () => {
+  let capinha: string;
+
+  beforeAll(async () => {
+    capinha = (
+      await prisma.product.create({ data: { tenantId, name: "Capinha QA", salePrice: 30, costPrice: 8, stockQty: 10 } })
+    ).id;
+    await prisma.displayItem.create({
+      data: { tenantId, displayId, productId: capinha, quantity: 1, unitPrice: 30, transferPrice: 18, minQuantity: 4 },
+    });
+  });
+
+  it("sugere pelo mínimo e pelo giro, descontando o que já foi pedido", async () => {
+    const r = await createResellerSale(tenantId, resellerId, sale([{ productId: capinha, quantity: 1 }]));
+    if (!r.ok) throw new Error(r.error);
+    const suggestion = (await getRestockSuggestions(tenantId, displayId)).find((s) => s.productId === capinha);
+    expect(suggestion).toMatchObject({ onDisplay: 0, soldInWindow: 1, target: 4, suggested: 4 });
+
+    const request = await createRestockRequest(tenantId, resellerId, {
+      displayId,
+      items: [{ productId: capinha, quantity: 4 }],
+    });
+    if (!request.ok) throw new Error(request.error);
+    // Já pedido: some da sugestão para não pedir em dobro.
+    expect((await getRestockSuggestions(tenantId, displayId)).find((s) => s.productId === capinha)).toBeUndefined();
+  });
+
+  it("carga do pedido: parcial → atendido, com o movimento ligado ao pedido", async () => {
+    const request = await prisma.restockRequest.findFirstOrThrow({
+      where: { tenantId, resellerId, status: "OPEN", items: { some: { productId: capinha } } },
+    });
+    const load = { productId: capinha, unitPrice: 30, transferPrice: 18, restockRequestId: request.id };
+
+    // Pedido de um ponto não serve para carga em outro.
+    expect((await loadDisplay(actor, otherDisplayId, { ...load, quantity: 1 })).ok).toBe(false);
+
+    const first = await loadDisplay(actor, displayId, { ...load, quantity: 3 });
+    if (!first.ok) throw new Error(first.error);
+    expect(first.data.fulfilled).toMatchObject({ requestId: request.id, status: "PARTIAL" });
+    const partial = await prisma.restockRequest.findUniqueOrThrow({ where: { id: request.id }, include: { items: true } });
+    expect(partial.status).toBe("PARTIAL");
+    expect(partial.items[0].fulfilledQuantity).toBe(3);
+    expect(partial.handledAt).toBeNull();
+
+    const second = await loadDisplay(actor, displayId, { ...load, quantity: 2 });
+    if (!second.ok) throw new Error(second.error);
+    const done = await prisma.restockRequest.findUniqueOrThrow({ where: { id: request.id }, include: { items: true } });
+    expect(done.status).toBe("DONE");
+    expect(done.items[0].fulfilledQuantity).toBe(4); // não passa do pedido
+    expect(done.handledById).toBe(actor.id);
+
+    const movements = await prisma.displayMovement.findMany({ where: { restockRequestId: request.id } });
+    expect(movements.map((m) => m.quantity).sort()).toEqual([2, 3]);
+    expect(await qty(capinha)).toBe(5);
+    expect((await prisma.product.findUniqueOrThrow({ where: { id: capinha } })).stockQty).toBe(5);
+
+    // Pedido encerrado não aceita mais carga.
+    expect((await loadDisplay(actor, displayId, { ...load, quantity: 1 })).ok).toBe(false);
   });
 });

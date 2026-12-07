@@ -11,6 +11,7 @@ import { FormBanner } from "@/components/ui/form-banner";
 import {
   receiveSettlementAction,
   returnFromDisplayAction,
+  setDisplayItemMinQuantityAction,
   setDisplayRetiredAction,
   settleDisplayAction,
   updateDisplayItemPriceAction,
@@ -323,6 +324,52 @@ export function ReturnItemButton({
       className="text-sm text-text-secondary hover:underline disabled:opacity-50"
     >
       {isPending ? "..." : "Recolher"}
+    </button>
+  );
+}
+
+/** Estoque mínimo do produto no expositor — base da reposição sugerida. */
+export function MinQuantityButton({
+  displayId,
+  productId,
+  productName,
+  current,
+}: {
+  displayId: string;
+  productId: string;
+  productName: string;
+  current: number;
+}) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+
+  function onClick() {
+    const answer = window.prompt(
+      `Estoque mínimo de ${productName} neste expositor (0 = sem mínimo; a sugestão usa só o giro):`,
+      String(current)
+    );
+    if (answer === null) return;
+    const value = Number(answer.trim());
+    if (!Number.isInteger(value) || value < 0 || value > 9999) {
+      window.alert("Informe um número inteiro de 0 a 9999.");
+      return;
+    }
+    startTransition(async () => {
+      const result = await setDisplayItemMinQuantityAction(displayId, productId, value);
+      if (result.error) window.alert(result.error);
+      router.refresh();
+    });
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={isPending}
+      title="Estoque mínimo no expositor"
+      className="whitespace-nowrap text-sm text-text-secondary hover:underline disabled:opacity-50"
+    >
+      {isPending ? "..." : `Mín. ${current}`}
     </button>
   );
 }

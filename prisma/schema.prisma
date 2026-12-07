@@ -2919,6 +2919,8 @@ model DisplayItem {
   /// transferPrice. Nulo = vale a tabela (revendedor → padrão); sem tabela,
   /// o repasse é o preço inteiro (ganho zero).
   transferPrice Decimal? @db.Decimal(10, 2)
+  /// Estoque mínimo no expositor (base da sugestão de reposição).
+  minQuantity   Int      @default(0)
   updatedAt     DateTime @updatedAt
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -3034,20 +3036,24 @@ model DisplayMovement {
   settlementId     String?
   /// Venda do PDV do portal que gerou este movimento (SOLD / SALE_CANCEL).
   resellerSaleId   String?
+  /// Pedido de reposição atendido por esta carga (LOAD).
+  restockRequestId String?
   /// Quem da loja fez o movimento. Nulo = feito pelo representante no portal.
   userId           String?
   createdAt        DateTime            @default(now())
 
-  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  display      Display            @relation(fields: [displayId], references: [id], onDelete: Cascade)
-  product      Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
-  settlement   DisplaySettlement? @relation(fields: [settlementId], references: [id], onDelete: SetNull)
-  resellerSale ResellerSale?      @relation(fields: [resellerSaleId], references: [id], onDelete: SetNull)
-  user         User?              @relation("DisplayMovementUser", fields: [userId], references: [id], onDelete: Restrict)
+  tenant         Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  display        Display            @relation(fields: [displayId], references: [id], onDelete: Cascade)
+  product        Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
+  settlement     DisplaySettlement? @relation(fields: [settlementId], references: [id], onDelete: SetNull)
+  resellerSale   ResellerSale?      @relation(fields: [resellerSaleId], references: [id], onDelete: SetNull)
+  restockRequest RestockRequest?    @relation(fields: [restockRequestId], references: [id], onDelete: SetNull)
+  user           User?              @relation("DisplayMovementUser", fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([tenantId, createdAt])
   @@index([displayId, createdAt])
   @@index([resellerSaleId])
+  @@index([restockRequestId])
   @@map("display_movements")
 }
 
@@ -3219,6 +3225,8 @@ model ResellerLoginAttempt {
 /// CANCELED: recusado/cancelado.
 enum RestockRequestStatus {
   OPEN
+  /// Parte já foi carregada no expositor; falta o resto.
+  PARTIAL
   DONE
   CANCELED
 }
@@ -3240,6 +3248,8 @@ model RestockRequest {
   display   Display?             @relation(fields: [displayId], references: [id], onDelete: SetNull)
   handledBy User?                @relation("RestockRequestHandledBy", fields: [handledById], references: [id], onDelete: SetNull)
   items     RestockRequestItem[]
+  /// Cargas feitas para atender este pedido.
+  movements DisplayMovement[]
 
   @@index([tenantId, status, createdAt])
   @@index([resellerId, createdAt])
@@ -3247,12 +3257,14 @@ model RestockRequest {
 }
 
 model RestockRequestItem {
-  id        String  @id @default(cuid())
-  requestId String
-  productId String
-  quantity  Int
+  id                String  @id @default(cuid())
+  requestId         String
+  productId         String
+  quantity          Int
   /// Preço combinado no momento do pedido (só referência).
-  unitPrice Decimal @db.Decimal(10, 2)
+  unitPrice         Decimal @db.Decimal(10, 2)
+  /// Quanto já foi carregado no expositor por conta deste pedido.
+  fulfilledQuantity Int     @default(0)
 
   request RestockRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
   product Product        @relation(fields: [productId], references: [id], onDelete: Cascade)

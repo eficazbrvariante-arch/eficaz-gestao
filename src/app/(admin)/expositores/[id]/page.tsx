@@ -4,7 +4,12 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
-import { getPendingPdvSales, listPricedProducts, resolveItemTransfers } from "@/modules/displays/display-service";
+import {
+  getPendingPdvSales,
+  getRestockSuggestions,
+  listPricedProducts,
+  resolveItemTransfers,
+} from "@/modules/displays/display-service";
 import { unitGain } from "@/modules/displays/transfer";
 import { formatBRL, formatDate, formatDateTime } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
@@ -22,20 +27,28 @@ import {
 import { OCCURRENCE_LABELS } from "@/modules/displays/occurrences";
 import {
   EditItemPriceButton,
+  MinQuantityButton,
   ReceiveSettlementForm,
   RetireDisplayButton,
   ReturnItemButton,
   SettlementForm,
 } from "./stock-forms";
-import { LoadForm } from "./load-form";
+import { LoadForm, type LoadPrefill } from "./load-form";
 
 /** Acerto vencido (fora do render, para o componente continuar puro). */
 function isPastDue(date: Date) {
   return date.getTime() < Date.now();
 }
 
-export default async function ExpositorPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ExpositorPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ pedido?: string; sugestao?: string }>;
+}) {
   const { id } = await params;
+  const query = await searchParams;
   const user = await requireUser();
   if (!canManageDisplays(user.role)) return <NoDisplayPermission />;
 
@@ -86,7 +99,7 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
         }),
       ]);
 
-  const [transfers, pendingPdv, pdvSales] = await Promise.all([
+  const [transfers, pendingPdv, pdvSales, suggestions, restockRequest] = await Promise.all([
     resolveItemTransfers(prisma, user.tenantId, display.resellerId, display.items),
     getPendingPdvSales(user.tenantId, display.id),
     prisma.resellerSale.findMany({
@@ -95,7 +108,37 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
       take: 20,
       include: { items: { select: { name: true, quantity: true } } },
     }),
+    retired ? Promise.resolve([]) : getRestockSuggestions(user.tenantId, display.id),
+    // "Fazer a carga" de um pedido do representante: a carga já abre montada.
+    query.pedido && display.resellerId && !retired
+      ? prisma.restockRequest.findFirst({
+          where: {
+            id: query.pedido,
+            tenantId: user.tenantId,
+            resellerId: display.resellerId,
+            status: { in: ["OPEN", "PARTIAL"] },
+            OR: [{ displayId: display.id }, { displayId: null }],
+          },
+          include: { items: { select: { productId: true, quantity: true, fulfilledQuantity: true } } },
+        })
+      : Promise.resolve(null),
   ]);
+  const prefill: LoadPrefill | undefined = restockRequest
+    ? {
+        label: `Carga do pedido de reposição de ${formatDate(restockRequest.createdAt)}`,
+        restockRequestId: restockRequest.id,
+        items: restockRequest.items.map((i) => ({
+          productId: i.productId,
+          quantity: Math.max(0, i.quantity - i.fulfilledQuantity),
+        })),
+      }
+    : query.sugestao === "1" && suggestions.length > 0
+      ? {
+          label: "Carga montada pela reposição sugerida",
+          items: suggestions.map((s) => ({ productId: s.productId, quantity: s.suggested })),
+        }
+      : undefined;
+  const minByProduct = new Map(display.items.map((i) => [i.productId, i.minQuantity]));
   const items = display.items.map((i) => ({
     productId: i.productId,
     name: i.product.name,
@@ -203,6 +246,12 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                               unitPrice={i.unitPrice}
                               transferPrice={i.transferMissing ? null : i.transferPrice}
                               resellerName={display.reseller?.name ?? null}
+                            />
+                            <MinQuantityButton
+                              displayId={display.id}
+                              productId={i.productId}
+                              productName={i.name}
+                              current={minByProduct.get(i.productId) ?? 0}
                             />
                             <ReturnItemButton displayId={display.id} productId={i.productId} max={i.quantity} />
                           </div>
@@ -413,10 +462,48 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
             )}
           </Card>
 
+          {!retired && suggestions.length > 0 && (
+            <Card>
+              <CardTitle>Reposição sugerida</CardTitle>
+              <p className="mb-3 text-xs text-text-muted">
+                Pelo giro dos últimos 30 dias (vendas do PDV e não registradas) até a próxima visita (15 dias) e pelo
+                estoque mínimo de cada produto. É só sugestão — nada é enviado sem confirmar a carga.
+              </p>
+              <ul className="mb-3 divide-y divide-border text-sm">
+                {suggestions.map((s) => (
+                  <li key={s.productId} className="flex items-start justify-between gap-3 py-2">
+                    <div className="min-w-0">
+                      <p className="text-foreground">{s.name}</p>
+                      <p className="text-xs text-text-muted">
+                        tem {s.onDisplay} · alvo {s.target}
+                        {s.reason && <> · {s.reason}</>}
+                      </p>
+                    </div>
+                    <span className={s.suggested > 0 ? "font-semibold text-brand" : "text-xs text-danger"}>
+                      {s.suggested > 0 ? `+${s.suggested}` : "sem estoque na loja"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {suggestions.some((s) => s.suggested > 0) && (
+                <Link
+                  href={`/expositores/${display.id}?sugestao=1#carga`}
+                  className="text-sm font-medium text-brand hover:underline"
+                >
+                  Usar a sugestão na carga →
+                </Link>
+              )}
+            </Card>
+          )}
+
           {!retired && (
             <Card>
-              <CardTitle>Carga / reposição</CardTitle>
+              <CardTitle>
+                <span id="carga">Carga / reposição</span>
+              </CardTitle>
               <LoadForm
+                key={prefill ? `${query.pedido ?? ""}-${query.sugestao ?? ""}` : "vazia"}
+                prefill={prefill}
                 displayId={display.id}
                 resellerName={display.reseller?.name ?? null}
                 canOverrideBlock={user.role === "ADMIN"}

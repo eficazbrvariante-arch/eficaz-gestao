@@ -27,6 +27,7 @@ import {
   returnFromDisplay,
   setDefaultResellerPrice,
   setResellerProductPrice,
+  setDisplayItemMinQuantity,
   settleDisplay,
   updateDisplayItemPrice,
 } from "@/modules/displays/display-service";
@@ -229,6 +230,7 @@ export async function loadDisplayAction(
     transferPrice: number;
     saveAsResellerPrice?: boolean;
     overrideBlock?: boolean;
+    restockRequestId?: string;
   }
 ): Promise<ActionResult> {
   const user = await requireDisplayManager();
@@ -247,7 +249,33 @@ export async function loadDisplayAction(
   });
   revalidateDisplays(displayId);
   revalidatePath("/estoque");
+  if (result.data.fulfilled) {
+    revalidatePath("/expositores/pedidos");
+    revalidatePath("/representante/admin/reposicao");
+  }
   return { success: "Mercadoria enviada para o expositor." };
+}
+
+export async function setDisplayItemMinQuantityAction(
+  displayId: string,
+  productId: string,
+  minQuantity: number
+): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  const result = await setDisplayItemMinQuantity(user, displayId, productId, minQuantity);
+  if (!result.ok) return { error: result.error };
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name,
+    action: "display.min_quantity",
+    entity: "display",
+    entityId: displayId,
+    description: result.description,
+  });
+  revalidateDisplays(displayId);
+  return { success: "Mínimo salvo." };
 }
 
 export async function updateDisplayItemPriceAction(

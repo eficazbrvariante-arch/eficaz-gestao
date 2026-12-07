@@ -10,17 +10,25 @@ import { setRestockStatusAction } from "./actions";
 export type RestockRequestView = {
   id: string;
   createdAt: Date;
-  status: "OPEN" | "DONE" | "CANCELED";
+  status: "OPEN" | "PARTIAL" | "DONE" | "CANCELED";
   notes: string | null;
   reseller: { id: string; name: string };
   display: { id: string; code: string } | null;
   handledAt: Date | null;
   handledBy: string | null;
-  items: { productId: string; name: string; quantity: number; unitPrice: number; stockQty: number }[];
+  items: {
+    productId: string;
+    name: string;
+    quantity: number;
+    fulfilledQuantity: number;
+    unitPrice: number;
+    stockQty: number;
+  }[];
 };
 
 const STATUS = {
   OPEN: { label: "Aguardando", variant: "warning" },
+  PARTIAL: { label: "Parcial", variant: "info" },
   DONE: { label: "Atendido", variant: "success" },
   CANCELED: { label: "Cancelado", variant: "neutral" },
 } as const;
@@ -82,7 +90,12 @@ function RestockRequestCard({ request: r, showReseller }: { request: RestockRequ
           <li key={i.productId} className="flex justify-between gap-2">
             <span className="text-text-secondary">
               {i.quantity}x {i.name}
-              {r.status === "OPEN" && i.stockQty < i.quantity && (
+              {i.fulfilledQuantity > 0 && (
+                <span className={i.fulfilledQuantity >= i.quantity ? "ml-1 text-xs text-success" : "ml-1 text-xs text-info"}>
+                  ({i.fulfilledQuantity >= i.quantity ? "carregado" : `${i.fulfilledQuantity} carregado(s)`})
+                </span>
+              )}
+              {(r.status === "OPEN" || r.status === "PARTIAL") && i.stockQty < i.quantity - i.fulfilledQuantity && (
                 <span className="ml-1 text-xs text-danger">(loja tem {i.stockQty})</span>
               )}
             </span>
@@ -93,10 +106,13 @@ function RestockRequestCard({ request: r, showReseller }: { request: RestockRequ
       {r.notes && <p className="mb-2 text-xs italic text-text-muted">“{r.notes}”</p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-text-muted">Total no preço combinado: {formatBRL(total)}</span>
-        {r.status === "OPEN" ? (
+        {r.status === "OPEN" || r.status === "PARTIAL" ? (
           <span className="flex gap-3">
             {r.display && (
-              <Link href={`/expositores/${r.display.id}`} className="text-sm font-medium text-brand hover:underline">
+              <Link
+                href={`/expositores/${r.display.id}?pedido=${r.id}`}
+                className="text-sm font-medium text-brand hover:underline"
+              >
                 Fazer a carga
               </Link>
             )}
@@ -106,7 +122,7 @@ function RestockRequestCard({ request: r, showReseller }: { request: RestockRequ
               onClick={() => handle("DONE")}
               className="text-sm font-medium text-success hover:underline disabled:opacity-50"
             >
-              Marcar atendido
+              {r.status === "PARTIAL" ? "Encerrar como atendido" : "Marcar atendido"}
             </button>
             <button
               type="button"

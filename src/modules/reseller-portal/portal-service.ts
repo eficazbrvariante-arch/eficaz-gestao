@@ -271,7 +271,7 @@ export async function createRestockRequest(
 
 export async function listRestockRequests(
   tenantId: string,
-  where: { resellerId?: string; status?: "OPEN" | "DONE" | "CANCELED" } = {}
+  where: { resellerId?: string; status?: "OPEN" | "PARTIAL" | "DONE" | "CANCELED" } = {}
 ) {
   const requests = await prisma.restockRequest.findMany({
     where: { tenantId, ...where },
@@ -297,6 +297,7 @@ export async function listRestockRequests(
       productId: i.productId,
       name: i.product.name,
       quantity: i.quantity,
+      fulfilledQuantity: i.fulfilledQuantity,
       unitPrice: Number(i.unitPrice),
       stockQty: i.product.stockQty,
     })),
@@ -309,8 +310,9 @@ export async function setRestockRequestStatus(
   status: "DONE" | "CANCELED",
   userId: string
 ) {
+  // Parcial também pode ser encerrado (atendido do jeito que ficou) ou cancelado o resto.
   const updated = await prisma.restockRequest.updateMany({
-    where: { id: requestId, tenantId, status: "OPEN" },
+    where: { id: requestId, tenantId, status: { in: ["OPEN", "PARTIAL"] } },
     data: { status, handledAt: new Date(), handledById: userId },
   });
   if (updated.count === 0) return { ok: false, error: "Pedido não encontrado ou já tratado." } as const;

@@ -11,6 +11,7 @@ import {
 } from "@/lib/validations/display";
 import { resolveTransferPrice, round2, summarizeLines } from "./transfer";
 import { computeFinancialPosition, dueDateFor, restockBlockReason, settlementOutstanding } from "./financial";
+import { RESTOCK_WINDOW_DAYS, restockStatusFor, suggestRestock } from "./restock";
 import {
   allocateMissing,
   isLoss,
@@ -121,7 +122,8 @@ export async function loadDisplay(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." } as const;
   }
-  const { productId, quantity, unitPrice, transferPrice, saveAsResellerPrice, overrideBlock } = parsed.data;
+  const { productId, quantity, unitPrice, transferPrice, saveAsResellerPrice, overrideBlock, restockRequestId } =
+    parsed.data;
 
   return run(() =>
     prisma.$transaction(async (tx) => {
@@ -199,6 +201,37 @@ export async function loadDisplay(
           update: { price: unitPrice, transferPrice },
         });
       }
+      // Carga que atende um pedido de reposição: soma no atendido e o pedido
+      // fica Parcial ou Atendido sozinho.
+      let fulfilled: { requestId: string; status: "OPEN" | "PARTIAL" | "DONE" } | null = null;
+      if (restockRequestId) {
+        const request = await tx.restockRequest.findFirst({
+          where: {
+            id: restockRequestId,
+            tenantId: actor.tenantId,
+            status: { in: ["OPEN", "PARTIAL"] },
+            resellerId: display.reseller?.id ?? "__sem_revendedor__",
+            OR: [{ displayId: display.id }, { displayId: null }],
+          },
+          include: { items: true },
+        });
+        if (!request) throw new DisplayError("Pedido de reposição não encontrado, já tratado ou de outro ponto.");
+        const item = request.items.find((i) => i.productId === product.id);
+        if (item) {
+          const next = Math.min(item.quantity, item.fulfilledQuantity + quantity);
+          await tx.restockRequestItem.update({ where: { id: item.id }, data: { fulfilledQuantity: next } });
+          item.fulfilledQuantity = next;
+          const status = restockStatusFor(request.items);
+          await tx.restockRequest.update({
+            where: { id: request.id },
+            data: {
+              status,
+              ...(status === "DONE" ? { handledAt: new Date(), handledById: actor.id } : {}),
+            },
+          });
+          fulfilled = { requestId: request.id, status };
+        }
+      }
       await tx.displayMovement.create({
         data: {
           tenantId: actor.tenantId,
@@ -208,9 +241,11 @@ export async function loadDisplay(
           quantity,
           unitPrice,
           userId: actor.id,
+          restockRequestId: fulfilled?.requestId ?? null,
         },
       });
       return {
+        fulfilled,
         description: `${quantity}x ${product.name} → ${display.code}${
           overridden ? ` (carga liberada pelo Admin apesar do bloqueio: ${overridden})` : ""
         }`,
@@ -1156,4 +1191,84 @@ export async function getFinancialAlerts(tenantId: string) {
       exposure: r.position.exposure,
       creditLimit: r.position.creditLimit,
     }));
+}
+
+// ---------------------------------------------------------------- Reposição inteligente
+
+/**
+ * Sugestão de reposição do expositor (ver `restock.ts`): estoque mínimo,
+ * giro dos últimos 30 dias (PDV + venda não registrada), o que já foi pedido
+ * e o estoque central. Só sugere — a carga/pedido pede confirmação.
+ */
+export async function getRestockSuggestions(tenantId: string, displayId: string, now = new Date()) {
+  const since = new Date(now.getTime() - RESTOCK_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const display = await prisma.display.findFirst({
+    where: { id: displayId, tenantId },
+    select: { id: true, resellerId: true },
+  });
+  if (!display) return [];
+  const [items, pdvSold, unregistered, pending] = await Promise.all([
+    prisma.displayItem.findMany({
+      where: { displayId: display.id },
+      include: { product: { select: { name: true, stockQty: true, active: true } } },
+    }),
+    prisma.resellerSaleItem.groupBy({
+      by: ["productId"],
+      where: { sale: { displayId: display.id, status: "COMPLETED", createdAt: { gte: since } } },
+      _sum: { quantity: true },
+    }),
+    prisma.displayOccurrence.groupBy({
+      by: ["productId"],
+      where: { displayId: display.id, type: "UNREGISTERED_SALE", createdAt: { gte: since } },
+      _sum: { quantity: true },
+    }),
+    display.resellerId
+      ? prisma.restockRequestItem.findMany({
+          where: {
+            request: {
+              tenantId,
+              resellerId: display.resellerId,
+              status: { in: ["OPEN", "PARTIAL"] },
+              OR: [{ displayId: display.id }, { displayId: null }],
+            },
+          },
+          select: { productId: true, quantity: true, fulfilledQuantity: true },
+        })
+      : Promise.resolve([]),
+  ]);
+  const sold = new Map<string, number>();
+  for (const row of [...pdvSold, ...unregistered]) {
+    sold.set(row.productId, (sold.get(row.productId) ?? 0) + (row._sum.quantity ?? 0));
+  }
+  const requested = new Map<string, number>();
+  for (const p of pending) {
+    requested.set(p.productId, (requested.get(p.productId) ?? 0) + Math.max(0, p.quantity - p.fulfilledQuantity));
+  }
+  return suggestRestock(
+    items
+      .filter((i) => i.product.active)
+      .map((i) => ({
+        productId: i.productId,
+        name: i.product.name,
+        onDisplay: i.quantity,
+        minQuantity: i.minQuantity,
+        soldInWindow: sold.get(i.productId) ?? 0,
+        centralStock: Math.max(0, i.product.stockQty),
+        pendingRequested: requested.get(i.productId) ?? 0,
+      }))
+  );
+}
+
+/** Estoque mínimo de um produto no expositor. */
+export async function setDisplayItemMinQuantity(actor: Actor, displayId: string, productId: string, minQuantity: number) {
+  if (!Number.isInteger(minQuantity) || minQuantity < 0 || minQuantity > 9999) {
+    return { ok: false, error: "Mínimo inválido." } as const;
+  }
+  const item = await prisma.displayItem.findFirst({
+    where: { displayId, productId, tenantId: actor.tenantId },
+    select: { id: true, product: { select: { name: true } }, display: { select: { code: true } } },
+  });
+  if (!item) return { ok: false, error: "Produto não está neste expositor." } as const;
+  await prisma.displayItem.update({ where: { id: item.id }, data: { minQuantity } });
+  return { ok: true, description: `Mínimo de ${item.product.name} em ${item.display.code}: ${minQuantity}` } as const;
 }
