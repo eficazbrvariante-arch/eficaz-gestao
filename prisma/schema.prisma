@@ -2918,6 +2918,10 @@ enum DisplayMovementType {
   LOAD
   RETURN
   SOLD
+  /// Venda do PDV do portal cancelada — a mercadoria voltou ao saldo do expositor.
+  SALE_CANCEL
+  /// Perda apurada na conferência (extravio, furto, dano).
+  LOSS
 }
 
 model DisplayMovement {
@@ -2937,18 +2941,25 @@ model DisplayMovement {
   /// Só em SOLD (modelo de repasse): repasse por unidade. Aí
   /// `commissionAmount` guarda o ganho do revendedor na linha.
   transferPrice    Decimal?            @db.Decimal(10, 2)
+  /// Custo unitário do produto no momento do movimento (lucro bruto).
+  costPrice        Decimal?            @db.Decimal(10, 2)
   settlementId     String?
-  userId           String
+  /// Venda do PDV do portal que gerou este movimento (SOLD / SALE_CANCEL).
+  resellerSaleId   String?
+  /// Quem da loja fez o movimento. Nulo = feito pelo representante no portal.
+  userId           String?
   createdAt        DateTime            @default(now())
 
-  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  display    Display            @relation(fields: [displayId], references: [id], onDelete: Cascade)
-  product    Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
-  settlement DisplaySettlement? @relation(fields: [settlementId], references: [id], onDelete: SetNull)
-  user       User               @relation("DisplayMovementUser", fields: [userId], references: [id])
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  display      Display            @relation(fields: [displayId], references: [id], onDelete: Cascade)
+  product      Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
+  settlement   DisplaySettlement? @relation(fields: [settlementId], references: [id], onDelete: SetNull)
+  resellerSale ResellerSale?      @relation(fields: [resellerSaleId], references: [id], onDelete: SetNull)
+  user         User?              @relation("DisplayMovementUser", fields: [userId], references: [id])
 
   @@index([tenantId, createdAt])
   @@index([displayId, createdAt])
+  @@index([resellerSaleId])
   @@map("display_movements")
 }
 
@@ -3185,6 +3196,7 @@ model ResellerSale {
   closing    ResellerCashClosing? @relation(fields: [closingId], references: [id], onDelete: SetNull)
   settlement DisplaySettlement?   @relation(fields: [settlementId], references: [id], onDelete: SetNull)
   items      ResellerSaleItem[]
+  movements  DisplayMovement[]
 
   @@unique([resellerId, number])
   @@unique([resellerId, clientRequestId])
@@ -3200,8 +3212,10 @@ model ResellerSaleItem {
   /// Nome do produto no momento da venda (comprovante).
   name          String
   quantity      Int
-  unitPrice     Decimal @db.Decimal(10, 2)
-  transferPrice Decimal @db.Decimal(10, 2)
+  unitPrice     Decimal  @db.Decimal(10, 2)
+  transferPrice Decimal  @db.Decimal(10, 2)
+  /// Custo unitário do produto no momento da venda. Nulo em vendas antigas.
+  costPrice     Decimal? @db.Decimal(10, 2)
 
   sale    ResellerSale @relation(fields: [saleId], references: [id], onDelete: Cascade)
   product Product      @relation(fields: [productId], references: [id], onDelete: Cascade)

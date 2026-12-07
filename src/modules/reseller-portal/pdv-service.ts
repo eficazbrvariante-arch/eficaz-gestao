@@ -3,6 +3,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { resellerSaleSchema } from "@/lib/validations/display";
 import { resolveItemTransfers } from "@/modules/displays/display-service";
 import { gainMargin, round2, summarizeLines, unitGain } from "@/modules/displays/transfer";
+import { currentMonthStartISO, monthRange } from "@/lib/format";
 
 /**
  * PDV do Portal do Representante e o administrativo do revendedor.
@@ -185,7 +186,7 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
 
           const items = await tx.displayItem.findMany({
             where: { displayId: display.id, productId: { in: [...quantities.keys()] } },
-            include: { product: { select: { name: true } } },
+            include: { product: { select: { name: true, costPrice: true } } },
           });
           const byProduct = new Map(items.map((i) => [i.productId, i]));
           for (const productId of quantities.keys()) {
@@ -213,6 +214,7 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
               quantity,
               unitPrice: Number(item.unitPrice),
               transferPrice: transfers.get(productId) ?? Number(item.unitPrice),
+              costPrice: Number(item.product.costPrice),
             };
           });
           const summary = summarizeLines(lines);
@@ -235,6 +237,22 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
               itemsCount: summary.units,
               items: { create: lines },
             },
+          });
+          // Movimento do expositor no momento da venda (não só no acerto) — o
+          // acerto depois só liga estes movimentos a ele.
+          await tx.displayMovement.createMany({
+            data: lines.map((line) => ({
+              tenantId,
+              displayId: display.id,
+              productId: line.productId,
+              type: "SOLD" as const,
+              quantity: line.quantity,
+              unitPrice: line.unitPrice,
+              transferPrice: line.transferPrice,
+              commissionAmount: round2(line.quantity * (line.unitPrice - line.transferPrice)),
+              costPrice: line.costPrice,
+              resellerSaleId: sale.id,
+            })),
           });
           return (await loadReceipt(tx, tenantId, resellerId, sale.id))!;
         })
@@ -280,6 +298,20 @@ export async function cancelResellerSale(tenantId: string, resellerId: string, s
           data: { quantity: { increment: item.quantity } },
         });
       }
+      // O movimento SOLD da venda fica no histórico; o cancelamento entra como movimento próprio.
+      await tx.displayMovement.createMany({
+        data: sale.items.map((item) => ({
+          tenantId,
+          displayId: sale.displayId,
+          productId: item.productId,
+          type: "SALE_CANCEL" as const,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          transferPrice: item.transferPrice,
+          costPrice: item.costPrice,
+          resellerSaleId: sale.id,
+        })),
+      });
       return { number: sale.number };
     })
   );
@@ -346,7 +378,16 @@ export async function editResellerSale(
       if (!paymentChanged && priceChanges.length === 0) throw new PdvError("Nenhuma alteração informada.");
 
       for (const change of priceChanges) {
+        const item = itemById.get(change.itemId)!;
         await tx.resellerSaleItem.update({ where: { id: change.itemId }, data: { unitPrice: change.after } });
+        // Mantém o movimento SOLD da venda com o preço corrigido.
+        await tx.displayMovement.updateMany({
+          where: { resellerSaleId: sale.id, productId: item.productId, type: "SOLD" },
+          data: {
+            unitPrice: change.after,
+            commissionAmount: round2(item.quantity * (change.after - Number(item.transferPrice))),
+          },
+        });
       }
       const newPrices = new Map(priceChanges.map((c) => [c.itemId, c.after]));
       const summary = summarizeLines(
@@ -381,9 +422,8 @@ export async function editResellerSale(
 
 /** Números do administrativo: estoque, potenciais, ganhos e o que falta repassar. */
 export async function getResellerAdminOverview(tenantId: string, resellerId: string) {
-  const monthStart = new Date();
-  monthStart.setDate(1);
-  monthStart.setHours(0, 0, 0, 0);
+  // Dia 1 do mês no fuso da loja — nunca no relógio do servidor (UTC na Vercel).
+  const monthStart = monthRange(currentMonthStartISO()).start;
 
   const [displays, realized, monthRealized, unsettled, unpaidSettlements, settlements, requests] =
     await Promise.all([

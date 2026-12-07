@@ -50,7 +50,11 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
       movements: {
         orderBy: { createdAt: "desc" },
         take: 40,
-        include: { product: { select: { name: true } }, user: { select: { name: true } } },
+        include: {
+          product: { select: { name: true } },
+          user: { select: { name: true } },
+          resellerSale: { select: { number: true } },
+        },
       },
     },
   });
@@ -362,15 +366,27 @@ export default async function ExpositorPage({ params }: { params: Promise<{ id: 
                   <li key={m.id} className="flex justify-between gap-2">
                     <span className="text-text-secondary">
                       <Badge
-                        variant={m.type === "SOLD" ? "success" : m.type === "LOAD" ? "info" : "neutral"}
+                        variant={
+                          m.type === "SOLD"
+                            ? "success"
+                            : m.type === "LOAD"
+                              ? "info"
+                              : m.type === "LOSS" || m.type === "SALE_CANCEL"
+                                ? "danger"
+                                : "neutral"
+                        }
                         className="mr-2"
                       >
                         {MOVEMENT_LABELS[m.type]}
                       </Badge>
                       {m.quantity}x {m.product.name}
+                      {m.resellerSale && (
+                        <span className="text-text-muted"> · venda nº {m.resellerSale.number}</span>
+                      )}
                     </span>
                     <span className="shrink-0 text-xs text-text-muted">
-                      {formatDateTime(m.createdAt)} · {m.user.name}
+                      {formatDateTime(m.createdAt)} ·{" "}
+                      {m.user?.name ?? `${display.reseller?.name ?? "Representante"} (portal)`}
                     </span>
                   </li>
                 ))}

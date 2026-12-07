@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { formatBRL } from "@/lib/format";
+import { currentMonthStartISO, formatBRL, monthRange } from "@/lib/format";
 import type { PaymentMethod } from "@/generated/prisma/enums";
 import type { Prisma } from "@/generated/prisma/client";
 import {
@@ -309,7 +309,10 @@ export async function settleDisplay(
         }),
         tx.resellerSale.findMany({
           where: { displayId: display.id, settlementId: null, status: "COMPLETED" },
-          include: { items: true },
+          include: {
+            items: true,
+            movements: { where: { type: "SOLD" }, select: { id: true } },
+          },
         }),
       ]);
       const countByProduct = new Map(parsed.data.counts.map((c) => [c.productId, c.remaining]));
@@ -332,20 +335,38 @@ export async function settleDisplay(
         unregistered.map((u) => u.item)
       );
 
-      // Uma linha por produto: vendas do PDV + vendido sem registro.
-      const lines = new Map<string, { quantity: number; total: number; transfer: number }>();
-      const add = (productId: string, quantity: number, unitPrice: number, transferPrice: number) => {
-        const line = lines.get(productId) ?? { quantity: 0, total: 0, transfer: 0 };
+      // Uma linha por produto: vendas do PDV + vendido sem registro (totais do acerto).
+      type Line = { quantity: number; total: number; transfer: number };
+      const lines = new Map<string, Line>();
+      // Só o que ainda não tem movimento: vendido sem registro e vendas do PDV
+      // gravadas antes de a venda passar a gerar o próprio movimento SOLD.
+      const movementLines = new Map<string, Line>();
+      const add = (
+        target: Map<string, Line>,
+        productId: string,
+        quantity: number,
+        unitPrice: number,
+        transferPrice: number
+      ) => {
+        const line = target.get(productId) ?? { quantity: 0, total: 0, transfer: 0 };
         line.quantity += quantity;
         line.total += quantity * unitPrice;
         line.transfer += quantity * transferPrice;
-        lines.set(productId, line);
+        target.set(productId, line);
       };
+      const saleMovementIds: string[] = [];
       for (const sale of pendingSales) {
-        for (const i of sale.items) add(i.productId, i.quantity, Number(i.unitPrice), Number(i.transferPrice));
+        const hasMovements = sale.movements.length > 0;
+        saleMovementIds.push(...sale.movements.map((m) => m.id));
+        for (const i of sale.items) {
+          add(lines, i.productId, i.quantity, Number(i.unitPrice), Number(i.transferPrice));
+          if (!hasMovements) add(movementLines, i.productId, i.quantity, Number(i.unitPrice), Number(i.transferPrice));
+        }
       }
       for (const u of unregistered) {
-        add(u.item.productId, u.quantity, Number(u.item.unitPrice), transfers.get(u.item.productId) ?? Number(u.item.unitPrice));
+        const transfer = transfers.get(u.item.productId) ?? Number(u.item.unitPrice);
+        add(lines, u.item.productId, u.quantity, Number(u.item.unitPrice), transfer);
+        add(movementLines, u.item.productId, u.quantity, Number(u.item.unitPrice), transfer);
       }
 
       const summary = summarizeLines(
@@ -403,7 +424,22 @@ export async function settleDisplay(
           data: { quantity: { decrement: u.quantity } },
         });
       }
-      for (const [productId, line] of lines) {
+      // Vendas do PDV já têm o movimento SOLD desde a hora da venda: só ligam ao acerto.
+      if (saleMovementIds.length > 0) {
+        await tx.displayMovement.updateMany({
+          where: { id: { in: saleMovementIds }, settlementId: null },
+          data: { settlementId: settlement.id },
+        });
+      }
+      const costs = new Map(
+        (
+          await tx.product.findMany({
+            where: { tenantId: actor.tenantId, id: { in: [...movementLines.keys()] } },
+            select: { id: true, costPrice: true },
+          })
+        ).map((p) => [p.id, Number(p.costPrice)])
+      );
+      for (const [productId, line] of movementLines) {
         await tx.displayMovement.create({
           data: {
             tenantId: actor.tenantId,
@@ -414,6 +450,7 @@ export async function settleDisplay(
             unitPrice: round2(line.total / line.quantity),
             transferPrice: round2(line.transfer / line.quantity),
             commissionAmount: round2(line.total - line.transfer),
+            costPrice: costs.get(productId) ?? null,
             settlementId: settlement.id,
             userId: actor.id,
           },
@@ -537,9 +574,8 @@ export async function receiveSettlement(
 
 /** Números do painel: mercadoria parada nos expositores e o que falta receber. */
 export async function getDisplaysOverview(tenantId: string) {
-  const monthStart = new Date();
-  monthStart.setDate(1);
-  monthStart.setHours(0, 0, 0, 0);
+  // Dia 1 do mês no fuso da loja — nunca no relógio do servidor (UTC na Vercel).
+  const monthStart = monthRange(currentMonthStartISO()).start;
 
   const [displays, pending, monthSales, resellerCounts, unsettledPdv] = await Promise.all([
     prisma.display.findMany({
