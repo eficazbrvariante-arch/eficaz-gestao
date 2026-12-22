@@ -11,6 +11,7 @@ import { getSellerTierProgressByUsers } from "@/modules/employees/commission-tie
 import { RankingComissaoMatrix, type RankingComissaoRow } from "../colaboradores/ranking-comissao/ranking-comissao-matrix";
 import { listActiveEmployeesAction } from "../ponto/actions";
 import { PdvScreen } from "./pdv-screen";
+import { PdvScreenAdmin } from "./pdv-screen-admin";
 
 // Trava o zoom só nesta rota: o PDV é operado por toque rápido e um pinch
 // acidental durante uma venda não pode distorcer o layout dos botões.
@@ -33,6 +34,8 @@ export default async function PdvPage() {
   }
 
   const register = await getOpenCashRegister(user.tenantId);
+  const isAdmin = user.role === "ADMIN";
+  const ScreenForRole = isAdmin ? PdvScreenAdmin : PdvScreen;
 
   if (!register) {
     return (
@@ -94,9 +97,13 @@ export default async function PdvPage() {
             título acessível da página viraria "PDV · caixa aberto por ... em
             ...". Visualmente continuam na mesma linha. */}
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <h1 className="text-2xl font-bold text-foreground">
-            Vender <span className="text-brand">(PDV)</span>
-          </h1>
+          {isAdmin ? (
+            <h1 className="text-2xl font-bold text-foreground">
+              Vender <span className="text-brand">(PDV)</span>
+            </h1>
+          ) : (
+            <h1 className="text-lg font-semibold text-foreground">PDV</h1>
+          )}
           <p className="text-sm text-text-muted">
             caixa aberto por {register.openedBy.name} em {formatDateTime(register.openedAt)}
           </p>
@@ -129,7 +136,9 @@ export default async function PdvPage() {
         </div>
       )}
 
-      <PdvScreen
+      {/* Visual novo (estilo portal do representante) só para o Administrador;
+          vendedores e gerentes seguem no PDV de sempre — pedido do dono. */}
+      <ScreenForRole
         canDiscount={canApplyDiscount(user.role)}
         canDiscountFreely={canDiscountFreely(user.role)}
         canFiado={canManageFiado(user.role)}
@@ -139,7 +148,6 @@ export default async function PdvPage() {
         creditoEficazSurchargePercent={Number(tenant.creditoEficazSurchargePercent)}
         pendingConvenioSignups={pendingConvenioSignups}
         ledgerEmployees={ledgerEmployees}
-        showSaleSteps={user.role === "ADMIN"}
       />
 
       {/* Rodapé, nunca a área operacional do topo — permanente por padrão,

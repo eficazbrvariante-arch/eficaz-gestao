@@ -14,11 +14,6 @@ import {
   ClipboardList,
   RefreshCw,
   Receipt,
-  Package,
-  CheckCircle2,
-  Minus,
-  Plus,
-  Trash2,
 } from "lucide-react";
 import { formatBRL, formatDate } from "@/lib/format";
 import { clsx } from "@/lib/clsx";
@@ -81,116 +76,7 @@ type CartLine = {
   manualDiscount?: boolean;
   /** Nome da categoria — usado só pra detectar capinha no carrinho (ver `seller-discount-rules.ts`). */
   categoryName: string | null;
-  /** Foto do produto — só visual no carrinho, nunca vai para o servidor. */
-  imageUrl: string | null;
 };
-
-/** Foto quadrada do produto (ou ícone de pacote), no estilo dos cards do portal do representante. */
-function ProductThumb({ src, size = "md" }: { src: string | null; size?: "sm" | "md" | "lg" }) {
-  const box = size === "lg" ? "h-24 w-full" : size === "md" ? "h-14 w-14" : "h-11 w-11";
-  return (
-    <div
-      className={clsx(
-        "flex shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-surface-hover",
-        box
-      )}
-    >
-      {src ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt="" className="h-full w-full object-contain" loading="lazy" />
-      ) : (
-        <Package className={size === "lg" ? "h-8 w-8 text-text-muted" : "h-5 w-5 text-text-muted"} />
-      )}
-    </div>
-  );
-}
-
-/** Selo de estoque, verde como no portal; amarelo quando está acabando. */
-function StockPill({ qty }: { qty: number }) {
-  const low = qty <= 2;
-  return (
-    <span
-      className={clsx(
-        "inline-block w-fit rounded-full px-2 py-0.5 text-[11px] font-semibold",
-        low ? "bg-warning/15 text-warning" : "bg-brand/15 text-brand"
-      )}
-    >
-      {qty} em estoque
-    </span>
-  );
-}
-
-/**
- * Passo a passo da venda, didático como o portal do representante: cada
- * etapa acende em verde quando está feita. Só lê o estado — não decide nada.
- */
-function SaleSteps({
-  sellerName,
-  items,
-  paidOk,
-  hasCart,
-}: {
-  sellerName: string | null;
-  items: number;
-  paidOk: boolean;
-  hasCart: boolean;
-}) {
-  const steps = [
-    { label: "Vendedor", detail: sellerName ?? "Escolha quem vende", done: !!sellerName, icon: UserCog },
-    { label: "Produtos", detail: items > 0 ? `${items} no carrinho` : "Busque ou leia o código", done: items > 0, icon: ShoppingCart },
-    { label: "Pagamento", detail: paidOk ? "Valor completo" : hasCart ? "Preencha o valor" : "Aguardando", done: paidOk && hasCart, icon: Wallet },
-  ];
-  const doneCount = steps.filter((s) => s.done).length;
-  return (
-    <div className="mb-3 rounded-2xl border-2 border-border bg-surface p-3">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <p className="text-sm font-bold text-foreground">
-          {doneCount === steps.length ? "Tudo pronto! É só finalizar." : "Passo a passo da venda"}
-        </p>
-        <span className="text-xs font-semibold text-brand">
-          {doneCount}/{steps.length}
-        </span>
-      </div>
-      <div className="mb-3 h-2 overflow-hidden rounded-full bg-surface-hover">
-        <div
-          className="h-full rounded-full bg-gradient-to-r from-green-600 to-lime-400 transition-all duration-500"
-          style={{ width: `${(doneCount / steps.length) * 100}%` }}
-        />
-      </div>
-      <ol className="grid grid-cols-3 gap-2">
-        {steps.map((s, i) => {
-          const Icon = s.done ? CheckCircle2 : s.icon;
-          return (
-            <li
-              key={s.label}
-              className={clsx(
-                "flex min-w-0 items-center gap-2 rounded-xl border-2 px-2 py-1.5 transition-colors",
-                s.done ? "border-brand/60 bg-brand/10" : "border-border"
-              )}
-            >
-              <span
-                className={clsx(
-                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
-                  s.done ? "bg-brand text-brand-contrast" : "bg-surface-hover text-text-muted"
-                )}
-              >
-                <Icon className="h-4 w-4" />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-[11px] font-semibold uppercase tracking-wide text-text-muted">
-                  {i + 1}. {s.label}
-                </span>
-                <span className={clsx("block truncate text-xs font-bold", s.done ? "text-foreground" : "text-text-secondary")}>
-                  {s.detail}
-                </span>
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-    </div>
-  );
-}
 
 function round2(value: number) {
   return Math.round(value * 100) / 100;
@@ -266,14 +152,14 @@ function PdvChip({
         role={asSwitch ? "switch" : undefined}
         aria-checked={asSwitch ? active : undefined}
         className={clsx(
-          "flex min-h-14 w-full items-center gap-2.5 rounded-xl border-2 bg-surface py-2 pl-2.5 text-left transition-colors hover:bg-surface-hover focus:outline-none focus-visible:ring-1 focus-visible:ring-border-active",
+          "flex min-h-14 w-full items-center gap-2.5 rounded-lg border bg-surface py-2 pl-2.5 text-left transition-colors hover:bg-surface-hover focus:outline-none focus-visible:ring-1 focus-visible:ring-border-active",
           onClear ? "pr-9" : "pr-2.5",
           pending ? "border-warning/60" : active ? t.activeBorder : "border-border"
         )}
       >
         <span
           className={clsx(
-            "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br shadow-inner",
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-gradient-to-br shadow-inner",
             t.icon
           )}
         >
@@ -327,10 +213,7 @@ export function PdvScreen({
   creditoEficazSurchargePercent,
   pendingConvenioSignups,
   ledgerEmployees,
-  showSaleSteps = false,
 }: {
-  /** "Passo a passo da venda" — só para o Administrador (pedido do dono). */
-  showSaleSteps?: boolean;
   /** Gerente/Admin definem o primeiro preço de produto sem preço (R$ 0,00) — ver `canSetInitialPriceAtPdv`. */
   canSetInitialPrice: boolean;
   canDiscount: boolean;
@@ -755,7 +638,6 @@ export function PdvScreen({
           stockQty: availableStock,
           discount: 0,
           categoryName: product.categoryName,
-          imageUrl: product.imageUrl,
         },
       ];
     });
@@ -1064,10 +946,9 @@ export function PdvScreen({
   return (
     <div>
       {lastSale && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-brand/50 bg-brand/10 px-4 py-3 text-sm text-success">
-          <span className="flex flex-wrap items-center gap-2 text-base font-semibold">
-            <CheckCircle2 className="h-5 w-5" />
-            Venda #{lastSale.number} registrada! Pronto para a próxima.
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md bg-success/10 px-4 py-3 text-sm text-success">
+          <span>
+            Venda #{lastSale.number} registrada com sucesso.
             {lastSale.changeAmount > 0 && (
               <strong className="ml-1">Troco: {formatBRL(lastSale.changeAmount)}</strong>
             )}
@@ -1123,16 +1004,6 @@ export function PdvScreen({
           em 1366x768 (o monitor típico do caixa) cada 8px de gap vertical
           contava. Abaixo de `lg` empilha na ordem de prioridade — busca,
           carrinho, contexto, finalização. */}
-      {/* Informativo só do Administrador — vendedores e gerentes da loja não veem. */}
-      {showSaleSteps && (
-        <SaleSteps
-          sellerName={sellerId ? sellerName : null}
-          items={cart.reduce((acc, line) => acc + line.quantity, 0)}
-          paidOk={!!sellerId && Math.abs(remaining) <= 0.005}
-          hasCart={cart.length > 0}
-        />
-      )}
-
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-5 lg:gap-4">
         {/* Coluna esquerda: busca e carrinho */}
         <div className="lg:col-span-3">
@@ -1193,8 +1064,8 @@ export function PdvScreen({
                     setSuggestionsOpen(false);
                   }
                 }}
-                placeholder="Nome, código ou código de barras"
-                className="h-12 rounded-xl border-2 pl-9 text-base focus:border-brand"
+                placeholder="Produto, código ou código de barras"
+                className="h-11 pl-9 text-base"
               />
             </div>
             <Button
@@ -1202,21 +1073,19 @@ export function PdvScreen({
               onClick={() => runSearch()}
               variant="secondary"
               fullWidth={false}
-              className="h-12 shrink-0 rounded-xl px-4"
+              className="h-11 shrink-0 px-4"
             >
               {searching ? "Buscando..." : "Buscar"}
             </Button>
-            <BarcodeScannerField onScanned={handleScanned} className="h-12 rounded-xl" />
+            <BarcodeScannerField onScanned={handleScanned} className="h-11" />
           </div>
 
           {/* Sugestões em tempo real: atualiza a cada tecla digitada (busca parcial
               pelo nome) e some quando o campo esvazia ou uma opção é escolhida. */}
           {suggestionsOpen && results.length > 0 && (
-            <div className="absolute inset-x-0 top-full z-20 mt-1 max-h-[26rem] overflow-y-auto rounded-2xl border-2 border-border bg-surface shadow-2xl">
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2 p-2">
+            <div className="absolute inset-x-0 top-full z-20 mt-1 max-h-80 divide-y divide-border overflow-y-auto rounded-md border border-border bg-surface shadow-lg">
               {results.map((product) => {
                 const hasVariants = product.variants.length > 0;
-                const selected = selectedProducts.has(product.id);
                 return (
                   <div
                     key={product.id}
@@ -1230,60 +1099,72 @@ export function PdvScreen({
                             if (e.key === "Enter") addToCart(product, null);
                           }
                     }
-                    className={clsx(
-                      "relative flex flex-col rounded-2xl border-2 bg-background/40 p-2 text-left transition",
-                      selected ? "border-brand" : "border-border",
-                      !hasVariants && "cursor-pointer hover:border-brand focus:outline-none focus-visible:border-brand"
-                    )}
+                    className={clsx("p-3", !hasVariants && "cursor-pointer hover:bg-surface-hover")}
                   >
-                    {!hasVariants && (
-                      <label
-                        onClick={(e) => e.stopPropagation()}
-                        onKeyDown={(e) => e.stopPropagation()}
-                        className="absolute left-1 top-1 z-10 flex h-9 w-9 cursor-pointer items-center justify-center"
-                        title="Marcar para adicionar junto com outros"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selected}
-                          onChange={() => toggleSelected(product)}
-                          aria-label={`Selecionar ${product.name}`}
-                          className="h-5 w-5 cursor-pointer accent-current"
-                        />
-                      </label>
-                    )}
-                    <ProductThumb src={product.imageUrl} size="lg" />
-                    <p className="mt-2 line-clamp-2 flex-1 text-sm font-semibold leading-snug text-foreground">
-                      {product.name}
-                    </p>
-                    <p className="text-[11px] text-text-muted">{product.internalCode ?? "sem código"}</p>
-                    <p className="mt-1 text-lg font-bold text-foreground">{formatBRL(product.price)}</p>
-                    <div className="mt-1 flex items-center justify-between gap-1">
-                      <StockPill qty={product.stockQty} />
-                      {!hasVariants && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            addToCart(product, null);
-                          }}
-                          aria-label={`Adicionar ${product.name}`}
-                          title="Adicionar"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-brand-contrast hover:bg-brand-hover"
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                      {!hasVariants ? (
+                        <label
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          className="-m-2 flex h-11 w-9 shrink-0 cursor-pointer items-center justify-center p-2"
+                          title="Marcar para adicionar junto com outros"
                         >
-                          <Plus className="h-4 w-4" />
-                        </button>
+                          <input
+                            type="checkbox"
+                            checked={selectedProducts.has(product.id)}
+                            onChange={() => toggleSelected(product)}
+                            aria-label={`Selecionar ${product.name}`}
+                            className="h-5 w-5 cursor-pointer accent-current"
+                          />
+                        </label>
+                      ) : (
+                        <span className="w-5 shrink-0" />
                       )}
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded border border-border bg-surface-hover">
+                        {product.imageUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={product.imageUrl}
+                            alt=""
+                            className="h-full w-full object-contain"
+                          />
+                        ) : (
+                          <span className="text-[9px] text-text-muted">sem foto</span>
+                        )}
+                      </div>
+                      <div className="min-w-[140px] flex-1">
+                        <p className="truncate text-sm font-medium text-foreground">
+                          {product.name}
+                        </p>
+                        <p className="text-xs text-text-muted">
+                          {product.internalCode ?? "sem código"} · estoque {product.stockQty}
+                        </p>
+                      </div>
+                      <div className="ml-auto flex shrink-0 items-center gap-3">
+                        <span className="text-sm text-foreground">{formatBRL(product.price)}</span>
+                        {!hasVariants && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              addToCart(product, null);
+                            }}
+                            className="rounded-md bg-foreground px-3 py-1.5 text-xs font-medium text-background hover:opacity-90"
+                          >
+                            Adicionar
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {hasVariants && (
-                      <div className="mt-2 flex flex-wrap gap-1">
+                      <div className="mt-2 flex flex-wrap gap-2 pl-[5.5rem]">
                         {product.variants.map((variant) => (
                           <button
                             key={variant.id}
                             type="button"
                             onClick={() => addToCart(product, variant.id)}
-                            className="rounded-lg border-2 border-border px-2 py-1 text-xs font-medium text-text-secondary hover:border-brand hover:text-foreground"
+                            className="rounded-md border border-border px-2 py-1 text-xs text-text-secondary hover:bg-surface-hover"
                           >
                             {variant.name} · {formatBRL(product.price + variant.priceAdjustment)}
                           </button>
@@ -1293,7 +1174,6 @@ export function PdvScreen({
                   </div>
                 );
               })}
-              </div>
               {resultsTotalCount > results.length && (
                 <p className="bg-warning/10 px-3 py-2 text-xs text-warning">
                   Mostrando {results.length} de {resultsTotalCount} — digite mais pra refinar (ex.:
@@ -1323,24 +1203,21 @@ export function PdvScreen({
           )}
         </div>
 
-        <div className="rounded-2xl border-2 border-border bg-surface shadow-sm">
-          <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/15 text-brand">
-              <ShoppingCart className="h-5 w-5" />
+        <div className="rounded-xl border border-blue-400/25 bg-surface shadow-[0_0_24px_-16px_rgba(59,130,246,0.55)]">
+          <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-blue-400 to-blue-600 shadow-inner">
+              <ShoppingCart className="h-4 w-4 text-white" />
             </span>
-            <span className="text-lg font-bold text-foreground">Carrinho</span>
-            {cart.length > 0 && (
-              <span className="text-sm text-text-muted">
-                · {cart.reduce((acc, line) => acc + line.quantity, 0)} un.
-              </span>
-            )}
+            <span className="text-sm font-bold text-foreground">
+              Carrinho · {cart.length} {cart.length === 1 ? "item" : "itens"}
+            </span>
           </div>
           {cart.length === 0 ? (
             // Empty state compacto: com o carrinho vazio essa área não precisa
             // de 160px pra dizer que está vazia — o operador acabou de chegar
             // no campo de busca, que está logo acima e já está com o foco.
             <p className="px-4 py-6 text-center text-sm text-text-muted">
-              Busque um produto ou leia o código de barras para adicionar.
+              Carrinho vazio — busque um produto acima para começar.
             </p>
           ) : (
             // Cada item é um bloco empilhado, não uma linha de tabela — numa
@@ -1358,21 +1235,17 @@ export function PdvScreen({
                     onClick={() => removeLine(line.key)}
                     aria-label={`Remover ${line.name}`}
                     title="Remover"
-                    className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full text-text-muted hover:bg-danger/10 hover:text-danger"
+                    className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full text-lg text-text-muted hover:bg-danger/10 hover:text-danger"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    ×
                   </button>
 
-                  <div className="flex items-center gap-3 pr-10">
-                    <ProductThumb src={line.imageUrl} />
-                    <div className="min-w-0">
-                      <p className="text-base font-bold leading-snug text-foreground">{line.name}</p>
-                      <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-text-muted">
-                        {formatBRL(line.unitPrice)} cada
-                        <StockPill qty={line.stockQty} />
-                      </p>
-                    </div>
-                  </div>
+                  <p className="max-w-[calc(100%-2.5rem)] text-base font-bold leading-snug text-foreground">
+                    {line.name}
+                  </p>
+                  <p className="text-xs text-text-muted">
+                    {formatBRL(line.unitPrice)} · estoque {line.stockQty}
+                  </p>
 
                   <div className="mt-2 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
                     <div>
@@ -1381,26 +1254,23 @@ export function PdvScreen({
                         <button
                           type="button"
                           onClick={() => changeQuantity(line.key, line.quantity - 1)}
-                          aria-label={`Diminuir ${line.name}`}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg border-2 border-border text-text-secondary hover:bg-surface-hover"
+                          className="h-8 w-8 rounded border border-border text-text-secondary hover:bg-surface-hover"
                         >
-                          <Minus className="h-4 w-4" />
+                          −
                         </button>
                         <input
                           type="number"
                           min={1}
                           value={line.quantity}
                           onChange={(e) => changeQuantity(line.key, Number(e.target.value))}
-                          aria-label={`Quantidade de ${line.name}`}
-                          className="money-input h-9 w-14 rounded-lg border-2 border-border bg-surface px-1 text-center font-bold text-foreground"
+                          className="money-input h-8 w-14 rounded border border-border bg-surface px-1 text-center text-foreground"
                         />
                         <button
                           type="button"
                           onClick={() => changeQuantity(line.key, line.quantity + 1)}
-                          aria-label={`Aumentar ${line.name}`}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand text-brand-contrast hover:bg-brand-hover"
+                          className="h-8 w-8 rounded border border-border text-text-secondary hover:bg-surface-hover"
                         >
-                          <Plus className="h-4 w-4" />
+                          +
                         </button>
                       </div>
                     </div>
@@ -1454,12 +1324,7 @@ export function PdvScreen({
 
                     <div className="text-right">
                       <p className="mb-1 text-xs font-medium text-text-muted">Total</p>
-                      {line.discount > 0 && (
-                        <p className="text-xs text-text-muted line-through">
-                          {formatBRL(round2(line.unitPrice * line.quantity))}
-                        </p>
-                      )}
-                      <p className="text-xl font-bold text-foreground">
+                      <p className="text-lg font-bold text-foreground">
                         {formatBRL(round2(line.unitPrice * line.quantity - line.discount))}
                       </p>
                       {line.discount > 0 && (
@@ -1633,7 +1498,7 @@ export function PdvScreen({
             </div>
           )}
 
-          <div className="rounded-2xl border-2 border-brand/40 bg-surface p-4 shadow-[0_0_28px_-16px_rgba(34,197,94,0.6)]">
+          <div className="rounded-xl border border-emerald-500/25 bg-surface p-3 shadow-[0_0_24px_-16px_rgba(34,197,94,0.5)]">
             {/* Resumo colado no pagamento: era um painel próprio, com cabeçalho
                 e ícone, separado por 16px do card que ele explica. O total e a
                 forma de pagar são a mesma decisão — agora são o mesmo card. */}
@@ -1666,9 +1531,9 @@ export function PdvScreen({
                   <span className="font-bold text-foreground">+{formatBRL(creditoEficazSurcharge)}</span>
                 </div>
               )}
-              <div className="flex items-baseline justify-between border-t border-border pt-2">
-                <span className="text-base font-medium text-text-secondary">Total</span>
-                <span className="text-3xl font-bold text-foreground">{formatBRL(totalToPay)}</span>
+              <div className="flex justify-between border-t border-border pt-1.5 text-xl font-bold text-foreground">
+                <span>Total</span>
+                <span>{formatBRL(totalToPay)}</span>
               </div>
             </div>
 
@@ -1799,23 +1664,15 @@ export function PdvScreen({
 
             <FormBanner message={error} variant="error" />
 
-            <button
+            <Button
               type="button"
               onClick={finalizeSale}
               disabled={isPending || cart.length === 0}
-              className={clsx(
-                "flex w-full items-center justify-center gap-2 rounded-xl px-4 py-4 text-lg font-bold shadow transition disabled:cursor-not-allowed disabled:opacity-50",
-                Math.abs(remaining) <= 0.005 && !!sellerId
-                  ? "bg-brand text-brand-contrast hover:bg-brand-hover"
-                  : "border-2 border-border bg-surface-hover text-foreground hover:bg-surface"
-              )}
+              variant={Math.abs(remaining) <= 0.005 ? "primary" : "secondary"}
+              className="py-3 text-base"
             >
-              <CheckCircle2 className="h-5 w-5" />
               {isPending ? "Finalizando..." : `Finalizar venda · ${formatBRL(totalToPay)}`}
-            </button>
-            {cart.length > 0 && !sellerId && (
-              <p className="mt-2 text-center text-xs text-text-muted">Escolha o vendedor para liberar o pagamento.</p>
-            )}
+            </Button>
           </div>
         </div>
       </div>
