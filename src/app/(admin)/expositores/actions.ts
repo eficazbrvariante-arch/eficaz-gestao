@@ -22,6 +22,7 @@ import {
   type ResellerInput,
 } from "@/lib/validations/display";
 import { recordAudit } from "@/modules/audit/audit-service";
+import { setCashClosingReviewed } from "@/modules/reseller-portal/closing-review";
 import { formatBRL } from "@/lib/format";
 import {
   loadDisplay,
@@ -612,4 +613,27 @@ export async function updateResellerFinanceAction(resellerId: string, input: Res
   revalidateDisplays();
   revalidatePath("/expositores/revendedores/[id]", "page");
   return { success: "Configuração financeira salva." };
+}
+
+// ---------------------------------------------------------------- Fechamentos de caixa do portal
+
+/** Confere (ou volta para "novo") a cópia de um fechamento de caixa do representante. */
+export async function setCashClosingReviewedAction(closingId: string, reviewed: boolean): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  const reviewer = user.name ?? user.email ?? "Usuário";
+  const ok = await setCashClosingReviewed(user.tenantId, closingId, reviewed, reviewer);
+  if (!ok) return { error: "Fechamento não encontrado." };
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name,
+    action: reviewed ? "cash_closing.review" : "cash_closing.unreview",
+    entity: "reseller_cash_closing",
+    entityId: closingId,
+    description: reviewed ? "Fechamento de caixa do representante conferido" : "Conferência do fechamento desfeita",
+  });
+  revalidateDisplays();
+  revalidatePath("/expositores/fechamentos");
+  return { success: reviewed ? "Fechamento conferido." : "Fechamento voltou para conferir." };
 }

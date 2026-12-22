@@ -9,6 +9,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { receiveSettlement, settleDisplay } from "@/modules/displays/display-service";
 import { changeResellerPinBySelf, setResellerPin, setResellerPortalAccess, verifyResellerPin } from "./portal-service";
+import { countPendingCashClosings, listStoreCashClosings, setCashClosingReviewed } from "./closing-review";
 import {
   cancelResellerSale,
   createCashClosing,
@@ -174,6 +175,18 @@ describe("PDV do Portal do Representante", () => {
     expect((await createCashClosing(tenantId, resellerId)).ok).toBe(true);
     expect((await createCashClosing(tenantId, resellerId)).ok).toBe(false); // nada novo para fechar
     expect((await previewCashClosing(tenantId, resellerId)).salesCount).toBe(0);
+
+    // A loja recebe a cópia: meios de pagamento, as 4 vendas e o aviso de "novo".
+    const [copy] = await listStoreCashClosings(tenantId, { resellerId, onlyPending: true });
+    expect(copy).toMatchObject({ total: 200, pixTotal: 80, cashTotal: 60, debitTotal: 40, creditTotal: 20, reviewedAt: null });
+    expect(copy.sales.map((s) => s.paymentMethod).sort()).toEqual(["CASH", "CREDIT", "DEBIT", "PIX"]);
+    expect(copy.sales.reduce((acc, s) => acc + s.total, 0)).toBe(200);
+    expect(copy.sales.every((s) => s.items.reduce((acc, i) => acc + i.total, 0) === s.total)).toBe(true);
+    const pendingBefore = await countPendingCashClosings(tenantId);
+    expect(await setCashClosingReviewed("outra-empresa", copy.id, true, "x")).toBe(false);
+    expect(await setCashClosingReviewed(tenantId, copy.id, true, "Dono")).toBe(true);
+    expect(await countPendingCashClosings(tenantId)).toBe(pendingBefore - 1);
+    expect((await listStoreCashClosings(tenantId, { resellerId }))[0]).toMatchObject({ reviewedByName: "Dono" });
 
     // Fechar o caixa não quita o repasse.
     const overview = await getResellerAdminOverview(tenantId, resellerId);

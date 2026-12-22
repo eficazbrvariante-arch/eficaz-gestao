@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
 import { CopyField } from "@/components/ui/copy-field";
 import { getDisplaysOverview, getFinancialAlerts } from "@/modules/displays/display-service";
+import { listStoreCashClosings } from "@/modules/reseller-portal/closing-review";
 import { prisma } from "@/lib/prisma";
 import { NoDisplayPermission } from "./no-permission";
 import {
@@ -23,10 +24,11 @@ export default async function ExpositoresPage() {
   const user = await requireUser();
   if (!canManageDisplays(user.role)) return <NoDisplayPermission />;
 
-  const [{ displays, totals, resellerCounts }, openRequests, financialAlerts] = await Promise.all([
+  const [{ displays, totals, resellerCounts }, openRequests, financialAlerts, newClosings] = await Promise.all([
     getDisplaysOverview(user.tenantId),
     prisma.restockRequest.count({ where: { tenantId: user.tenantId, status: { in: ["OPEN", "PARTIAL"] } } }),
     getFinancialAlerts(user.tenantId),
+    listStoreCashClosings(user.tenantId, { onlyPending: true, take: 200 }),
   ]);
 
   // Mesmo link do card "Portal do Representante" na página de cada expositor.
@@ -62,6 +64,12 @@ export default async function ExpositoresPage() {
               Pedidos de reposição
             </Link>
             <Link
+              href="/expositores/fechamentos"
+              className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
+            >
+              Fechamentos de caixa{newClosings.length > 0 ? ` (${newClosings.length})` : ""}
+            </Link>
+            <Link
               href="/expositores/tabela-precos"
               className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
             >
@@ -82,6 +90,25 @@ export default async function ExpositoresPage() {
           </>
         }
       />
+
+      {newClosings.length > 0 && (
+        <Link
+          href="/expositores/fechamentos"
+          className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 p-4 hover:bg-warning/15"
+        >
+          <span className="text-sm text-foreground">
+            <strong>
+              {newClosings.length === 1
+                ? "1 fechamento de caixa novo"
+                : `${newClosings.length} fechamentos de caixa novos`}
+            </strong>{" "}
+            para conferir ({[...new Set(newClosings.map((c) => c.resellerName))].join(", ")}) ·{" "}
+            {formatBRL(newClosings.reduce((acc, c) => acc + c.total, 0))} vendidos, dos quais{" "}
+            {formatBRL(newClosings.reduce((acc, c) => acc + c.debitTotal + c.creditTotal, 0))} no cartão
+          </span>
+          <span className="text-sm font-medium text-brand">Conferir →</span>
+        </Link>
+      )}
 
       {financialAlerts.length > 0 && (
         <div className="mb-6 rounded-lg border border-danger/30 bg-danger/5 p-4">

@@ -15,6 +15,9 @@ import {
 } from "@/modules/displays/display-service";
 import { ResellerFinanceForm } from "../../finance-form";
 import { listRestockRequests } from "@/modules/reseller-portal/portal-service";
+import { listStoreCashClosings } from "@/modules/reseller-portal/closing-review";
+import { previewCashClosing } from "@/modules/reseller-portal/pdv-service";
+import { CashClosingList } from "../../cash-closing-list";
 import { PortalAccessForm } from "../../portal-access-form";
 import { RestockRequestList } from "../../restock-request-list";
 import { NoDisplayPermission } from "../../no-permission";
@@ -49,9 +52,11 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
   const products = await listPricedProducts(user.tenantId, { resellerId: reseller.id });
   const customPrices = products.filter((p) => p.resellerPrice !== null || p.resellerTransfer !== null).length;
   const requests = await listRestockRequests(user.tenantId, { resellerId: reseller.id });
-  const [finance, payments] = await Promise.all([
+  const [finance, payments, closings, openCash] = await Promise.all([
     getResellerFinancialPosition(user.tenantId, reseller.id),
     listSettlementPayments(user.tenantId, reseller.id, 30),
+    listStoreCashClosings(user.tenantId, { resellerId: reseller.id, take: 5 }),
+    previewCashClosing(user.tenantId, reseller.id),
   ]);
 
   const headerList = await headers();
@@ -248,6 +253,33 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
           </Card>
         </div>
       </div>
+
+      <Card className="mt-6">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <CardTitle>Fechamentos de caixa no portal</CardTitle>
+          <Link
+            href={`/expositores/fechamentos?ver=todos&revendedor=${reseller.id}`}
+            className="text-sm font-medium text-brand hover:underline"
+          >
+            Ver todos
+          </Link>
+        </div>
+        <div className="mb-4 rounded-md border border-border p-3 text-sm">
+          <p className="mb-1 font-medium text-foreground">Caixa aberto agora (ainda não fechado)</p>
+          {openCash.salesCount === 0 ? (
+            <p className="text-text-muted">Nenhuma venda desde o último fechamento.</p>
+          ) : (
+            <p className="text-text-secondary">
+              {openCash.salesCount} {openCash.salesCount === 1 ? "venda" : "vendas"} ·{" "}
+              <strong className="text-foreground">{formatBRL(openCash.total)}</strong>
+              {openCash.periodStart ? ` desde ${formatDateTime(openCash.periodStart)}` : ""} · Pix{" "}
+              {formatBRL(openCash.pixTotal)} · Dinheiro {formatBRL(openCash.cashTotal)} · Débito{" "}
+              {formatBRL(openCash.debitTotal)} · Crédito {formatBRL(openCash.creditTotal)}
+            </p>
+          )}
+        </div>
+        <CashClosingList closings={closings} showReseller={false} />
+      </Card>
 
       <Card className="mt-6">
         <CardTitle>Preço de venda e repasse para {reseller.name} · {customPrices} produto(s) com valor próprio</CardTitle>

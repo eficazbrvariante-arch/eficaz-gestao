@@ -94,7 +94,9 @@ export default async function PdvPage() {
             título acessível da página viraria "PDV · caixa aberto por ... em
             ...". Visualmente continuam na mesma linha. */}
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <h1 className="text-lg font-semibold text-foreground">PDV</h1>
+          <h1 className="text-2xl font-bold text-foreground">
+            Vender <span className="text-brand">(PDV)</span>
+          </h1>
           <p className="text-sm text-text-muted">
             caixa aberto por {register.openedBy.name} em {formatDateTime(register.openedAt)}
           </p>

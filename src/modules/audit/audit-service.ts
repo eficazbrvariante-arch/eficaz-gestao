@@ -87,6 +87,8 @@ export type AuditAction =
   | "display.settlement_paid"
   | "reseller.portal_access"
   | "restock.handle"
+  | "cash_closing.review"
+  | "cash_closing.unreview"
   | "reseller_sale.edit"
   | "reseller_sale.discount"
   | "reseller_customer.delete"
@@ -171,6 +173,8 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "display.settlement_paid": "Acerto de expositor recebido",
   "reseller.portal_access": "Acesso ao Portal do Representante alterado",
   "restock.handle": "Pedido de reposição de representante tratado",
+  "cash_closing.review": "Fechamento de caixa de representante conferido",
+  "cash_closing.unreview": "Conferência de fechamento de caixa desfeita",
   "reseller_sale.edit": "Venda do PDV do representante corrigida (pagamento ou preço)",
   "reseller_sale.discount": "Desconto ou brinde concedido no PDV do representante",
   "reseller_customer.delete": "Cliente do representante excluído (dados pessoais apagados)",

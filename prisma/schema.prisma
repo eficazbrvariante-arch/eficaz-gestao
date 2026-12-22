@@ -2886,21 +2886,21 @@ enum DisplayStatus {
 }
 
 model Display {
-  id          String        @id @default(cuid())
-  tenantId    String
+  id              String        @id @default(cuid())
+  tenantId        String
   /// Código impresso no expositor (`EXP-001`), único por empresa.
-  code        String
-  name        String?
-  resellerId  String?
-  status      DisplayStatus @default(AVAILABLE)
+  code            String
+  name            String?
+  resellerId      String?
+  status          DisplayStatus @default(AVAILABLE)
   /// Onde fica dentro do ponto (ex.: "corredor 3, ao lado do caixa").
-  location    String?
-  installedAt DateTime?
-  notes       String?
+  location        String?
+  installedAt     DateTime?
+  notes           String?
   /// Quanto custou o expositor (móvel/grade) — entra no capital investido dos indicadores.
-  acquisitionCost Decimal?    @db.Decimal(10, 2)
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  acquisitionCost Decimal?      @db.Decimal(10, 2)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
 
   tenant          Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   reseller        Reseller?           @relation(fields: [resellerId], references: [id], onDelete: SetNull)
@@ -3398,25 +3398,31 @@ model ResellerSaleItem {
 /// Fechamento de caixa do expediente no portal. Só resume e congela as vendas
 /// do período — não quita nada com a loja (isso é o acerto).
 model ResellerCashClosing {
-  id            String   @id @default(cuid())
-  tenantId      String
-  resellerId    String
-  periodStart   DateTime
-  salesCount    Int
-  itemsSold     Int
-  total         Decimal  @db.Decimal(12, 2)
-  transferTotal Decimal  @db.Decimal(12, 2)
-  gainTotal     Decimal  @db.Decimal(12, 2)
-  cashTotal     Decimal  @db.Decimal(12, 2)
-  pixTotal      Decimal  @db.Decimal(12, 2)
-  debitTotal    Decimal  @db.Decimal(12, 2)
-  creditTotal   Decimal  @db.Decimal(12, 2)
-  createdAt     DateTime @default(now())
+  id             String    @id @default(cuid())
+  tenantId       String
+  resellerId     String
+  periodStart    DateTime
+  salesCount     Int
+  itemsSold      Int
+  total          Decimal   @db.Decimal(12, 2)
+  transferTotal  Decimal   @db.Decimal(12, 2)
+  gainTotal      Decimal   @db.Decimal(12, 2)
+  cashTotal      Decimal   @db.Decimal(12, 2)
+  pixTotal       Decimal   @db.Decimal(12, 2)
+  debitTotal     Decimal   @db.Decimal(12, 2)
+  creditTotal    Decimal   @db.Decimal(12, 2)
+  createdAt      DateTime  @default(now())
+  /// Quando a loja conferiu esta cópia do fechamento no painel. Nulo = o
+  /// aviso de "novo fechamento" continua aparecendo para a loja.
+  reviewedAt     DateTime?
+  /// Nome de quem conferiu (cópia, não depende do cadastro do usuário).
+  reviewedByName String?
 
   tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   reseller Reseller       @relation(fields: [resellerId], references: [id], onDelete: Cascade)
   sales    ResellerSale[]
 
   @@index([resellerId, createdAt])
+  @@index([tenantId, reviewedAt])
   @@map("reseller_cash_closings")
 }
