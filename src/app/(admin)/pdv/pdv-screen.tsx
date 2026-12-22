@@ -327,7 +327,10 @@ export function PdvScreen({
   creditoEficazSurchargePercent,
   pendingConvenioSignups,
   ledgerEmployees,
+  showSaleSteps = false,
 }: {
+  /** "Passo a passo da venda" — só para o Administrador (pedido do dono). */
+  showSaleSteps?: boolean;
   /** Gerente/Admin definem o primeiro preço de produto sem preço (R$ 0,00) — ver `canSetInitialPriceAtPdv`. */
   canSetInitialPrice: boolean;
   canDiscount: boolean;
@@ -1120,12 +1123,15 @@ export function PdvScreen({
           em 1366x768 (o monitor típico do caixa) cada 8px de gap vertical
           contava. Abaixo de `lg` empilha na ordem de prioridade — busca,
           carrinho, contexto, finalização. */}
-      <SaleSteps
-        sellerName={sellerId ? sellerName : null}
-        items={cart.reduce((acc, line) => acc + line.quantity, 0)}
-        paidOk={!!sellerId && Math.abs(remaining) <= 0.005}
-        hasCart={cart.length > 0}
-      />
+      {/* Informativo só do Administrador — vendedores e gerentes da loja não veem. */}
+      {showSaleSteps && (
+        <SaleSteps
+          sellerName={sellerId ? sellerName : null}
+          items={cart.reduce((acc, line) => acc + line.quantity, 0)}
+          paidOk={!!sellerId && Math.abs(remaining) <= 0.005}
+          hasCart={cart.length > 0}
+        />
+      )}
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-5 lg:gap-4">
         {/* Coluna esquerda: busca e carrinho */}

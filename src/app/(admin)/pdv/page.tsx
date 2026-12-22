@@ -139,6 +139,7 @@ export default async function PdvPage() {
         creditoEficazSurchargePercent={Number(tenant.creditoEficazSurchargePercent)}
         pendingConvenioSignups={pendingConvenioSignups}
         ledgerEmployees={ledgerEmployees}
+        showSaleSteps={user.role === "ADMIN"}
       />
 
       {/* Rodapé, nunca a área operacional do topo — permanente por padrão,
