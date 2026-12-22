@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { formatBRL, formatDateTime } from "@/lib/format";
 import { listResellerSales } from "@/modules/reseller-portal/pdv-service";
 import { PortalCard, PortalPageTitle } from "../../../portal-shell";
@@ -68,6 +69,13 @@ export default async function RepresentanteVendasPage() {
                       )}
                     </td>
                     <td className="py-3 text-right">
+                      <Link
+                        href={`/representante/admin/vendas/${s.id}`}
+                        className="mb-1 inline-block rounded-lg border-2 border-green-600 px-2 py-1 text-xs font-semibold text-green-700 hover:bg-green-50"
+                      >
+                        Ver comprovante
+                      </Link>
+                      <div />
                       {s.status === "CANCELED" ? (
                         <span className="text-xs">Cancelada{s.cancelReason ? `: ${s.cancelReason}` : ""}</span>
                       ) : s.settled ? (

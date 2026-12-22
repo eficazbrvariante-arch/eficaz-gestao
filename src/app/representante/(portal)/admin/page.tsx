@@ -102,7 +102,7 @@ export default async function RepresentanteAdminPage() {
             icon={<Store className="h-6 w-6" />}
             title={
               <span>
-                Meu expositor · <span className="text-green-600">{d.code}</span>
+                {d.label}
                 {d.location && <span className="text-base font-normal text-neutral-500"> · {d.location}</span>}
               </span>
             }

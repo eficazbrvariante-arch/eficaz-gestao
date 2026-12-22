@@ -52,7 +52,7 @@ export function PdvTerminal({
   displays,
   products,
 }: {
-  displays: { id: string; code: string; location: string | null }[];
+  displays: { id: string; label: string; location: string | null }[];
   products: PdvProduct[];
 }) {
   const router = useRouter();
@@ -225,7 +225,7 @@ export function PdvTerminal({
             >
               {displays.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.code}
+                  {d.label}
                   {d.location ? ` · ${d.location}` : ""}
                 </option>
               ))}

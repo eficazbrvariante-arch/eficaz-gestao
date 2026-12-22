@@ -12,6 +12,7 @@ import {
 } from "@/modules/displays/transfer";
 import { currentMonthStartISO, formatBRL, monthRange } from "@/lib/format";
 import { verifyResellerPin } from "./portal-service";
+import { portalDisplayLabel } from "./display-label";
 
 /**
  * PDV do Portal do Representante e o administrativo do revendedor.
@@ -93,7 +94,7 @@ export async function getPdvCatalog(tenantId: string, resellerId: string) {
     orderBy: { code: "asc" },
   });
   return {
-    displays: displays.map((d) => ({ id: d.id, code: d.code, location: d.location })),
+    displays: displays.map((d, i) => ({ id: d.id, label: portalDisplayLabel(i, displays.length), location: d.location })),
     products: displays.flatMap((d) =>
       d.items.map<PdvProduct>((i) => ({
         displayId: d.id,
@@ -121,7 +122,6 @@ export type ResellerReceipt = {
   /** Soma dos preços de tabela e desconto concedido (0 em vendas sem desconto). */
   subtotal: number;
   discountTotal: number;
-  displayCode: string;
   resellerName: string;
   /** Primeiro nome do cliente ligado à venda (o comprovante não leva telefone). */
   customerFirstName: string | null;
@@ -138,7 +138,6 @@ async function loadReceipt(
     where: { id: saleId, tenantId, resellerId },
     include: {
       items: true,
-      display: { select: { code: true } },
       reseller: { select: { name: true } },
       customer: { select: { name: true } },
     },
@@ -153,7 +152,6 @@ async function loadReceipt(
     total: Number(sale.total),
     subtotal: Number(sale.subtotal ?? sale.total),
     discountTotal: Number(sale.discountTotal),
-    displayCode: sale.display.code,
     resellerName: sale.reseller.name,
     customerFirstName: sale.customer?.name.trim().split(" ")[0] ?? null,
     items: sale.items.map((i) => ({
@@ -591,7 +589,7 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
         where: { tenantId, resellerId },
         orderBy: { createdAt: "desc" },
         take: 30,
-        include: { display: { select: { code: true } } },
+        // Código do expositor é controle interno da loja — não vai ao portal.
       }),
       prisma.restockRequest.findMany({
         where: { tenantId, resellerId },
@@ -620,7 +618,7 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
       };
     });
     const summary = summarizeLines(items);
-    return { id: d.id, code: d.code, location: d.location, items, ...summary };
+    return { id: d.id, label: portalDisplayLabel(displays.indexOf(d), displays.length), location: d.location, items, ...summary };
   });
 
   const stock = summarizeLines(displayRows.flatMap((d) => d.items));
@@ -651,7 +649,6 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
     settlements: settlements.map((s) => ({
       id: s.id,
       createdAt: s.createdAt,
-      displayCode: s.display.code,
       itemsSold: s.itemsSold,
       unregisteredItems: s.unregisteredItems,
       /** Perdas cobradas (extravio, furto, dano), já somadas no repasse. */
@@ -679,7 +676,7 @@ export async function listResellerSales(tenantId: string, resellerId: string, ta
     where: { tenantId, resellerId },
     orderBy: { createdAt: "desc" },
     take,
-    include: { items: true, display: { select: { code: true } } },
+    include: { items: true },
   });
   const today = localDay(new Date());
   return sales.map((s) => {
@@ -691,7 +688,6 @@ export async function listResellerSales(tenantId: string, resellerId: string, ta
       createdAt: s.createdAt,
       status: s.status,
       paymentMethod: s.paymentMethod,
-      displayCode: s.display.code,
       itemsCount: s.itemsCount,
       total,
       transfer,

@@ -1,3 +1,4 @@
+import { portalDisplayLabel } from "@/modules/reseller-portal/display-label";
 import { prisma } from "@/lib/prisma";
 import { getPortalCatalog } from "@/modules/reseller-portal/portal-service";
 import { PortalPageTitle } from "../../../portal-shell";
@@ -52,7 +53,7 @@ export default async function RepresentanteReposicaoPage({
         />
         <CatalogCart
           catalog={catalog}
-          displays={displays}
+          displays={displays.map((d, i) => ({ id: d.id, label: portalDisplayLabel(i, displays.length) }))}
           defaultDisplayId={displays.some((d) => d.id === expositor) ? expositor! : (displays[0]?.id ?? "")}
           suggestions={suggestions}
         />

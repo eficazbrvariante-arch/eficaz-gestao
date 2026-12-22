@@ -145,3 +145,67 @@ export async function revalidateConvenioMember(
   });
   return validateMemberForRedemption(tenantId, member);
 }
+
+// ---------------------------------------------------------------- Busca por nome/CPF no PDV
+
+export type ConvenioMemberSearchResult = {
+  id: string;
+  name: string;
+  convenioName: string;
+  /** CPF mascarado (só os dígitos do meio) — o vendedor confere sem ver o número inteiro. */
+  maskedDocument: string;
+  selfieUrl: string;
+  status: string;
+};
+
+function maskDocument(document: string) {
+  const d = document.replace(/\D/g, "");
+  if (d.length !== 11) return "CPF cadastrado";
+  return `***.${d.slice(3, 6)}.${d.slice(6, 9)}-**`;
+}
+
+/**
+ * Quando o colaborador esqueceu o código: busca pelo nome (3+ letras) ou
+ * pelo CPF (11 dígitos, com ou sem pontuação; ou um trecho de 4+ dígitos).
+ * Só lista — quem aplica o benefício continua sendo `revalidateConvenioMember`
+ * depois de o vendedor conferir a foto. No máximo 8 resultados.
+ */
+export async function searchConvenioMembers(tenantId: string, rawQuery: string): Promise<ConvenioMemberSearchResult[]> {
+  const query = rawQuery.trim();
+  const digits = query.replace(/[.\-\s/]/g, "");
+  const onlyDigits = /^\d+$/.test(digits);
+
+  let where;
+  if (onlyDigits) {
+    if (digits.length === 11) where = { document: digits };
+    else if (digits.length >= 4) where = { document: { contains: digits } };
+    else return [];
+  } else {
+    if (query.length < 3) return [];
+    where = { name: { contains: query, mode: "insensitive" as const } };
+  }
+
+  const members = await prisma.convenioMember.findMany({
+    where: { tenantId, ...where },
+    orderBy: { name: "asc" },
+    take: 8,
+    select: {
+      id: true,
+      name: true,
+      document: true,
+      selfieUrl: true,
+      status: true,
+      convenio: { select: { name: true } },
+    },
+  });
+  // Ativos primeiro: são os que podem usar o benefício agora.
+  members.sort((a, b) => Number(b.status === "ACTIVE") - Number(a.status === "ACTIVE"));
+  return members.map((m) => ({
+    id: m.id,
+    name: m.name,
+    convenioName: m.convenio.name,
+    maskedDocument: maskDocument(m.document),
+    selfieUrl: m.selfieUrl,
+    status: m.status,
+  }));
+}

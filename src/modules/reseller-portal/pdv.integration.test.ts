@@ -90,7 +90,7 @@ async function qty(productId: string, display = displayId) {
 describe("PDV do Portal do Representante", () => {
   it("1) catálogo do PDV traz preço de venda e estoque — nunca repasse, custo ou ganho", async () => {
     const catalog = await getPdvCatalog(tenantId, resellerId);
-    expect(catalog.displays.map((d) => d.code)).toEqual(["EXP-001"]);
+    expect(catalog.displays.map((d) => d.label)).toEqual(["Meu expositor"]);
     const item = catalog.products.find((p) => p.productId === cabo)!;
     expect(item).toMatchObject({ price: 20, stock: 15, barcode: "7890000000011" });
     const keys = Object.keys(item);

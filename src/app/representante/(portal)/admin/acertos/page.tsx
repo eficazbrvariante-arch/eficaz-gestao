@@ -52,7 +52,6 @@ export default async function RepresentanteAcertosPage() {
                   <tr key={s.id} className="border-b border-neutral-100 last:border-0">
                     <td className="py-3 pr-3">
                       {formatDate(s.createdAt)}
-                      <span className="block text-xs text-neutral-500">Expositor {s.displayCode}</span>
                     </td>
                     <td className="py-3 pr-3 text-right">
                       {s.itemsSold}

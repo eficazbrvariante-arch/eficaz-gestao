@@ -31,6 +31,9 @@ import { formatBRL } from "@/lib/format";
 import { isSellerAssignable } from "@/modules/sales/seller-eligibility";
 import {
   resolveConvenioCredential,
+  revalidateConvenioMember,
+  searchConvenioMembers,
+  type ConvenioMemberSearchResult,
   type ConvenioCredential,
 } from "@/modules/convenios/convenio-redemption-service";
 import {
@@ -224,6 +227,29 @@ export async function validateConvenioCredentialAction(
   if (!canSell(user.role)) return { error: "Seu perfil não tem permissão para vender." };
 
   const result = await resolveConvenioCredential(user.tenantId, rawInput);
+  if (!result.ok) return { error: result.error };
+  return result;
+}
+
+/** Colaborador esqueceu o código: busca por nome ou CPF (só lista, não aplica nada). */
+export async function searchConvenioMembersAction(
+  query: string
+): Promise<{ error: string } | { ok: true; results: ConvenioMemberSearchResult[] }> {
+  const user = await requireUser();
+  if (!canSell(user.role)) return { error: "Seu perfil não tem permissão para vender." };
+  return { ok: true, results: await searchConvenioMembers(user.tenantId, query) };
+}
+
+/**
+ * Escolhido na busca por nome/CPF: mesma validação do código (status,
+ * validade, limite de uso) — o vendedor ainda confere a foto antes de aplicar.
+ */
+export async function validateConvenioMemberByIdAction(
+  memberId: string
+): Promise<{ error: string } | ({ ok: true } & ConvenioCredential)> {
+  const user = await requireUser();
+  if (!canSell(user.role)) return { error: "Seu perfil não tem permissão para vender." };
+  const result = await revalidateConvenioMember(user.tenantId, memberId);
   if (!result.ok) return { error: result.error };
   return result;
 }

@@ -33,7 +33,7 @@ function receiptText(receipt: ResellerReceipt) {
   lines.push("*TOTAL: " + formatBRL(receipt.total) + "*");
   lines.push("Pagamento: " + (PAYMENT[receipt.paymentMethod] ?? receipt.paymentMethod));
   lines.push("");
-  lines.push("Expositor " + receipt.displayCode + " · Obrigado pela compra!");
+  lines.push("Obrigado pela compra!");
   lines.push(STORE_INSTAGRAM + " · " + STORE_SITE);
   return lines.join("\n");
 }
@@ -121,7 +121,7 @@ export function SaleReceipt({ receipt, onNewSale }: { receipt: ResellerReceipt; 
           <span>Pagamento</span>
           <span>{PAYMENT[receipt.paymentMethod] ?? receipt.paymentMethod}</span>
         </p>
-        <p className="mt-4 text-center text-xs text-neutral-500">Expositor {receipt.displayCode} · Obrigado pela compra!</p>
+        <p className="mt-4 text-center text-xs text-neutral-500">Obrigado pela compra!</p>
         <p className="mt-2 text-center font-sans text-sm font-semibold text-neutral-800">
           <span className="text-green-700">{STORE_INSTAGRAM}</span> · {STORE_SITE}
         </p>

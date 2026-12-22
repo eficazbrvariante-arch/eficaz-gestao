@@ -19,7 +19,7 @@ export function CatalogCart({
   suggestions = {},
 }: {
   catalog: PortalCatalogItem[];
-  displays: { id: string; code: string }[];
+  displays: { id: string; label: string }[];
   defaultDisplayId: string;
   /** Reposição sugerida por expositor (giro + mínimo); só entra no pedido se o representante adicionar. */
   suggestions?: Record<string, PortalRestockSuggestion[]>;
@@ -78,7 +78,7 @@ export function CatalogCart({
         {displaySuggestions.length > 0 && (
           <div className="mb-4 rounded-2xl border border-sky-200 bg-sky-50 p-4">
             <p className="mb-1 text-sm font-semibold text-sky-900">
-              Sugeridos para {displays.find((d) => d.id === displayId)?.code ?? "o expositor"}
+              Sugeridos para {displays.find((d) => d.id === displayId)?.label ?? "o expositor"}
             </p>
             <p className="mb-2 text-xs text-sky-800">
               Pelo que vendeu nos últimos 30 dias e pelo mínimo combinado. Confira antes de enviar.
@@ -183,7 +183,7 @@ export function CatalogCart({
             <Select id="display" value={displayId} onChange={(e) => setDisplayId(e.target.value)}>
               {displays.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.code}
+                  {d.label}
                 </option>
               ))}
             </Select>
