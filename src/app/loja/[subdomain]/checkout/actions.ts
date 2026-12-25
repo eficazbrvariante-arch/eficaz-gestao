@@ -2,8 +2,10 @@
 
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createOrder, findDeliveryZone, type OrderCustomerAuth } from "@/modules/orders/order-service";
+import { notifyNewOrder } from "@/modules/push/push-service";
 import { checkoutSchema, type CheckoutSubmission } from "@/lib/validations/order";
 import {
   getCustomerSession,
@@ -200,6 +202,8 @@ export async function submitOrderAction(subdomain: string, input: CheckoutSubmis
       field: result.field ? (`auth.${result.field}` as const) : undefined,
     };
   }
+
+  after(() => notifyNewOrder(tenant.id, result.orderId));
 
   // Sessão só é criada/rotacionada DEPOIS do pedido confirmado — nunca antes.
   if (auth.mode === "register") {

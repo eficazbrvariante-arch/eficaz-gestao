@@ -152,6 +152,7 @@ model Tenant {
   deliveryZones                  DeliveryZone[]
   auditLogs                      AuditLog[]
   pdvNotices                     PdvNotice[]
+  pushSubscriptions              PushSubscription[]
   repairOrders                   RepairOrder[]
   repairServices                 RepairService[]
   repairOrderPayments            RepairOrderPayment[]
@@ -315,6 +316,7 @@ model User {
   convenioInvitesCreated                ConvenioInvite[]                @relation("ConvenioInviteCreatedBy")
   convenioRedemptionsSold               ConvenioRedemption[]            @relation("ConvenioRedemptionSeller")
   devicesRequested                      Device[]                        @relation("DeviceRequestedBy")
+  pushSubscriptions                     PushSubscription[]
   devicesStatusChanged                  Device[]                        @relation("DeviceStatusChangedBy")
   protecaoEficazReviewed                ProtecaoEficaz[]                @relation("ProtecaoEficazReviewedBy")
   protecaoEficazRedeemed                ProtecaoEficaz[]                @relation("ProtecaoEficazRedeemedBy")
@@ -399,9 +401,34 @@ model Device {
   statusChangedBy User?  @relation("DeviceStatusChangedBy", fields: [statusChangedById], references: [id], onDelete: SetNull)
 
   attendanceEntries AttendanceEntry[]
+  pushSubscriptions PushSubscription[]
 
   @@index([tenantId, status])
   @@map("devices")
+}
+
+/// Aparelho que o Administrador ativou para receber notificação (pedido novo e
+/// aviso do PDV). Apagado ao desativar, ao sair da conta ou quando o serviço de
+/// notificação avisa que o endereço não existe mais.
+model PushSubscription {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  deviceId  String
+  /// Endereço e chaves gerados pelo navegador do aparelho.
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([userId])
+  @@index([deviceId])
+  @@map("push_subscriptions")
 }
 
 // ---------------------------------------------------------------------------

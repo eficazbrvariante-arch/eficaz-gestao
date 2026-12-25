@@ -420,3 +420,8 @@ export function canManageDisplays(role: UserRole) {
 export function canReviewPdvNotices(role: UserRole) {
   return role === "ADMIN";
 }
+
+/** Ativar notificações de pedido e aviso no próprio aparelho. */
+export function canReceivePushNotifications(role: UserRole) {
+  return role === "ADMIN";
+}

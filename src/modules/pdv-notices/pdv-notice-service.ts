@@ -77,14 +77,14 @@ export async function createPdvNotice(
   tenantId: string,
   sentBy: { id: string; name: string },
   input: PdvNoticeInput
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; notice: { id: string; authorName: string; message: string } } | { ok: false; error: string }> {
   const author = await prisma.user.findFirst({
     where: { id: input.authorId, tenantId, active: true },
     select: { id: true, name: true },
   });
   if (!author) return { ok: false, error: "Colaborador não encontrado. Escolha o nome de novo." };
 
-  await prisma.pdvNotice.create({
+  const notice = await prisma.pdvNotice.create({
     data: {
       tenantId,
       message: input.message,
@@ -93,8 +93,9 @@ export async function createPdvNotice(
       sentById: sentBy.id,
       sentByName: sentBy.name,
     },
+    select: { id: true, authorName: true, message: true },
   });
-  return { ok: true };
+  return { ok: true, notice };
 }
 
 export async function getPdvNoticesOverview(tenantId: string, now = new Date()): Promise<PdvNoticesOverview> {

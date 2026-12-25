@@ -1,8 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { getStoreBySubdomain, storeOrigin } from "@/modules/catalog/tenant-resolver";
 import { getCatalogProduct } from "@/modules/catalog/catalog-service";
 import { getCustomerSession } from "@/modules/customers/customer-session";
 import { createWhatsappLeadOrder } from "@/modules/orders/order-service";
+import { notifyNewOrder } from "@/modules/push/push-service";
 import { buildWhatsappLink } from "@/lib/whatsapp";
 import { formatBRL } from "@/lib/format";
 
@@ -42,6 +43,7 @@ export async function GET(
   }
 
   const result = await createWhatsappLeadOrder(store.id, session.customerId, product.id);
+  if (result.ok) after(() => notifyNewOrder(store.id, result.orderId));
 
   const price = product.promoPrice ?? Number(product.salePrice);
   const productUrl = `${storeOrigin(store)}${productPath}`;

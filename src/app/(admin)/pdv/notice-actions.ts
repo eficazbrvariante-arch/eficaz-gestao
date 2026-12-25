@@ -1,9 +1,11 @@
 "use server";
 
+import { after } from "next/server";
 import { requireUser } from "@/lib/session";
 import { canSell } from "@/lib/permissions";
 import { pdvNoticeSchema, type PdvNoticeInput } from "@/lib/validations/pdv-notice";
 import { createPdvNotice, listRecentPdvNotices, type PdvNoticeView } from "@/modules/pdv-notices/pdv-notice-service";
+import { notifyNewPdvNotice } from "@/modules/push/push-service";
 
 /** Sem `revalidatePath`: recarregar o PDV aqui atrapalharia uma venda em andamento. */
 export async function sendPdvNoticeAction(
@@ -21,5 +23,6 @@ export async function sendPdvNoticeAction(
     parsed.data
   );
   if (!result.ok) return { error: result.error };
+  after(() => notifyNewPdvNotice(user.tenantId, result.notice));
   return { notices: await listRecentPdvNotices(user.tenantId) };
 }

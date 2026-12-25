@@ -3,6 +3,9 @@ import { Sidebar } from "@/components/admin/sidebar";
 import { Topbar } from "@/components/admin/topbar";
 import { MobileSidebarProvider } from "@/components/admin/mobile-sidebar-context";
 import { ToastProvider } from "@/components/ui/toast";
+import { panelAppMetadata } from "@/modules/push/panel-app-metadata";
+
+export const metadata = panelAppMetadata;
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();

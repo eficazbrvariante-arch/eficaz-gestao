@@ -2,11 +2,17 @@
 
 import { revalidatePath } from "next/cache";
 import { signOut } from "@/lib/auth";
-import { requireUser } from "@/lib/session";
+import { getCurrentUser, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { removeDevicePushSubscriptions } from "@/modules/push/push-service";
 import { companySchema, type CompanyInput } from "@/lib/validations/company";
 
 export async function logoutAction() {
+  const user = await getCurrentUser();
+  if (user?.deviceId) {
+    // Falhar aqui não pode impedir ninguém de sair.
+    await removeDevicePushSubscriptions(user.deviceId).catch((error) => console.error("[push] falha ao sair", error));
+  }
   await signOut({ redirectTo: "/login" });
 }
 

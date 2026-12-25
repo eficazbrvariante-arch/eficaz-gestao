@@ -1,5 +1,6 @@
 import {
   ArrowLeftRight,
+  Bell,
   Bike,
   BookOpen,
   Boxes,
@@ -48,6 +49,7 @@ import {
   canManageRepairOrders,
   canManageSettings,
   canManageStock,
+  canReceivePushNotifications,
   canSell,
   canViewAttendancePanel,
   canViewDashboard,
@@ -140,6 +142,12 @@ export const NAV_ITEMS: NavItem[] = [
   },
   { label: "Fiado", href: "/fiado", available: true, group: "financeiro", icon: HandCoins, visibleTo: canManageFiado },
   { label: "Dispositivos", href: "/dispositivos", available: true, group: "configuracoes", icon: MonitorSmartphone, visibleTo: canManageSettings },
+  {
+    label: "Notificações no celular",
+    href: "/configuracoes/notificacoes",
+    available: true, group: "configuracoes", icon: Bell,
+    visibleTo: canReceivePushNotifications,
+  },
   {
     label: "Plano e uso",
     href: "/configuracoes/plano",
