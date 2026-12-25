@@ -1,200 +1,392 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import {
+  ArrowLeftRight,
+  Boxes,
+  ChartColumn,
+  Clock,
+  ShoppingCart,
+  Tag,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { formatBRL, formatDate, todayRange } from "@/lib/format";
-import { canManageEmployeeLedger, canManageStock, canViewDashboard, canViewReports } from "@/lib/permissions";
-import { needsRestock, stockStatusLabel } from "@/modules/products/stock-status";
+import { clsx } from "@/lib/clsx";
+import { formatBRL, formatDate } from "@/lib/format";
+import {
+  canManageEmployeeLedger,
+  canManageProducts,
+  canManageProtecaoEficaz,
+  canManageStock,
+  canSell,
+  canViewDashboard,
+  canViewPendingCashReviews,
+  canViewReports,
+} from "@/lib/permissions";
+import { isOutOfStock, needsRestock, stockStatusLabel } from "@/modules/products/stock-status";
 import { getOpenCashRegister } from "@/modules/cash/cash-service";
 import { listEmployeesOwingPurchases } from "@/modules/employees/employee-ledger-service";
+import { getStatusBarData } from "@/modules/status-bar/status-bar-service";
+import { getDashboardSales } from "@/modules/dashboard/dashboard-service";
+import { DASHBOARD_PERIODS, percentChange, resolveDashboardPeriod } from "@/modules/dashboard/dashboard-metrics";
+import { Card, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-header";
+import { ShareBar } from "@/components/admin/stat-card";
+import { AlertsPanel, type DashboardAlert } from "./alerts-panel";
+import { HourlySalesChart } from "./hourly-sales-chart";
 
-export default async function DashboardPage() {
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/** Quantos produtos a repor aparecem ao abrir o aviso; o resto fica na tela de Estoque. */
+const RESTOCK_PREVIEW = 8;
+
+function Change({ current, previous, base }: { current: number; previous: number; base: string }) {
+  const change = percentChange(current, previous);
+  if (change === null) return <p className="mt-1 text-xs text-text-secondary">Sem comparação</p>;
+  return (
+    <p className="mt-1 text-xs text-text-secondary">
+      <span className={clsx("font-semibold", change > 0 && "text-success", change < 0 && "text-danger")}>
+        {change > 0 ? "▲ +" : change < 0 ? "▼ " : ""}
+        {change}%
+      </span>{" "}
+      vs. {base}
+    </p>
+  );
+}
+
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ periodo?: string | string[] }>;
+}) {
   const user = await requireUser();
   if (!canViewDashboard(user.role)) redirect("/pdv");
 
-  const { start, end } = todayRange();
-  const showFinancials = canViewReports(user.role);
-  const showEmployeeDebts = canManageEmployeeLedger(user.role);
+  const period = resolveDashboardPeriod((await searchParams).periodo);
+  const { tenantId, role } = user;
+  const showFinancials = canViewReports(role);
+  const showStockLink = canManageStock(role);
 
-  const [totalProducts, activeProducts, todayTotals, topItems, register, employeesOwing] = await Promise.all([
-    prisma.product.count({ where: { tenantId: user.tenantId } }),
-    prisma.product.findMany({
-      where: { tenantId: user.tenantId, active: true },
-      select: { id: true, name: true, stockQty: true, minStock: true },
-    }),
-    prisma.sale.aggregate({
-      where: {
-        tenantId: user.tenantId,
-        status: "COMPLETED",
-        createdAt: { gte: start, lt: end },
-      },
-      _sum: { total: true, costTotal: true },
-      _count: true,
-    }),
-    prisma.saleItem.groupBy({
-      by: ["nameSnapshot"],
-      where: { sale: { tenantId: user.tenantId, status: "COMPLETED" } },
-      _sum: { quantity: true, total: true },
-      orderBy: { _sum: { quantity: "desc" } },
-      take: 5,
-    }),
-    getOpenCashRegister(user.tenantId),
-    showEmployeeDebts ? listEmployeesOwingPurchases(user.tenantId) : Promise.resolve([]),
-  ]);
+  const [sales, pending, register, totalProducts, activeProducts, employeesOwing, cashReviews, protections] =
+    await Promise.all([
+      getDashboardSales(tenantId, period.days),
+      getStatusBarData(tenantId, role),
+      getOpenCashRegister(tenantId),
+      prisma.product.count({ where: { tenantId } }),
+      prisma.product.findMany({
+        where: { tenantId, active: true },
+        select: { id: true, name: true, stockQty: true, minStock: true },
+      }),
+      canManageEmployeeLedger(role) ? listEmployeesOwingPurchases(tenantId) : [],
+      canViewPendingCashReviews(role)
+        ? prisma.cashRegister.count({ where: { tenantId, status: "PENDING_REVIEW" } })
+        : 0,
+      canManageProtecaoEficaz(role) ? prisma.protecaoEficaz.count({ where: { tenantId, status: "PENDING" } }) : 0,
+    ]);
 
-  const lowStock = activeProducts.filter(needsRestock);
-  const revenue = Number(todayTotals._sum.total ?? 0);
-  const cost = Number(todayTotals._sum.costTotal ?? 0);
-  const salesCount = todayTotals._count;
-  const grossProfit = revenue - cost;
-  const averageTicket = salesCount > 0 ? revenue / salesCount : 0;
+  const { current, previous } = sales;
+  const base = period.days === 1 ? "ontem" : "anterior";
 
-  const stats = [
-    { label: "Faturamento hoje", value: formatBRL(revenue), restricted: true },
-    { label: "Vendas hoje", value: String(salesCount), restricted: false },
-    { label: "Lucro bruto hoje", value: formatBRL(grossProfit), restricted: true },
-    { label: "Ticket médio", value: formatBRL(averageTicket), restricted: true },
-  ].filter((stat) => showFinancials || !stat.restricted);
+  const stats: { label: string; value: string; compare?: [number, number]; restricted?: boolean }[] = [
+    {
+      label: "Faturamento",
+      value: formatBRL(current.revenue),
+      compare: [current.revenue, previous.revenue],
+      restricted: true,
+    },
+    {
+      label: "Lucro bruto",
+      value: formatBRL(current.grossProfit),
+      compare: [current.grossProfit, previous.grossProfit],
+      restricted: true,
+    },
+    {
+      label: "Vendas",
+      value: String(current.salesCount),
+      compare: [current.salesCount, previous.salesCount],
+    },
+    {
+      label: "Ticket médio",
+      value: formatBRL(current.averageTicket),
+      compare: [current.averageTicket, previous.averageTicket],
+      restricted: true,
+    },
+    { label: "Itens vendidos", value: String(sales.itemsSold) },
+    { label: "Trocas por defeito", value: String(sales.exchangedItems) },
+  ];
+  const visibleStats = stats.filter((stat) => showFinancials || !stat.restricted);
 
+  const shortcuts: { code: string; label: string; href: string; icon: LucideIcon; visible: boolean }[] = [
+    { code: "A3.1", label: "Iniciar venda", href: "/pdv", icon: ShoppingCart, visible: canSell(role) },
+    { code: "A3.2", label: "Caixa", href: "/caixa", icon: Wallet, visible: canSell(role) },
+    { code: "A3.3", label: "Estoque", href: "/estoque", icon: Boxes, visible: showStockLink },
+    { code: "A3.4", label: "Troca", href: "/vendas/buscar", icon: ArrowLeftRight, visible: canSell(role) },
+    { code: "A3.5", label: "Vendas", href: "/vendas", icon: ChartColumn, visible: canSell(role) },
+    { code: "A3.6", label: "Ponto", href: "/ponto", icon: Clock, visible: true },
+    { code: "A3.7", label: "Clientes", href: "/clientes", icon: Users, visible: true },
+    { code: "A3.8", label: "Produtos", href: "/produtos", icon: Tag, visible: canManageProducts(role) },
+  ];
+
+  // Esgotado antes de "estoque baixo": a prévia mostra primeiro o mais grave.
+  const restock = activeProducts
+    .filter(needsRestock)
+    .sort((a, b) => Number(isOutOfStock(b)) - Number(isOutOfStock(a)) || a.name.localeCompare(b.name, "pt-BR"));
+  const outOfStock = restock.filter(isOutOfStock).length;
+
+  const alerts: DashboardAlert[] = [];
+  const { fiado, creditoEficaz, repairs, onlineOrders } = pending;
+
+  if (fiado && fiado.overdueCustomers > 0) {
+    alerts.push({
+      key: "fiado",
+      tone: "danger",
+      title: `Fiado vencido: ${plural(fiado.overdueCustomers, "cliente", "clientes")}`,
+      detail: `${formatBRL(fiado.totalOverdue)} para receber`,
+      href: "/fiado",
+    });
+  }
+  if (creditoEficaz && creditoEficaz.overdueCustomers > 0) {
+    alerts.push({
+      key: "credito-atraso",
+      tone: "danger",
+      title: `Crédito Eficaz em atraso: ${plural(creditoEficaz.overdueCustomers, "cliente", "clientes")}`,
+      detail: `${formatBRL(creditoEficaz.totalOverdue)} para receber`,
+      href: "/credito-eficaz",
+    });
+  }
+  if (restock.length > 0) {
+    alerts.push({
+      key: "estoque",
+      tone: outOfStock > 0 ? "danger" : "warning",
+      title: `Produtos a repor: ${restock.length}`,
+      detail: outOfStock > 0 ? plural(outOfStock, "esgotado", "esgotados") : "Estoque baixo",
+      href: showStockLink ? "/estoque" : undefined,
+      linkLabel: "Ver estoque",
+      items: restock.slice(0, RESTOCK_PREVIEW).map((p) => ({
+        key: p.id,
+        label: p.name,
+        value: `${p.stockQty} un. · ${stockStatusLabel(p)}`,
+      })),
+      footer: `${
+        restock.length > RESTOCK_PREVIEW ? `Mostrando ${RESTOCK_PREVIEW} de ${restock.length}. ` : ""
+      }${plural(totalProducts, "produto cadastrado", "produtos cadastrados")} no total.`,
+    });
+  }
+  if (employeesOwing.length > 0) {
+    alerts.push({
+      key: "colaboradores",
+      tone: "warning",
+      title: `Colaboradores devendo mercadoria: ${employeesOwing.length}`,
+      detail: `${formatBRL(employeesOwing.reduce((sum, e) => sum + e.total, 0))} no total`,
+      href: "/colaboradores",
+      linkLabel: "Ver em Colaboradores",
+      items: employeesOwing.map((e) => ({
+        key: e.userId,
+        label: `${e.name} · ${plural(e.count, "lançamento", "lançamentos")} desde ${formatDate(e.oldestAt)}`,
+        value: formatBRL(e.total),
+      })),
+    });
+  }
+  if (cashReviews > 0) {
+    alerts.push({
+      key: "caixa-revisao",
+      tone: "warning",
+      title: `Caixa aguardando revisão: ${cashReviews}`,
+      href: "/caixa",
+    });
+  }
+  if (onlineOrders && onlineOrders.newCount > 0) {
+    alerts.push({
+      key: "pedidos",
+      tone: "warning",
+      title: `Pedidos online novos: ${onlineOrders.newCount}`,
+      href: "/pedidos?status=NEW",
+    });
+  }
+  if (repairs && repairs.ready + repairs.awaitingApproval > 0) {
+    alerts.push({
+      key: "assistencia",
+      tone: "warning",
+      title: `Assistência: ${plural(repairs.ready + repairs.awaitingApproval, "OS pendente", "OS pendentes")}`,
+      detail: [
+        repairs.ready > 0 && `${plural(repairs.ready, "pronta", "prontas")} para retirar`,
+        repairs.awaitingApproval > 0 && `${repairs.awaitingApproval} aguardando aprovação`,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      href: "/assistencia-tecnica",
+    });
+  }
+  if (creditoEficaz && creditoEficaz.pendingApplications > 0) {
+    alerts.push({
+      key: "credito-novo",
+      tone: "warning",
+      title: `Solicitações de Crédito Eficaz: ${creditoEficaz.pendingApplications}`,
+      href: "/credito-eficaz",
+    });
+  }
+  if (protections > 0) {
+    alerts.push({
+      key: "protecao",
+      tone: "warning",
+      title: `Proteção Eficaz para analisar: ${protections}`,
+      href: "/protecao-eficaz",
+    });
+  }
+  if (pending.convenioSignups) {
+    alerts.push({
+      key: "convenio",
+      tone: "warning",
+      title: `Cadastros de convênio pendentes: ${pending.convenioSignups}`,
+      href: "/pdv",
+    });
+  }
+
+  const topSellerTotal = sales.bySeller[0]?.total ?? 0;
+
+  // `data-mve` = código do Mapa Visual Eficaz (A2–A7). São identificadores
+  // permanentes: a posição na tela pode mudar, o código não.
   return (
-    <div>
-      <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">Dashboard</h1>
-          <p className="text-sm text-text-muted">Resumo do dia de hoje.</p>
-        </div>
+    <div className="space-y-4">
+      <PageHeader
+        title="Dashboard"
+        description={`${period.label} · ${sales.periodLabel}`}
+        actions={
+          <>
+            <div
+              className={clsx(
+                "flex min-h-10 items-center rounded-lg border px-3 text-sm text-foreground",
+                register ? "border-success/40 bg-success/10" : "border-warning/40 bg-warning/10"
+              )}
+            >
+              {register ? "Caixa aberto" : "Caixa fechado"}
+              {canSell(role) && (
+                <Link href="/caixa" className="ml-2 font-medium underline">
+                  {register ? "ver caixa" : "abrir caixa"}
+                </Link>
+              )}
+            </div>
+            <nav aria-label="Período" className="flex rounded-lg border border-border bg-surface p-1">
+              {DASHBOARD_PERIODS.map((option) => (
+                <Link
+                  key={option.param}
+                  href={option.days === 1 ? "/dashboard" : `/dashboard?periodo=${option.param}`}
+                  aria-current={option.days === period.days ? "page" : undefined}
+                  className={clsx(
+                    "flex min-h-8 items-center rounded-md px-3 text-sm font-medium",
+                    option.days === period.days
+                      ? "bg-brand text-brand-contrast"
+                      : "text-text-secondary hover:bg-surface-hover"
+                  )}
+                >
+                  {option.label}
+                </Link>
+              ))}
+            </nav>
+          </>
+        }
+      />
+
+      <section data-mve="A2" aria-label="Indicadores principais">
         <div
-          className={
-            register
-              ? "rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800"
-              : "rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800"
-          }
-        >
-          {register ? (
-            <>
-              Caixa aberto ·{" "}
-              <Link href="/pdv" className="font-medium underline">
-                ir para o PDV
-              </Link>
-            </>
-          ) : (
-            <>
-              Caixa fechado ·{" "}
-              <Link href="/caixa" className="font-medium underline">
-                abrir caixa
-              </Link>
-            </>
+          className={clsx(
+            "grid grid-cols-2 gap-3 md:grid-cols-3",
+            visibleStats.length > 3 && "xl:grid-cols-6"
           )}
+        >
+          {visibleStats.map((stat) => (
+            <Card key={stat.label} className="p-4">
+              <p className="text-sm text-text-secondary">{stat.label}</p>
+              <p className="mt-1 text-xl font-semibold tabular-nums text-foreground">{stat.value}</p>
+              {stat.compare && <Change current={stat.compare[0]} previous={stat.compare[1]} base={base} />}
+            </Card>
+          ))}
         </div>
-      </div>
+        <p className="mt-2 text-xs text-text-secondary">
+          Vendas do PDV. A comparação vai só até este mesmo horário{" "}
+          {period.days === 1 ? "de ontem" : "do período anterior"}.
+        </p>
+      </section>
 
-      {/* Fica enquanto houver mercadoria pendente; some quando ela é descontada
-          no pagamento e continua no histórico de Colaboradores. */}
-      {employeesOwing.length > 0 && (
-        <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4">
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <h2 className="text-sm font-semibold text-amber-900">
-              Colaboradores devendo mercadoria ({employeesOwing.length})
-            </h2>
-            <Link href="/colaboradores" className="text-sm font-medium text-amber-900 underline">
-              Ver em Colaboradores
+      <nav data-mve="A3" aria-label="Acessos rápidos" className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
+        {shortcuts
+          .filter((s) => s.visible)
+          .map(({ code, label, href, icon: Icon }) => (
+            <Link
+              key={code}
+              data-mve={code}
+              href={href}
+              className={clsx(
+                "flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-lg border px-2 text-sm font-medium",
+                code === "A3.1"
+                  ? "border-brand bg-brand text-brand-contrast hover:bg-brand-hover"
+                  : "border-border bg-surface text-foreground hover:bg-surface-hover"
+              )}
+            >
+              <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+              {label}
             </Link>
-          </div>
-          <ul className="space-y-1 text-sm text-amber-900">
-            {employeesOwing.map((employee) => (
-              <li key={employee.userId} className="flex flex-wrap justify-between gap-x-3">
-                <span>
-                  {employee.name}{" "}
-                  <span className="text-xs text-amber-800">
-                    · {employee.count} lançamento{employee.count === 1 ? "" : "s"} desde{" "}
-                    {formatDate(employee.oldestAt)}
-                  </span>
-                </span>
-                <span className="font-semibold">{formatBRL(employee.total)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+          ))}
+      </nav>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {stats.map((stat) => (
-          <div
-            key={stat.label}
-            className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
-          >
-            <p className="text-sm text-slate-900">{stat.label}</p>
-            <p className="mt-2 text-2xl font-semibold text-slate-900">{stat.value}</p>
-          </div>
-        ))}
-      </div>
+      <Card data-mve="A7">
+        <CardTitle>Avisos e pendências{alerts.length > 0 && ` (${alerts.length})`}</CardTitle>
+        <AlertsPanel alerts={alerts} />
+      </Card>
 
-      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">Produtos mais vendidos</h2>
-            <Link href="/vendas" className="text-sm text-slate-800 hover:underline">
-              Ver vendas
-            </Link>
-          </div>
-          {topItems.length === 0 ? (
-            <p className="text-sm text-slate-600">
-              Nenhuma venda registrada ainda. Os mais vendidos aparecerão aqui.
-            </p>
-          ) : (
-            <>
-              <ul className="space-y-2 text-sm">
-                {topItems.map((item) => (
-                  <li
-                    key={item.nameSnapshot}
-                    className="flex items-center justify-between text-slate-700"
-                  >
-                    <span>{item.nameSnapshot}</span>
-                    <span className="text-slate-700">{item._sum.quantity} un.</span>
+      <div className={clsx("grid grid-cols-1 gap-4 lg:grid-cols-2", showFinancials && "xl:grid-cols-3")}>
+        <Card data-mve="A6">
+          <CardTitle>Vendas por hora{period.days > 1 && ` (soma dos ${period.days} dias)`}</CardTitle>
+          <HourlySalesChart buckets={sales.byHour} showMoney={showFinancials} />
+        </Card>
+
+        {showFinancials && (
+          <Card data-mve="A4">
+            <CardTitle>Vendas por colaborador</CardTitle>
+            {sales.bySeller.length === 0 ? (
+              <p className="text-sm text-text-secondary">Nenhuma venda neste período ainda.</p>
+            ) : (
+              <ul className="space-y-3 text-sm">
+                {sales.bySeller.map((seller) => (
+                  <li key={seller.sellerId}>
+                    <div className="mb-1 flex items-baseline justify-between gap-3">
+                      <span className="min-w-0 truncate text-foreground">{seller.name}</span>
+                      <span className="shrink-0 tabular-nums text-text-secondary">
+                        {plural(seller.count, "venda", "vendas")} ·{" "}
+                        <span className="font-semibold text-foreground">{formatBRL(seller.total)}</span>
+                      </span>
+                    </div>
+                    <ShareBar value={seller.total} max={topSellerTotal} />
                   </li>
                 ))}
               </ul>
-              <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-600">
-                Ranking por quantidade vendida, considerando todo o período. Para faturamento e
-                margem por produto,{" "}
-                <Link href="/relatorios/produtos" className="underline hover:text-slate-900">
-                  veja os relatórios de produtos
-                </Link>
-                .
-              </p>
-            </>
-          )}
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Produtos a repor ({lowStock.length})
-            </h2>
-            {canManageStock(user.role) && (
-              <Link href="/estoque" className="text-sm text-slate-800 hover:underline">
-                Ver estoque
-              </Link>
             )}
-          </div>
-          {lowStock.length === 0 ? (
-            <p className="text-sm text-slate-600">Nenhum produto precisando de reposição.</p>
+          </Card>
+        )}
+
+        <Card data-mve="A5">
+          <CardTitle>Produtos mais vendidos</CardTitle>
+          {sales.topProducts.length === 0 ? (
+            <p className="text-sm text-text-secondary">Nenhuma venda neste período ainda.</p>
           ) : (
-            <ul className="space-y-1 text-sm">
-              {lowStock.slice(0, 8).map((p) => (
-                <li key={p.id} className="flex justify-between text-slate-700">
-                  <span>{p.name}</span>
-                  <span className="text-red-600">
-                    {p.stockQty} un. · {stockStatusLabel(p)}
-                  </span>
+            <ol className="space-y-2 text-sm">
+              {sales.topProducts.map((product, index) => (
+                <li key={product.name} className="flex items-baseline gap-3">
+                  <span className="w-4 shrink-0 text-right tabular-nums text-text-secondary">{index + 1}</span>
+                  <span className="min-w-0 flex-1 text-foreground">{product.name}</span>
+                  <span className="shrink-0 tabular-nums text-text-secondary">{product.quantity} un.</span>
                 </li>
               ))}
-            </ul>
+            </ol>
           )}
-          <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-600">
-            {totalProducts} produto(s) cadastrado(s) no total.
-          </p>
-        </div>
+          {showFinancials && (
+            <Link href="/relatorios/produtos" className="mt-4 inline-block text-sm text-text-secondary underline">
+              Ver faturamento e margem por produto
+            </Link>
+          )}
+        </Card>
       </div>
     </div>
   );
