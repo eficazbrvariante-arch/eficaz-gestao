@@ -84,6 +84,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Caixa", href: "/caixa", available: true, group: "principal", icon: Wallet, visibleTo: canSell },
   { label: "Vendas", href: "/vendas", available: true, group: "principal", icon: ChartColumn, visibleTo: canSell },
   { label: "Troca", href: "/vendas/buscar", available: true, group: "principal", icon: ArrowLeftRight, visibleTo: canSell },
+  { label: "Pedidos online", href: "/pedidos", available: true, group: "principal", icon: ShoppingBag, visibleTo: canSell },
   // Sem `visibleTo`: o colaborador lança o que pegou de qualquer login da loja (igual ao Ponto).
   { label: "Lançamentos", href: "/lancamentos", available: true, group: "equipe", icon: NotebookPen },
   { label: "Produtos", href: "/produtos", available: true, group: "produtos", icon: Tag, visibleTo: canManageProducts },
@@ -98,7 +99,6 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Clientes", href: "/clientes", available: true, group: "atendimento", icon: Users },
   { label: "Fornecedores", href: "/fornecedores", available: true, group: "produtos", icon: Truck, visibleTo: canManageProducts },
   { label: "Expositores", href: "/expositores", available: true, group: "produtos", icon: Store, visibleTo: canManageDisplays },
-  { label: "Pedidos online", href: "/pedidos", available: true, group: "atendimento", icon: ShoppingBag, visibleTo: canSell },
   {
     label: "Assistência Técnica",
     href: "/assistencia-tecnica",

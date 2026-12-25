@@ -2,13 +2,21 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
   ArrowLeftRight,
+  Bell,
   Boxes,
   ChartColumn,
   Clock,
+  PiggyBank,
+  RefreshCw,
+  ShoppingBag,
   ShoppingCart,
   Tag,
+  Ticket,
+  TrendingUp,
+  Trophy,
   Users,
   Wallet,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 import { requireUser } from "@/lib/session";
@@ -31,10 +39,11 @@ import { listEmployeesOwingPurchases } from "@/modules/employees/employee-ledger
 import { getStatusBarData } from "@/modules/status-bar/status-bar-service";
 import { getDashboardSales } from "@/modules/dashboard/dashboard-service";
 import { DASHBOARD_PERIODS, percentChange, resolveDashboardPeriod } from "@/modules/dashboard/dashboard-metrics";
-import { Card, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { ShareBar } from "@/components/admin/stat-card";
 import { AlertsPanel, type DashboardAlert } from "./alerts-panel";
+import { RankBadge, SectionTitle, StatTile, type StatTone } from "./dashboard-ui";
 import { HourlySalesChart } from "./hourly-sales-chart";
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -89,44 +98,67 @@ export default async function DashboardPage({
   const { current, previous } = sales;
   const base = period.days === 1 ? "ontem" : "anterior";
 
-  const stats: { label: string; value: string; compare?: [number, number]; restricted?: boolean }[] = [
+  const stats: {
+    label: string;
+    value: string;
+    tone: StatTone;
+    icon: LucideIcon;
+    compare?: [number, number];
+    restricted?: boolean;
+  }[] = [
     {
       label: "Faturamento",
+      tone: "green",
+      icon: TrendingUp,
       value: formatBRL(current.revenue),
       compare: [current.revenue, previous.revenue],
       restricted: true,
     },
     {
       label: "Lucro bruto",
+      tone: "teal",
+      icon: PiggyBank,
       value: formatBRL(current.grossProfit),
       compare: [current.grossProfit, previous.grossProfit],
       restricted: true,
     },
     {
       label: "Vendas",
+      tone: "blue",
+      icon: ShoppingCart,
       value: String(current.salesCount),
       compare: [current.salesCount, previous.salesCount],
     },
     {
       label: "Ticket médio",
+      tone: "violet",
+      icon: Ticket,
       value: formatBRL(current.averageTicket),
       compare: [current.averageTicket, previous.averageTicket],
       restricted: true,
     },
-    { label: "Itens vendidos", value: String(sales.itemsSold) },
-    { label: "Trocas por defeito", value: String(sales.exchangedItems) },
+    { label: "Itens vendidos", tone: "amber", icon: Boxes, value: String(sales.itemsSold) },
+    { label: "Trocas por defeito", tone: "red", icon: RefreshCw, value: String(sales.exchangedItems) },
   ];
   const visibleStats = stats.filter((stat) => showFinancials || !stat.restricted);
 
-  const shortcuts: { code: string; label: string; href: string; icon: LucideIcon; visible: boolean }[] = [
-    { code: "A3.1", label: "Iniciar venda", href: "/pdv", icon: ShoppingCart, visible: canSell(role) },
-    { code: "A3.2", label: "Caixa", href: "/caixa", icon: Wallet, visible: canSell(role) },
-    { code: "A3.3", label: "Estoque", href: "/estoque", icon: Boxes, visible: showStockLink },
-    { code: "A3.4", label: "Troca", href: "/vendas/buscar", icon: ArrowLeftRight, visible: canSell(role) },
-    { code: "A3.5", label: "Vendas", href: "/vendas", icon: ChartColumn, visible: canSell(role) },
-    { code: "A3.6", label: "Ponto", href: "/ponto", icon: Clock, visible: true },
-    { code: "A3.7", label: "Clientes", href: "/clientes", icon: Users, visible: true },
-    { code: "A3.8", label: "Produtos", href: "/produtos", icon: Tag, visible: canManageProducts(role) },
+  const shortcuts: {
+    code: string;
+    label: string;
+    hint: string;
+    href: string;
+    icon: LucideIcon;
+    visible: boolean;
+  }[] = [
+    { code: "A3.1", label: "Iniciar venda", hint: "Abrir o PDV", href: "/pdv", icon: ShoppingCart, visible: canSell(role) },
+    { code: "A3.2", label: "Caixa", hint: "Abrir / Fechar", href: "/caixa", icon: Wallet, visible: canSell(role) },
+    { code: "A3.3", label: "Estoque", hint: "Consultar", href: "/estoque", icon: Boxes, visible: showStockLink },
+    { code: "A3.4", label: "Troca", hint: "Por defeito", href: "/vendas/buscar", icon: ArrowLeftRight, visible: canSell(role) },
+    { code: "A3.5", label: "Vendas", hint: "Consultar", href: "/vendas", icon: ChartColumn, visible: canSell(role) },
+    { code: "A3.9", label: "Pedidos online", hint: "Do site", href: "/pedidos", icon: ShoppingBag, visible: canSell(role) },
+    { code: "A3.6", label: "Ponto", hint: "Colaboradores", href: "/ponto", icon: Clock, visible: true },
+    { code: "A3.7", label: "Clientes", hint: "Cadastrar / Buscar", href: "/clientes", icon: Users, visible: true },
+    { code: "A3.8", label: "Produtos", hint: "Cadastrar / Editar", href: "/produtos", icon: Tag, visible: canManageProducts(role) },
   ];
 
   // Esgotado antes de "estoque baixo": a prévia mostra primeiro o mais grave.
@@ -297,11 +329,9 @@ export default async function DashboardPage({
           )}
         >
           {visibleStats.map((stat) => (
-            <Card key={stat.label} className="p-4">
-              <p className="text-sm text-text-secondary">{stat.label}</p>
-              <p className="mt-1 text-xl font-semibold tabular-nums text-foreground">{stat.value}</p>
+            <StatTile key={stat.label} label={stat.label} value={stat.value} tone={stat.tone} icon={stat.icon}>
               {stat.compare && <Change current={stat.compare[0]} previous={stat.compare[1]} base={base} />}
-            </Card>
+            </StatTile>
           ))}
         </div>
         <p className="mt-2 text-xs text-text-secondary">
@@ -310,82 +340,98 @@ export default async function DashboardPage({
         </p>
       </section>
 
-      <nav data-mve="A3" aria-label="Acessos rápidos" className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
-        {shortcuts
-          .filter((s) => s.visible)
-          .map(({ code, label, href, icon: Icon }) => (
-            <Link
-              key={code}
-              data-mve={code}
-              href={href}
-              className={clsx(
-                "flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-lg border px-2 text-sm font-medium",
-                code === "A3.1"
-                  ? "border-brand bg-brand text-brand-contrast hover:bg-brand-hover"
-                  : "border-border bg-surface text-foreground hover:bg-surface-hover"
-              )}
-            >
-              <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
-              {label}
-            </Link>
-          ))}
-      </nav>
-
-      <Card data-mve="A7">
-        <CardTitle>Avisos e pendências{alerts.length > 0 && ` (${alerts.length})`}</CardTitle>
-        <AlertsPanel alerts={alerts} />
-      </Card>
-
-      <div className={clsx("grid grid-cols-1 gap-4 lg:grid-cols-2", showFinancials && "xl:grid-cols-3")}>
-        <Card data-mve="A6">
-          <CardTitle>Vendas por hora{period.days > 1 && ` (soma dos ${period.days} dias)`}</CardTitle>
-          <HourlySalesChart buckets={sales.byHour} showMoney={showFinancials} />
+      <div className={clsx("grid grid-cols-1 gap-4", showFinancials && "xl:grid-cols-3")}>
+        <Card data-mve="A3" className={clsx(showFinancials && "xl:col-span-2")}>
+          <SectionTitle icon={Zap}>Acessos rápidos</SectionTitle>
+          {/* "Iniciar venda" ocupa dois espaços: é a ação mais usada e fecha as fileiras. */}
+          <nav aria-label="Acessos rápidos" className="grid grid-cols-2 gap-2 lg:grid-cols-5">
+            {shortcuts
+              .filter((s) => s.visible)
+              .map(({ code, label, hint, href, icon: Icon }) => {
+                const primary = code === "A3.1";
+                return (
+                  <Link
+                    key={code}
+                    data-mve={code}
+                    href={href}
+                    className={clsx(
+                      "flex min-h-24 flex-col items-center justify-center rounded-xl border px-1 py-2 text-center transition-colors duration-150",
+                      primary
+                        ? "col-span-2 border-brand bg-gradient-to-br from-green-500 to-lime-400 text-brand-contrast hover:from-green-400 hover:to-lime-300"
+                        : "border-border bg-surface-elevated text-foreground hover:border-border-active hover:bg-surface-hover"
+                    )}
+                  >
+                    <Icon aria-hidden="true" className="mb-1.5 h-6 w-6 shrink-0" />
+                    <span className="text-sm font-semibold">{label}</span>
+                    <span className={clsx("text-xs", !primary && "text-text-secondary")}>{hint}</span>
+                  </Link>
+                );
+              })}
+          </nav>
         </Card>
 
         {showFinancials && (
           <Card data-mve="A4">
-            <CardTitle>Vendas por colaborador</CardTitle>
+            <SectionTitle icon={Users}>Vendas por colaborador</SectionTitle>
             {sales.bySeller.length === 0 ? (
               <p className="text-sm text-text-secondary">Nenhuma venda neste período ainda.</p>
             ) : (
-              <ul className="space-y-3 text-sm">
-                {sales.bySeller.map((seller) => (
-                  <li key={seller.sellerId}>
-                    <div className="mb-1 flex items-baseline justify-between gap-3">
-                      <span className="min-w-0 truncate text-foreground">{seller.name}</span>
-                      <span className="shrink-0 tabular-nums text-text-secondary">
-                        {plural(seller.count, "venda", "vendas")} ·{" "}
-                        <span className="font-semibold text-foreground">{formatBRL(seller.total)}</span>
-                      </span>
+              <ol className="space-y-3 text-sm">
+                {sales.bySeller.map((seller, index) => (
+                  <li key={seller.sellerId} className="flex items-center gap-3">
+                    <RankBadge position={index + 1} />
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3">
+                        <span className="min-w-0 text-foreground">{seller.name}</span>
+                        <span className="shrink-0 tabular-nums text-text-secondary">
+                          {plural(seller.count, "venda", "vendas")} ·{" "}
+                          <span className="font-semibold text-foreground">{formatBRL(seller.total)}</span>
+                        </span>
+                      </div>
+                      <ShareBar value={seller.total} max={topSellerTotal} />
                     </div>
-                    <ShareBar value={seller.total} max={topSellerTotal} />
                   </li>
                 ))}
-              </ul>
+              </ol>
             )}
           </Card>
         )}
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
+        {/* No celular os avisos vêm antes dos gráficos; no computador, à direita. */}
+        <Card data-mve="A7" className="lg:col-span-2 xl:order-last xl:col-span-1">
+          <SectionTitle icon={Bell}>Avisos e pendências{alerts.length > 0 && ` (${alerts.length})`}</SectionTitle>
+          <AlertsPanel alerts={alerts} />
+        </Card>
 
         <Card data-mve="A5">
-          <CardTitle>Produtos mais vendidos</CardTitle>
+          <SectionTitle icon={Trophy}>Produtos mais vendidos</SectionTitle>
           {sales.topProducts.length === 0 ? (
             <p className="text-sm text-text-secondary">Nenhuma venda neste período ainda.</p>
           ) : (
-            <ol className="space-y-2 text-sm">
+            <ol className="divide-y divide-border text-sm">
               {sales.topProducts.map((product, index) => (
-                <li key={product.name} className="flex items-baseline gap-3">
-                  <span className="w-4 shrink-0 text-right tabular-nums text-text-secondary">{index + 1}</span>
+                <li key={product.name} className="flex items-center gap-3 py-2 first:pt-0">
+                  <RankBadge position={index + 1} />
                   <span className="min-w-0 flex-1 text-foreground">{product.name}</span>
-                  <span className="shrink-0 tabular-nums text-text-secondary">{product.quantity} un.</span>
+                  <span className="shrink-0 font-semibold tabular-nums text-foreground">{product.quantity} un.</span>
                 </li>
               ))}
             </ol>
           )}
           {showFinancials && (
-            <Link href="/relatorios/produtos" className="mt-4 inline-block text-sm text-text-secondary underline">
+            <Link href="/relatorios/produtos" className="mt-3 inline-block text-sm text-text-secondary underline">
               Ver faturamento e margem por produto
             </Link>
           )}
+        </Card>
+
+        <Card data-mve="A6">
+          <SectionTitle icon={ChartColumn}>
+            Vendas por hora{period.days > 1 && ` (${period.days} dias)`}
+          </SectionTitle>
+          <HourlySalesChart buckets={sales.byHour} showMoney={showFinancials} />
         </Card>
       </div>
     </div>

@@ -3,7 +3,9 @@
 import { createContext, useCallback, useContext, useState, useSyncExternalStore } from "react";
 
 /** Preferência de menu recolhido no desktop — por navegador/terminal, não por usuário. */
-const COLLAPSED_STORAGE_KEY = "eficaz:sidebar-collapsed";
+// "-v2": em 25/12/2026 o menu voltou a ficar fixo para todos; a escolha antiga
+// de recolher foi descartada de propósito. Recolher continua disponível.
+const COLLAPSED_STORAGE_KEY = "eficaz:sidebar-collapsed-v2";
 
 /**
  * A preferência mora no localStorage, que é um sistema externo ao React — por

@@ -37,7 +37,7 @@ export function HourlySalesChart({ buckets, showMoney }: { buckets: HourBucket[]
             >
               {value > 0 && (
                 <div
-                  className="w-full max-w-6 rounded-t bg-brand group-hover:bg-brand-hover"
+                  className="w-full max-w-6 rounded-t bg-gradient-to-t from-green-600 to-lime-400 group-hover:from-green-500 group-hover:to-lime-300"
                   style={{ height: `${Math.max(2, (value / max) * 100)}%` }}
                 />
               )}

@@ -16,7 +16,7 @@ export function Topbar({ name, role }: { name: string; role: UserRole }) {
         <span className="block truncate font-medium text-foreground">{name}</span>
         <span className="block truncate text-xs text-text-secondary">{ROLE_LABELS[role] ?? role}</span>
       </p>
-      <form action={logoutAction} className="shrink-0">
+      <form action={logoutAction} className="shrink-0 md:hidden">
         <button
           type="submit"
           className="min-h-10 rounded-md border border-border px-3 text-sm text-text-secondary hover:bg-surface-hover"

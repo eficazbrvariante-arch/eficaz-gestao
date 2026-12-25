@@ -52,7 +52,7 @@ export function AlertsPanel({ alerts }: { alerts: DashboardAlert[] }) {
 
   const rowClass = "flex min-h-11 w-full items-center gap-3 px-3 py-2";
   return (
-    <ul className="grid grid-cols-1 items-start gap-2 md:grid-cols-2">
+    <ul className="grid grid-cols-1 items-start gap-2 md:grid-cols-2 xl:grid-cols-1">
       {alerts.map((alert) => (
         <li key={alert.key} className={clsx("rounded-lg border", TONE[alert.tone].box)}>
           {alert.items && alert.items.length > 0 ? (
