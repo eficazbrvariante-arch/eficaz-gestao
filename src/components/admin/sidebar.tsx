@@ -2,17 +2,47 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect } from "react";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ChevronDown, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { clsx } from "@/lib/clsx";
-import { navItemsForRole } from "./nav-items";
+import { activeNavHref, navGroupsForRole, type NavGroupId, type NavItem } from "./nav-items";
 import { useMobileSidebar } from "./mobile-sidebar-context";
 import type { UserRole } from "@/generated/prisma/enums";
 
+function NavLink({ item, isActive }: { item: NavItem; isActive: boolean }) {
+  const Icon = item.icon;
+  if (!item.available) {
+    return (
+      <span className="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-text-secondary">
+        <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+        <span className="flex-1">{item.label}</span>
+        <span className="rounded bg-surface-hover px-1.5 py-0.5 text-xs">em breve</span>
+      </span>
+    );
+  }
+  return (
+    <Link
+      href={item.href}
+      aria-current={isActive ? "page" : undefined}
+      className={clsx(
+        "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150",
+        isActive ? "bg-brand text-brand-contrast" : "text-text-secondary hover:bg-surface-hover hover:text-foreground"
+      )}
+    >
+      <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+      {item.label}
+    </Link>
+  );
+}
+
 export function Sidebar({ role }: { role: UserRole }) {
   const pathname = usePathname();
-  const items = navItemsForRole(role);
+  const { items, groups, flat } = navGroupsForRole(role);
+  const activeHref = activeNavHref(items, pathname);
   const { isOpen, close, isCollapsed, toggleCollapsed } = useMobileSidebar();
+  // Só o que a pessoa abriu/fechou à mão. Sem escolha, fica aberto o grupo da
+  // página atual. O layout não remonta ao navegar, então a escolha se mantém.
+  const [toggled, setToggled] = useState<Partial<Record<NavGroupId, boolean>>>({});
 
   useEffect(() => {
     close();
@@ -33,6 +63,7 @@ export function Sidebar({ role }: { role: UserRole }) {
         />
       )}
       <aside
+        data-mve="A1"
         // Recolhido e fechado, a barra fica fora da tela em QUALQUER largura —
         // sem `inert`, quem navega por teclado sairia do botão de menu e
         // passaria por ~20 links invisíveis antes de chegar ao conteúdo. Nunca
@@ -40,10 +71,11 @@ export function Sidebar({ role }: { role: UserRole }) {
         inert={isCollapsed && !isOpen}
         className={clsx(
           "fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col border-r border-border bg-sidebar transition-transform duration-200 ease-in-out print:hidden",
-          // Expandido, vira coluna fixa do layout a partir de `md`. Recolhido,
-          // continua sendo a gaveta sobreposta em qualquer largura — é o que
-          // devolve os 256px de largura pro conteúdo (ex.: o PDV).
-          !isCollapsed && "md:static md:z-auto md:translate-x-0",
+          // Expandido, vira coluna do layout a partir de `md`, presa à altura da
+          // tela: o menu continua à vista em página longa. Recolhido, continua
+          // sendo a gaveta sobreposta em qualquer largura — é o que devolve os
+          // 256px de largura pro conteúdo (ex.: o PDV).
+          !isCollapsed && "md:sticky md:top-0 md:z-auto md:h-screen md:translate-x-0",
           isOpen ? "translate-x-0" : "-translate-x-full"
         )}
       >
@@ -70,35 +102,44 @@ export function Sidebar({ role }: { role: UserRole }) {
             )}
           </button>
         </div>
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 pb-6">
-          {items.map((item) => {
-            const isActive = pathname === item.href || pathname.startsWith(`${item.href}/`);
-
-            if (!item.available) {
+        <nav aria-label="Menu principal" className="flex-1 space-y-1 overflow-y-auto px-3 pb-6">
+          {groups.map((group) => {
+            const links = group.items.map((item) => (
+              <NavLink key={item.href} item={item} isActive={item.href === activeHref} />
+            ));
+            if (flat || group.id === "principal") {
               return (
-                <span
-                  key={item.href}
-                  className="flex items-center justify-between rounded-md px-3 py-2 text-sm text-text-muted"
-                >
-                  {item.label}
-                  <span className="rounded bg-surface-hover px-1.5 py-0.5 text-xs">em breve</span>
-                </span>
+                <div key={group.id} className="space-y-1">
+                  {links}
+                </div>
               );
             }
 
+            const hasActive = group.items.some((item) => item.href === activeHref);
+            const expanded = toggled[group.id] ?? hasActive;
+            const panelId = `menu-${group.id}`;
             return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={clsx(
-                  "block rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150",
-                  isActive
-                    ? "bg-brand text-brand-contrast"
-                    : "text-text-secondary hover:bg-surface-hover"
-                )}
-              >
-                {item.label}
-              </Link>
+              <div key={group.id} className="border-t border-border pt-1">
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  aria-controls={panelId}
+                  onClick={() => setToggled((current) => ({ ...current, [group.id]: !expanded }))}
+                  className={clsx(
+                    "flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm font-semibold hover:bg-surface-hover",
+                    hasActive ? "text-brand" : "text-foreground"
+                  )}
+                >
+                  {group.label}
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={clsx("h-4 w-4 shrink-0 text-text-secondary", expanded && "rotate-180")}
+                  />
+                </button>
+                <div id={panelId} hidden={!expanded} className="space-y-1 pb-1">
+                  {links}
+                </div>
+              </div>
             );
           })}
         </nav>

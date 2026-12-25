@@ -1,20 +1,25 @@
 import { logoutAction } from "@/app/(admin)/actions";
-import { ROLE_LABELS } from "@/lib/permissions";
+import { isStockCollaborator, ROLE_LABELS } from "@/lib/permissions";
+import { GlobalSearch } from "@/components/admin/global-search";
 import { MobileMenuButton } from "@/components/admin/mobile-menu-button";
 import type { UserRole } from "@/generated/prisma/enums";
 
 export function Topbar({ name, role }: { name: string; role: UserRole }) {
   return (
-    <header className="flex items-center justify-between border-b border-border bg-sidebar px-6 py-3 print:hidden">
-      <div className="flex items-center text-sm text-text-muted">
+    <header className="flex items-center gap-3 border-b border-border bg-sidebar px-4 py-3 sm:px-6 print:hidden">
+      <div className="flex min-w-0 flex-1 items-center">
         <MobileMenuButton />
-        Bem-vindo(a), <span className="font-medium text-foreground">{name}</span>{" "}
-        <span className="text-xs text-text-muted">({ROLE_LABELS[role] ?? role})</span>
+        {/* Esse perfil só tem as telas dele: não há o que buscar. */}
+        {!isStockCollaborator(role) && <GlobalSearch role={role} />}
       </div>
-      <form action={logoutAction}>
+      <p className="min-w-0 text-right text-sm leading-tight">
+        <span className="block truncate font-medium text-foreground">{name}</span>
+        <span className="block truncate text-xs text-text-secondary">{ROLE_LABELS[role] ?? role}</span>
+      </p>
+      <form action={logoutAction} className="shrink-0">
         <button
           type="submit"
-          className="rounded-md border border-border px-3 py-1.5 text-sm text-text-secondary hover:bg-surface-hover"
+          className="min-h-10 rounded-md border border-border px-3 text-sm text-text-secondary hover:bg-surface-hover"
         >
           Sair
         </button>
