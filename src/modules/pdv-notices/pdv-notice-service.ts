@@ -1,9 +1,11 @@
 import { prisma } from "@/lib/prisma";
 import { formatDateTime } from "@/lib/format";
-import type { PdvNoticeInput } from "@/lib/validations/pdv-notice";
+import type { PdvNoticeInput, PdvNoticeReplyInput } from "@/lib/validations/pdv-notice";
 
 /** Quantos o PDV mostra: é um lembrete do que já foi avisado, não o histórico. */
 const PDV_LIST_LIMIT = 5;
+/** Resposta a um aviso mais antigo que esses 5 ainda aparece no PDV por este tempo. */
+const RECENT_REPLY_MS = 48 * 60 * 60 * 1000;
 const UNREAD_LIMIT = 30;
 const READ_LIMIT = 20;
 
@@ -15,6 +17,7 @@ export type PdvNoticeView = {
   sentByName: string | null;
   createdAt: string;
   read: boolean;
+  reply: { text: string; byName: string; at: string } | null;
 };
 
 export type PdvNoticesOverview = {
@@ -33,6 +36,9 @@ type NoticeRow = {
   sentByName: string;
   createdAt: Date;
   readAt: Date | null;
+  reply: string | null;
+  repliedAt: Date | null;
+  repliedByName: string | null;
 };
 
 const toView = (row: NoticeRow): PdvNoticeView => ({
@@ -42,15 +48,29 @@ const toView = (row: NoticeRow): PdvNoticeView => ({
   sentByName: row.sentById === row.authorId ? null : row.sentByName,
   createdAt: formatDateTime(row.createdAt),
   read: row.readAt !== null,
+  reply:
+    row.reply && row.repliedAt
+      ? { text: row.reply, byName: row.repliedByName ?? "Administrador", at: formatDateTime(row.repliedAt) }
+      : null,
 });
 
-export async function listRecentPdvNotices(tenantId: string): Promise<PdvNoticeView[]> {
-  const rows = await prisma.pdvNotice.findMany({
-    where: { tenantId },
-    orderBy: { createdAt: "desc" },
-    take: PDV_LIST_LIMIT,
-  });
-  return rows.map(toView);
+export async function listRecentPdvNotices(tenantId: string, now = new Date()): Promise<PdvNoticeView[]> {
+  const [latest, replied] = await Promise.all([
+    prisma.pdvNotice.findMany({
+      where: { tenantId },
+      orderBy: { createdAt: "desc" },
+      take: PDV_LIST_LIMIT,
+    }),
+    prisma.pdvNotice.findMany({
+      where: { tenantId, repliedAt: { gte: new Date(now.getTime() - RECENT_REPLY_MS) } },
+      orderBy: { repliedAt: "desc" },
+      take: PDV_LIST_LIMIT,
+    }),
+  ]);
+  const latestIds = new Set(latest.map((row) => row.id));
+  return [...latest, ...replied.filter((row) => !latestIds.has(row.id))]
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    .map(toView);
 }
 
 export async function createPdvNotice(
@@ -105,4 +125,26 @@ export async function markPdvNoticeRead(tenantId: string, noticeId: string, read
     where: { id: noticeId, tenantId, readAt: null },
     data: { readAt: new Date(), readByName },
   });
+}
+
+/** Responder também tira o destaque. Não troca uma resposta que já existe. */
+export async function replyToPdvNotice(
+  tenantId: string,
+  repliedByName: string,
+  { noticeId, reply }: PdvNoticeReplyInput
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const now = new Date();
+  const [saved] = await prisma.$transaction([
+    prisma.pdvNotice.updateMany({
+      where: { id: noticeId, tenantId, reply: null },
+      data: { reply, repliedAt: now, repliedByName },
+    }),
+    prisma.pdvNotice.updateMany({
+      where: { id: noticeId, tenantId, readAt: null },
+      data: { readAt: now, readByName: repliedByName },
+    }),
+  ]);
+  return saved.count === 1
+    ? { ok: true }
+    : { ok: false, error: "Este aviso já foi respondido ou não existe mais. Atualize a página para conferir." };
 }

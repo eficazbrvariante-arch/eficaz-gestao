@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 const REFRESH_MS = 60_000;
 
 /**
- * Mantém um quadro do Dashboard atualizado: a cada minuto e ao voltar para a
+ * Mantém um quadro do Dashboard (ou os avisos do PDV) atualizado: a cada minuto e ao voltar para a
  * aba, só enquanto ela está à vista. Um `initial` novo do servidor (navegação,
  * F5) vale mais que a última atualização.
  */

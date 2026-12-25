@@ -10,4 +10,14 @@ export const pdvNoticeSchema = z.object({
     .min(3, "Escreva o aviso.")
     .max(PDV_NOTICE_MAX_LENGTH, `O aviso pode ter até ${PDV_NOTICE_MAX_LENGTH} letras.`),
 });
+export const pdvNoticeReplySchema = z.object({
+  noticeId: z.string().min(1, "Aviso não encontrado."),
+  reply: z
+    .string()
+    .trim()
+    .min(2, "Escreva a resposta.")
+    .max(PDV_NOTICE_MAX_LENGTH, `A resposta pode ter até ${PDV_NOTICE_MAX_LENGTH} letras.`),
+});
+export type PdvNoticeReplyInput = z.infer<typeof pdvNoticeReplySchema>;
+
 export type PdvNoticeInput = z.infer<typeof pdvNoticeSchema>;

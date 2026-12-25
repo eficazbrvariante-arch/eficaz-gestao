@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { Megaphone } from "lucide-react";
+import { PdvNoticeReply } from "@/components/admin/pdv-notice-reply";
 import { Button } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -9,7 +10,15 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { PDV_NOTICE_MAX_LENGTH } from "@/lib/validations/pdv-notice";
 import type { PdvNoticeView } from "@/modules/pdv-notices/pdv-notice-service";
+import { useAutoRefresh } from "../dashboard/use-auto-refresh";
 import { sendPdvNoticeAction } from "./notice-actions";
+
+async function loadNotices(): Promise<PdvNoticeView[] | null> {
+  // Sessão vencida redireciona para o login: melhor falhar que seguir o desvio.
+  const response = await fetch("/api/pdv/avisos", { cache: "no-store", redirect: "error" });
+  if (!response.ok) throw new Error("Falha ao atualizar os avisos");
+  return ((await response.json()) as { notices: PdvNoticeView[] }).notices;
+}
 
 /**
  * Avisos do PDV para o Administrador. Nunca pega o foco sozinho: a leitura do
@@ -22,7 +31,7 @@ export function PdvNoticesPanel({
   employees: { id: string; name: string }[];
   initialNotices: PdvNoticeView[];
 }) {
-  const [notices, setNotices] = useState(initialNotices);
+  const { data: notices, offline, setData: setNotices } = useAutoRefresh(initialNotices, loadNotices);
   const [authorId, setAuthorId] = useState("");
   const [message, setMessage] = useState("");
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -106,7 +115,10 @@ export function PdvNoticesPanel({
         </form>
 
         <div>
-          <p className="mb-2 text-sm font-semibold text-foreground">Últimos avisos</p>
+          <p className="mb-2 text-sm font-semibold text-foreground">Últimos avisos e respostas</p>
+          {offline && (
+            <p className="mb-2 text-xs font-semibold text-warning">Sem conexão. Novas respostas podem demorar a aparecer.</p>
+          )}
           {notices.length === 0 ? (
             <p className="text-sm text-text-secondary">Nenhum aviso enviado ainda.</p>
           ) : (
@@ -117,9 +129,10 @@ export function PdvNoticesPanel({
                   <p className="text-xs text-text-secondary">
                     {notice.authorName} · {notice.createdAt} ·{" "}
                     <span className={notice.read ? "font-semibold text-success" : undefined}>
-                      {notice.read ? "Visto" : "Ainda não visto"}
+                      {notice.reply ? "Respondido" : notice.read ? "Visto" : "Ainda não visto"}
                     </span>
                   </p>
+                  {notice.reply && <PdvNoticeReply reply={notice.reply} />}
                 </li>
               ))}
             </ul>
