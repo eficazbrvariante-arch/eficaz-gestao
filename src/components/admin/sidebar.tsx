@@ -119,7 +119,7 @@ export function Sidebar({ role }: { role: UserRole }) {
             )}
           </button>
         </div>
-        <nav aria-label="Menu principal" className="relative min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-3">
+        <nav aria-label="Menu principal" className="relative min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-3 [scrollbar-color:var(--border-active)_transparent] [scrollbar-width:thin]">
           {groups.map((group) => {
             const links = group.items.map((item) => (
               <NavLink key={item.href} item={item} isActive={item.href === activeHref} />

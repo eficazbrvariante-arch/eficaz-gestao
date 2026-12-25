@@ -37,6 +37,7 @@ import { isOutOfStock, needsRestock, stockStatusLabel } from "@/modules/products
 import { getOpenCashRegister } from "@/modules/cash/cash-service";
 import { listEmployeesOwingPurchases } from "@/modules/employees/employee-ledger-service";
 import { getStatusBarData } from "@/modules/status-bar/status-bar-service";
+import { getOnlineOrdersOverview } from "@/modules/orders/online-orders-overview";
 import { getDashboardSales } from "@/modules/dashboard/dashboard-service";
 import { DASHBOARD_PERIODS, percentChange, resolveDashboardPeriod } from "@/modules/dashboard/dashboard-metrics";
 import { Card } from "@/components/ui/card";
@@ -44,6 +45,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { ShareBar } from "@/components/admin/stat-card";
 import { AlertsPanel, type DashboardAlert } from "./alerts-panel";
 import { RankBadge, SectionTitle, StatTile, type StatTone } from "./dashboard-ui";
+import { OnlineOrdersPanel } from "./online-orders-panel";
 import { HourlySalesChart } from "./hourly-sales-chart";
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -78,7 +80,7 @@ export default async function DashboardPage({
   const showFinancials = canViewReports(role);
   const showStockLink = canManageStock(role);
 
-  const [sales, pending, register, totalProducts, activeProducts, employeesOwing, cashReviews, protections] =
+  const [sales, pending, register, totalProducts, activeProducts, employeesOwing, cashReviews, protections, orders] =
     await Promise.all([
       getDashboardSales(tenantId, period.days),
       getStatusBarData(tenantId, role),
@@ -93,6 +95,7 @@ export default async function DashboardPage({
         ? prisma.cashRegister.count({ where: { tenantId, status: "PENDING_REVIEW" } })
         : 0,
       canManageProtecaoEficaz(role) ? prisma.protecaoEficaz.count({ where: { tenantId, status: "PENDING" } }) : 0,
+      canSell(role) ? getOnlineOrdersOverview(tenantId) : null,
     ]);
 
   const { current, previous } = sales;
@@ -168,7 +171,7 @@ export default async function DashboardPage({
   const outOfStock = restock.filter(isOutOfStock).length;
 
   const alerts: DashboardAlert[] = [];
-  const { fiado, creditoEficaz, repairs, onlineOrders } = pending;
+  const { fiado, creditoEficaz, repairs } = pending;
 
   if (fiado && fiado.overdueCustomers > 0) {
     alerts.push({
@@ -229,14 +232,6 @@ export default async function DashboardPage({
       href: "/caixa",
     });
   }
-  if (onlineOrders && onlineOrders.newCount > 0) {
-    alerts.push({
-      key: "pedidos",
-      tone: "warning",
-      title: `Pedidos online novos: ${onlineOrders.newCount}`,
-      href: "/pedidos?status=NEW",
-    });
-  }
   if (repairs && repairs.ready + repairs.awaitingApproval > 0) {
     alerts.push({
       key: "assistencia",
@@ -287,6 +282,15 @@ export default async function DashboardPage({
         description={`${period.label} · ${sales.periodLabel}`}
         actions={
           <>
+            {canSell(role) && (
+              <Link
+                href="/pdv"
+                className="flex min-h-10 items-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-brand-contrast hover:bg-brand-hover"
+              >
+                <ShoppingCart aria-hidden="true" className="h-4 w-4" />
+                Iniciar venda
+              </Link>
+            )}
             <div
               className={clsx(
                 "flex min-h-10 items-center rounded-lg border px-3 text-sm text-foreground",
@@ -340,8 +344,17 @@ export default async function DashboardPage({
         </p>
       </section>
 
-      <div className={clsx("grid grid-cols-1 gap-4", showFinancials && "xl:grid-cols-3")}>
-        <Card data-mve="A3" className={clsx(showFinancials && "xl:col-span-2")}>
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        {orders && <OnlineOrdersPanel initial={orders} className="xl:col-span-2" />}
+
+        <Card data-mve="A7">
+          <SectionTitle icon={Bell}>Avisos e pendências{alerts.length > 0 && ` (${alerts.length})`}</SectionTitle>
+          <AlertsPanel alerts={alerts} />
+        </Card>
+
+        {/* No computador o menu fixo já tem estes atalhos; no celular ele fica
+            escondido. Quem não acessa pedidos continua com o quadro inteiro. */}
+        <Card data-mve="A3" className={orders ? "md:hidden" : "xl:order-first xl:col-span-2"}>
           <SectionTitle icon={Zap}>Acessos rápidos</SectionTitle>
           {/* "Iniciar venda" ocupa dois espaços: é a ação mais usada e fecha as fileiras. */}
           <nav aria-label="Acessos rápidos" className="grid grid-cols-2 gap-2 lg:grid-cols-5">
@@ -369,42 +382,9 @@ export default async function DashboardPage({
               })}
           </nav>
         </Card>
-
-        {showFinancials && (
-          <Card data-mve="A4">
-            <SectionTitle icon={Users}>Vendas por colaborador</SectionTitle>
-            {sales.bySeller.length === 0 ? (
-              <p className="text-sm text-text-secondary">Nenhuma venda neste período ainda.</p>
-            ) : (
-              <ol className="space-y-3 text-sm">
-                {sales.bySeller.map((seller, index) => (
-                  <li key={seller.sellerId} className="flex items-center gap-3">
-                    <RankBadge position={index + 1} />
-                    <div className="min-w-0 flex-1">
-                      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3">
-                        <span className="min-w-0 text-foreground">{seller.name}</span>
-                        <span className="shrink-0 tabular-nums text-text-secondary">
-                          {plural(seller.count, "venda", "vendas")} ·{" "}
-                          <span className="font-semibold text-foreground">{formatBRL(seller.total)}</span>
-                        </span>
-                      </div>
-                      <ShareBar value={seller.total} max={topSellerTotal} />
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </Card>
-        )}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
-        {/* No celular os avisos vêm antes dos gráficos; no computador, à direita. */}
-        <Card data-mve="A7" className="lg:col-span-2 xl:order-last xl:col-span-1">
-          <SectionTitle icon={Bell}>Avisos e pendências{alerts.length > 0 && ` (${alerts.length})`}</SectionTitle>
-          <AlertsPanel alerts={alerts} />
-        </Card>
-
+      <div className={clsx("grid grid-cols-1 gap-4 lg:grid-cols-2", showFinancials && "xl:grid-cols-3")}>
         <Card data-mve="A5">
           <SectionTitle icon={Trophy}>Produtos mais vendidos</SectionTitle>
           {sales.topProducts.length === 0 ? (
@@ -433,6 +413,33 @@ export default async function DashboardPage({
           </SectionTitle>
           <HourlySalesChart buckets={sales.byHour} showMoney={showFinancials} />
         </Card>
+
+        {showFinancials && (
+          <Card data-mve="A4">
+            <SectionTitle icon={Users}>Vendas por colaborador</SectionTitle>
+            {sales.bySeller.length === 0 ? (
+              <p className="text-sm text-text-secondary">Nenhuma venda neste período ainda.</p>
+            ) : (
+              <ol className="space-y-3 text-sm">
+                {sales.bySeller.map((seller, index) => (
+                  <li key={seller.sellerId} className="flex items-center gap-3">
+                    <RankBadge position={index + 1} />
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3">
+                        <span className="min-w-0 text-foreground">{seller.name}</span>
+                        <span className="shrink-0 tabular-nums text-text-secondary">
+                          {plural(seller.count, "venda", "vendas")} ·{" "}
+                          <span className="font-semibold text-foreground">{formatBRL(seller.total)}</span>
+                        </span>
+                      </div>
+                      <ShareBar value={seller.total} max={topSellerTotal} />
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Card>
+        )}
       </div>
     </div>
   );
