@@ -28,6 +28,7 @@ import {
   canManageProducts,
   canManageProtecaoEficaz,
   canManageStock,
+  canReviewPdvNotices,
   canSell,
   canViewDashboard,
   canViewPendingCashReviews,
@@ -38,6 +39,7 @@ import { getOpenCashRegister } from "@/modules/cash/cash-service";
 import { listEmployeesOwingPurchases } from "@/modules/employees/employee-ledger-service";
 import { getStatusBarData } from "@/modules/status-bar/status-bar-service";
 import { getOnlineOrdersOverview } from "@/modules/orders/online-orders-overview";
+import { getPdvNoticesOverview } from "@/modules/pdv-notices/pdv-notice-service";
 import { getDashboardSales } from "@/modules/dashboard/dashboard-service";
 import { DASHBOARD_PERIODS, percentChange, resolveDashboardPeriod } from "@/modules/dashboard/dashboard-metrics";
 import { Card } from "@/components/ui/card";
@@ -46,6 +48,7 @@ import { ShareBar } from "@/components/admin/stat-card";
 import { AlertsPanel, type DashboardAlert } from "./alerts-panel";
 import { RankBadge, SectionTitle, StatTile, type StatTone } from "./dashboard-ui";
 import { OnlineOrdersPanel } from "./online-orders-panel";
+import { PdvNoticesCard } from "./pdv-notices-card";
 import { HourlySalesChart } from "./hourly-sales-chart";
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -80,7 +83,7 @@ export default async function DashboardPage({
   const showFinancials = canViewReports(role);
   const showStockLink = canManageStock(role);
 
-  const [sales, pending, register, totalProducts, activeProducts, employeesOwing, cashReviews, protections, orders] =
+  const [sales, pending, register, totalProducts, activeProducts, employeesOwing, cashReviews, protections, orders, notices] =
     await Promise.all([
       getDashboardSales(tenantId, period.days),
       getStatusBarData(tenantId, role),
@@ -96,6 +99,7 @@ export default async function DashboardPage({
         : 0,
       canManageProtecaoEficaz(role) ? prisma.protecaoEficaz.count({ where: { tenantId, status: "PENDING" } }) : 0,
       canSell(role) ? getOnlineOrdersOverview(tenantId) : null,
+      canReviewPdvNotices(role) ? getPdvNoticesOverview(tenantId) : null,
     ]);
 
   const { current, previous } = sales;
@@ -344,10 +348,13 @@ export default async function DashboardPage({
         </p>
       </section>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        {orders && <OnlineOrdersPanel initial={orders} className="xl:col-span-2" />}
+      <div className={clsx("grid grid-cols-1 gap-4 xl:grid-cols-3", notices && "lg:grid-cols-2")}>
+        {orders && (
+          <OnlineOrdersPanel initial={orders} compact={notices !== null} className={clsx(!notices && "xl:col-span-2")} />
+        )}
+        {notices && <PdvNoticesCard initial={notices} />}
 
-        <Card data-mve="A7">
+        <Card data-mve="A7" className={clsx(notices && "lg:col-span-2 xl:col-span-1")}>
           <SectionTitle icon={Bell}>Avisos e pendências{alerts.length > 0 && ` (${alerts.length})`}</SectionTitle>
           <AlertsPanel alerts={alerts} />
         </Card>

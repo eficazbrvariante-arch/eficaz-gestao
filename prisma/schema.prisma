@@ -151,6 +151,7 @@ model Tenant {
   orders                         Order[]
   deliveryZones                  DeliveryZone[]
   auditLogs                      AuditLog[]
+  pdvNotices                     PdvNotice[]
   repairOrders                   RepairOrder[]
   repairServices                 RepairService[]
   repairOrderPayments            RepairOrderPayment[]
@@ -3425,4 +3426,28 @@ model ResellerCashClosing {
   @@index([resellerId, createdAt])
   @@index([tenantId, reviewedAt])
   @@map("reseller_cash_closings")
+}
+
+/// Aviso escrito no PDV por um colaborador para o Administrador ver no
+/// Dashboard. Nunca é apagado: "visto" só tira o destaque. Nomes são copiados
+/// na hora do envio, para o registro não mudar se o usuário for editado.
+model PdvNotice {
+  id         String    @id @default(cuid())
+  tenantId   String
+  message    String
+  /// Quem a pessoa disse ser na lista do PDV (sem senha)...
+  authorId   String
+  authorName String
+  /// ...e o login que estava aberto no aparelho.
+  sentById   String
+  sentByName String
+  createdAt  DateTime  @default(now())
+  readAt     DateTime?
+  readByName String?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, readAt, createdAt])
+  @@map("pdv_notices")
 }

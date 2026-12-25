@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BULK_CHUNK_SIZE } from "@/modules/orders/bulk-order-actions";
 import { checkoutAuthSchema } from "@/lib/validations/customer-auth";
 
 /** Mantém apenas os dígitos (telefone, CEP, CPF/CNPJ). */
@@ -202,6 +203,17 @@ export const orderStatusSchema = z.object({
   reason: z.string().trim().optional().or(z.literal("")),
 });
 export type OrderStatusInput = z.infer<typeof orderStatusSchema>;
+
+export const bulkOrderStatusSchema = z
+  .object({
+    orderIds: z.array(z.string().min(1)).min(1, "Selecione pelo menos um pedido.").max(BULK_CHUNK_SIZE),
+    status: z.enum(["CONFIRMED", "PREPARING", "SHIPPED", "COMPLETED", "CANCELLED"]),
+    reason: z.string().trim().max(200, "Motivo muito longo.").optional(),
+  })
+  .refine((data) => data.status !== "CANCELLED" || (data.reason?.length ?? 0) >= 3, {
+    message: "Informe o motivo do cancelamento.",
+  });
+export type BulkOrderStatusInput = z.input<typeof bulkOrderStatusSchema>;
 
 export const deliveryZoneSchema = z.object({
   name: z.string().trim().min(2, "Informe o nome da faixa"),

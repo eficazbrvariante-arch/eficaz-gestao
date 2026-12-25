@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ChevronRight, CircleCheck, CircleX, ClipboardCheck, Package, ShoppingBag, Truck } from "lucide-react";
 import { clsx } from "@/lib/clsx";
@@ -8,8 +7,10 @@ import { Card } from "@/components/ui/card";
 import type { OnlineOrdersOverview } from "@/modules/orders/online-orders-overview";
 import { refreshOnlineOrdersAction } from "./actions";
 import { SectionTitle } from "./dashboard-ui";
+import { useAutoRefresh } from "./use-auto-refresh";
 
-const REFRESH_MS = 60_000;
+/** No quadro estreito (com Avisos do PDV ao lado) cabem menos pedidos na lista. */
+const COMPACT_PREVIEW = 3;
 
 const STEPS = [
   { status: "CONFIRMED", label: "Confirmados", icon: ClipboardCheck, on: "border-sky-500/60 bg-sky-500/15", ink: "text-sky-300" },
@@ -19,33 +20,18 @@ const STEPS = [
 ] as const;
 
 /** Quadro de pedidos do site. Atualiza sozinho a cada minuto enquanto a aba está à vista. */
-export function OnlineOrdersPanel({ initial, className }: { initial: OnlineOrdersOverview; className?: string }) {
-  const [refreshed, setRefreshed] = useState<{ from: OnlineOrdersOverview; data: OnlineOrdersOverview } | null>(null);
-  const [offline, setOffline] = useState(false);
-  // Navegar ou recarregar traz um `initial` novo do servidor, que vale mais que a última atualização.
-  const { counts, newOrders, oldestWaiting, updatedAt } = refreshed?.from === initial ? refreshed.data : initial;
-
-  useEffect(() => {
-    let active = true;
-    const refresh = async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const data = await refreshOnlineOrdersAction();
-        if (!active || !data) return;
-        setRefreshed({ from: initial, data });
-        setOffline(false);
-      } catch {
-        if (active) setOffline(true);
-      }
-    };
-    const id = window.setInterval(refresh, REFRESH_MS);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      active = false;
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [initial]);
+export function OnlineOrdersPanel({
+  initial,
+  compact = false,
+  className,
+}: {
+  initial: OnlineOrdersOverview;
+  compact?: boolean;
+  className?: string;
+}) {
+  const { data, offline } = useAutoRefresh(initial, refreshOnlineOrdersAction);
+  const { counts, oldestWaiting, updatedAt } = data;
+  const newOrders = compact ? data.newOrders.slice(0, COMPACT_PREVIEW) : data.newOrders;
 
   const waiting = counts.NEW > 0;
   return (
@@ -53,16 +39,17 @@ export function OnlineOrdersPanel({ initial, className }: { initial: OnlineOrder
       <div className="flex items-start justify-between gap-3">
         <SectionTitle icon={ShoppingBag}>Pedidos online</SectionTitle>
         <p className={clsx("shrink-0 text-xs", offline ? "font-semibold text-warning" : "text-text-secondary")}>
-          {offline ? `Sem conexão. Dados das ${updatedAt}` : `Atualizado às ${updatedAt}`}
+          {offline ? `Sem conexão. Dados das ${updatedAt}` : compact ? updatedAt : `Atualizado às ${updatedAt}`}
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className={clsx("grid grid-cols-1 gap-4", !compact && "lg:grid-cols-2")}>
         <div className="flex min-w-0 flex-col gap-2">
           <Link
             href="/pedidos?status=NEW"
             className={clsx(
-              "flex min-h-28 flex-1 items-center gap-4 rounded-xl border p-4 transition-colors duration-150",
+              "flex flex-1 items-center gap-4 rounded-xl border p-4 transition-colors duration-150",
+              compact ? "min-h-20" : "min-h-28",
               waiting
                 ? "border-amber-300 bg-gradient-to-br from-amber-300 to-amber-500 text-brand-contrast hover:from-amber-200 hover:to-amber-400"
                 : "border-success/40 bg-success/10 text-foreground hover:bg-success/15"

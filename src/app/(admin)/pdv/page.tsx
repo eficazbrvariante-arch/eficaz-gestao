@@ -12,6 +12,8 @@ import { RankingComissaoMatrix, type RankingComissaoRow } from "../colaboradores
 import { listActiveEmployeesAction } from "../ponto/actions";
 import { PdvScreen } from "./pdv-screen";
 import { PdvScreenAdmin } from "./pdv-screen-admin";
+import { PdvNoticesPanel } from "./notices-panel";
+import { listRecentPdvNotices } from "@/modules/pdv-notices/pdv-notice-service";
 
 // Trava o zoom só nesta rota: o PDV é operado por toque rápido e um pinch
 // acidental durante uma venda não pode distorcer o layout dos botões.
@@ -33,7 +35,13 @@ export default async function PdvPage() {
     );
   }
 
-  const register = await getOpenCashRegister(user.tenantId);
+  const [register, ledgerEmployees, recentNotices] = await Promise.all([
+    getOpenCashRegister(user.tenantId),
+    listActiveEmployeesAction(),
+    listRecentPdvNotices(user.tenantId),
+  ]);
+  // Também com o caixa fechado: dá para avisar antes de abrir ou depois de fechar.
+  const noticesPanel = <PdvNoticesPanel employees={ledgerEmployees} initialNotices={recentNotices} />;
   const isAdmin = user.role === "ADMIN";
   const ScreenForRole = isAdmin ? PdvScreenAdmin : PdvScreen;
 
@@ -55,14 +63,14 @@ export default async function PdvPage() {
             Abrir caixa
           </Link>
         </div>
+        {noticesPanel}
       </div>
     );
   }
 
-  const [birthdayAlerts, pendingConvenioSignups, ledgerEmployees] = await Promise.all([
+  const [birthdayAlerts, pendingConvenioSignups] = await Promise.all([
     getBirthdayAlerts(user.tenantId),
     countPendingConvenioMembers(user.tenantId),
-    listActiveEmployeesAction(),
   ]);
 
   // Permanente por padrão — só pula a consulta quando o Admin desligou o
@@ -149,6 +157,8 @@ export default async function PdvPage() {
         pendingConvenioSignups={pendingConvenioSignups}
         ledgerEmployees={ledgerEmployees}
       />
+
+      {noticesPanel}
 
       {/* Rodapé, nunca a área operacional do topo — permanente por padrão,
           some só se o Admin desligar o botão em "Ranking de Comissão". */}

@@ -415,3 +415,8 @@ export function canViewCreditoEficazDocuments(role: UserRole) {
 export function canManageDisplays(role: UserRole) {
   return role === "ADMIN" || role === "MANAGER";
 }
+
+/** Ler e marcar como vistos os avisos do PDV no Dashboard: são recados para o dono. */
+export function canReviewPdvNotices(role: UserRole) {
+  return role === "ADMIN";
+}

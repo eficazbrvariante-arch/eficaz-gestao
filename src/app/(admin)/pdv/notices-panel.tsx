@@ -1,0 +1,131 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { Megaphone } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { PDV_NOTICE_MAX_LENGTH } from "@/lib/validations/pdv-notice";
+import type { PdvNoticeView } from "@/modules/pdv-notices/pdv-notice-service";
+import { sendPdvNoticeAction } from "./notice-actions";
+
+/**
+ * Avisos do PDV para o Administrador. Nunca pega o foco sozinho: a leitura do
+ * código de barras continua caindo na busca de produto.
+ */
+export function PdvNoticesPanel({
+  employees,
+  initialNotices,
+}: {
+  employees: { id: string; name: string }[];
+  initialNotices: PdvNoticeView[];
+}) {
+  const [notices, setNotices] = useState(initialNotices);
+  const [authorId, setAuthorId] = useState("");
+  const [message, setMessage] = useState("");
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  const send = () =>
+    startTransition(async () => {
+      setFeedback(null);
+      try {
+        const result = await sendPdvNoticeAction({ authorId, message });
+        if ("error" in result) {
+          setFeedback({ ok: false, text: result.error });
+          return;
+        }
+        setNotices(result.notices);
+        setMessage("");
+        setAuthorId("");
+        setFeedback({ ok: true, text: "Aviso enviado." });
+      } catch {
+        setFeedback({ ok: false, text: "Não foi possível enviar. Confira a internet e tente de novo." });
+      }
+    });
+
+  return (
+    <Card className="mt-6 print:hidden">
+      <CardTitle className="flex items-center gap-2 text-base">
+        <Megaphone aria-hidden="true" className="h-5 w-5 text-brand" />
+        Avisos
+      </CardTitle>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <form
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            send();
+          }}
+        >
+          <div>
+            <Label htmlFor="aviso-autor">Quem está mandando</Label>
+            <Select
+              id="aviso-autor"
+              value={authorId}
+              disabled={isPending}
+              onChange={(event) => setAuthorId(event.target.value)}
+              className="min-h-11"
+            >
+              <option value="">Escolha seu nome</option>
+              {employees.map((employee) => (
+                <option key={employee.id} value={employee.id}>
+                  {employee.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <Label htmlFor="aviso-texto">Aviso para o administrador</Label>
+            <Textarea
+              id="aviso-texto"
+              rows={3}
+              maxLength={PDV_NOTICE_MAX_LENGTH}
+              value={message}
+              disabled={isPending}
+              onChange={(event) => setMessage(event.target.value)}
+              placeholder="Ex.: acabou a bobina da impressora"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="submit"
+              variant="brand"
+              fullWidth={false}
+              className="min-h-11 px-6"
+              disabled={isPending || !authorId || message.trim().length < 3}
+            >
+              {isPending ? "Enviando..." : "Enviar aviso"}
+            </Button>
+            <p role="status" className={feedback?.ok ? "text-sm text-success" : "text-sm text-danger"}>
+              {feedback?.text}
+            </p>
+          </div>
+        </form>
+
+        <div>
+          <p className="mb-2 text-sm font-semibold text-foreground">Últimos avisos</p>
+          {notices.length === 0 ? (
+            <p className="text-sm text-text-secondary">Nenhum aviso enviado ainda.</p>
+          ) : (
+            <ul className="divide-y divide-border">
+              {notices.map((notice) => (
+                <li key={notice.id} className="py-2 first:pt-0">
+                  <p className="whitespace-pre-wrap break-words text-sm text-foreground">{notice.message}</p>
+                  <p className="text-xs text-text-secondary">
+                    {notice.authorName} · {notice.createdAt} ·{" "}
+                    <span className={notice.read ? "font-semibold text-success" : undefined}>
+                      {notice.read ? "Visto" : "Ainda não visto"}
+                    </span>
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
