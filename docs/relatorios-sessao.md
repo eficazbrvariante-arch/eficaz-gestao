@@ -3657,3 +3657,98 @@ typecheck/build — sem login local da equipe.
 - **O que mudou:** o comprovante de venda do PDV do portal ganhou o botão "Compartilhar". Ele abre um campo opcional com o WhatsApp do cliente e o botão "Enviar pelo WhatsApp", que manda o comprovante em texto (itens, total, pagamento, expositor). Com número, abre direto na conversa (coloca o 55 se faltar); sem número, o WhatsApp pede para escolher o contato. "Nova venda" passou para a linha de baixo, ocupando a largura toda. O comprovante (tela e mensagem) também mostra `@eficazbr` em destaque no topo e `@eficazbr · www.eficazbr.com.br` no rodapé.
 - **Arquivo:** `src/app/representante/(portal)/sale-receipt.tsx`.
 - **Testes:** typecheck ok, lint 9 warnings (igual antes), `build:app` ok. Tela não testada no navegador. Branch `feat/portal-compartilhar-comprovante`, sem commit.
+
+## 05/12/2026 — Produto: campo "Preço de expositor" na ficha
+
+- **O que mudou:** a ficha do produto (novo e editar) ganhou "Preço de expositor (R$)", ao lado do preço promocional: quanto o representante paga por unidade. Grava o repasse da tabela padrão dos expositores (`ResellerDefaultPrice.transferPrice`) — o mesmo valor da "Tabela de preços" e o que aparece como "Repasse" no pedido de reposição do portal. Só Admin/Gerente veem e gravam (`canManageDisplays`). Em branco tira o preço. Não deixa passar do preço que o representante cobra do cliente. Sem mudança de schema.
+- **Arquivos:** `src/lib/validations/catalog.ts`, `src/app/(admin)/produtos/actions.ts`, `product-form.tsx`, `[id]/page.tsx`, `novo/page.tsx`.
+- **Testes:** typecheck ok, lint 9 warnings (igual antes), `build:app` ok. No navegador local (loja de QA, apagada depois): R$ 60 num produto de R$ 50 foi bloqueado com aviso; R$ 35 salvou, voltou preenchido e a Tabela de preços mostrou ganho de R$ 15. Branch `feat/produto-preco-expositor`, sem commit.
+
+## 05/12/2026 — Portal do Representante: editar venda com o caixa aberto
+
+- **O que mudou:** no Histórico de vendas do portal (com PIN), cada venda com o caixa aberto ganhou "Editar": troca a forma de pagamento (Dinheiro, Pix, Débito, Crédito) e o preço de cada item, mostrando o novo total e o ganho. O repasse à loja não muda (desconto sai do ganho do representante) e o preço não pode ficar abaixo do repasse. Produto e quantidade não mudam (para isso, cancelar e vender de novo). Depois do fechamento de caixa ou do acerto, não edita mais. Cada edição vai para a auditoria do painel, como "<nome> (representante)".
+- **Arquivos:** `src/modules/reseller-portal/pdv-service.ts` (`editResellerSale`, `listResellerSales` com `canEdit` e itens), `src/app/representante/actions.ts` (`editSaleAction`), `src/app/representante/(portal)/admin/vendas/edit-sale-button.tsx` (novo) e `page.tsx`, `src/modules/audit/audit-service.ts` (ação `reseller_sale.edit`; `userId` pode ser nulo).
+- **Testes:** integração do PDV do portal 10/10 (novo teste 10: abaixo do repasse, outro revendedor, troca Dinheiro→Pix e R$ 20→R$ 18, sem mudança, bloqueio depois do fechamento). Typecheck ok, lint 9 warnings (igual antes), `build:app` ok. Tela não testada no navegador. Branch `feat/portal-editar-venda`, sem commit.
+
+## 2026-12-06 — Botão "Desativar comissão desta venda"
+
+- Branch: `feat/desativar-comissao-venda` (criada a partir de `feat/portal-editar-venda`, com as alterações não commitadas daquele trabalho intocadas).
+- Schema: `Sale.commissionDisabled` (bool, padrão false) + `Sale.commissionDisabledAt`. Migration `20261206120000_venda_desativar_comissao` (só acrescenta colunas) aplicada no Neon `dev-local`.
+- Botão no comprovante (`/vendas/[id]`), só ADMIN, em venda concluída: desativa/reativa com confirmação; cada mudança vai pro AuditLog (`sale.commission_toggle`).
+- Venda desativada sai de: comissão, faixa/vendido, ranking e histórico de comissão do vendedor (`commission-service`, `commission-tier-service`) e da lista de Vendas de quem não é ADMIN. Admin vê com a etiqueta "Concluída · sem comissão". Relatórios/Analytics (só ADMIN) e caixa não mudam.
+- Testes: typecheck, lint, build:app, `commission-tiers.test.ts` (19) e `commission-ranking.integration.test.ts` (17) passando.
+- Ajuste: vendedor agora vê as últimas 30 vendas do caixa aberto (antes 10) — `SELLER_RECENT_LIMIT` em `vendas/page.tsx`.
+- Pendências: comissão já paga antes de desativar não é estornada automaticamente; o link direto/busca por número do cupom continua abrindo a venda (necessário para troca por defeito). Migration precisa rodar em produção no deploy (`npm run build` faz `migrate deploy`).
+
+## 2026-12-06 (noite) — Relatório PDF: Expositores e Portal do Representante
+
+- **O que foi feito:** documento para análise externa (ChatGPT) em `docs/EXPOSITORES_REPRESENTANTES_relatorio.pdf` (22 páginas): visão geral, perfis de acesso, regra de repasse, ciclo completo, telas da loja e do portal (computador e celular), modelo de dados, segurança, trechos de código, testes, estado das entregas, 13 pontos de atenção e perguntas para o avaliador.
+- **Telas:** capturadas com navegador automatizado numa loja de QA temporária no `dev-local` ("Mercado Bom Preço", EXP-001, vendas, fechamento, acerto e pedido de reposição fictícios). Loja e script temporário apagados ao final. Nenhum código do app alterado.
+- **Pontos notados na revisão (não corrigidos):** "vendido sem registro" cobrado pelo repasse; movimentos SOLD só no acerto e com o nome de quem acertou; início do mês do painel calculado no fuso do servidor (UTC na Vercel); texto "comissão" ainda no painel; reposição sem vínculo com a carga.
+
+## 2026-12-07 — Rede de Expositores v2 (8 melhorias: Expositores + Portal do Representante)
+
+- **Branch:** `feat/rede-expositores-v2`, um commit por etapa (`e9adbd9` → `f472018`). **Sem push e sem deploy** — aguardando aprovação.
+- **Migrations (só acrescentam, aplicadas só no Neon `dev-local`):** `20261207120000`… até `20261207190000_expositores_mapa` (movimento na venda, descontos, clientes, ocorrências, financeiro, reposição, indicadores, mapa). Rodam em produção no deploy (`npm run build` faz `migrate deploy`).
+- **Etapa 1 — qualidade:** movimento SOLD gravado na hora da venda do PDV (com custo), SALE_CANCEL no cancelamento, acerto só liga os movimentos; início do mês no fuso de São Paulo.
+- **Etapa 2 — descontos/brindes no PDV:** desconto por item ou no total (R$/%), brinde; repasse nunca muda; venda abaixo do repasse pede o PIN administrativo e fica auditada.
+- **Etapa 3 — clientes do representante:** cadastro por telefone com consentimento, ficha, ranking, aniversariantes, inativos 30/60/90; isolado por representante (a loja vê só a contagem).
+- **Etapa 4 — conferência e perdas:** ocorrências por tipo; venda não registrada cobrada pelo preço de venda; extravio/furto/dano cobrado pelo repasse ou absorvido; devolução volta ao estoque; fotos.
+- **Etapa 5 — financeiro:** limite de crédito, prazo, vencimento do acerto, pagamento em parcelas, alertas e bloqueio de reposição (liberável pelo Admin, auditado).
+- **Etapa 6 — reposição inteligente:** estoque mínimo por produto, sugestão pelo giro de 30 dias (horizonte 15 dias), pedido ligado à carga (Parcial/Atendido automático), "Fazer a carga" já montada; sugeridos no portal.
+- **Etapa 7 — indicadores (`/expositores/indicadores`, só Admin):** faturamento, repasse gerado/recebido/a receber, lucro bruto e líquido, capital, giro, retorno (da rede e por ponto, commit `5ee0ed5`), rankings e perdas; custo do expositor no cadastro.
+- **Etapa 8 — mapa (`/expositores/mapa`):** Leaflet + OpenStreetMap; endereço comercial geocodificado pelo Nominatim ao salvar (User-Agent genérico, 1 req/s), pino ajustável; cores azul/vermelho/amarelo/verde e popup com vendas 30 dias, estoque, repasse pendente e última visita. Dependências novas: `leaflet`, `@types/leaflet`.
+- **Testes:** unitários 242/242 (novos: desconto, clientes, ocorrências, financeiro, reposição, indicadores, geocodificação, cores do mapa); integração `rede-v2` 26/26 no `dev-local` (fixture apagada ao final); lint 9 warnings (igual antes), typecheck e `build:app` ok a cada etapa.
+- **Conferência visual:** loja QA temporária no `dev-local` (mapa, popup, indicadores, pedido → carga montada, sugestão, busca real no Nominatim pela ficha). Loja e scripts apagados.
+- **Riscos/pendências:** (1) custo do expositor entra inteiro no lucro líquido do período em que foi cadastrado; (2) vendas antigas sem custo gravado usam o custo atual ("estimado"); (3) mapa calcula a situação ponto a ponto — ok para dezenas de pontos, revisar se a rede crescer muito; (4) telas do portal (sugeridos, clientes, descontos) cobertas por testes, mas não conferidas no navegador com login de representante; (5) testes `qa/*` e `edit-sale-credit` dependem de `npm run qa:multitenant:seed`.
+
+- **Deploy (2026-12-07):** PR #2 integrado na `main` pelo usuário (merge 098b5a0). Deploy de produção na Vercel ficou Ready, com as 7 migrations aplicadas no build. `npm run check:deploy` passou: páginas 200, comprar-whatsapp 307 e nenhum erro nos logs.
+
+## 2026-12-17 — Barra de status fixa no painel (acima do "Bem-vindo")
+
+- **Branch:** `feat/barra-status-admin`. Sem commit, sem push e sem deploy.
+- **O que foi feito:** barra fixa (sticky) no topo de todas as telas do painel, com um item clicável para cada pendência: Caixa (aberto ou fechado, vendas neste caixa e valor, este só para quem vê o Dashboard), Fiado (clientes devendo, vencidos e valor), Crédito Eficaz (clientes em atraso, valor e solicitações pendentes), Assistência (OS abertas, prontas para retirar, aguardando aprovação ou peça), Pedidos online (novos e em andamento) e Cadastros de convênio pendentes (só aparece quando há algum). Cores: vermelho para vencido, amarelo para atenção, azul para em andamento, verde para caixa aberto.
+- **Atualização:** dados novos a cada navegação e a cada `router.refresh()` (o PDV já chama ao fechar a venda), e uma consulta leve a cada 45s e ao voltar para a aba. Também tem um botão para atualizar na hora.
+- **Arquivos:** `src/modules/status-bar/status-bar-service.ts` (somente contagens e somas, cada item filtrado por permissão), `src/app/(admin)/status-bar-actions.ts`, `src/components/admin/status-bar.tsx` e `src/app/(admin)/layout.tsx`.
+- **Testes:** typecheck ok; lint com 9 warnings, os mesmos de antes e nenhum nos arquivos novos; `build:app` ok. O serviço foi rodado contra o `dev-local` em 3 lojas, com perfis ADMIN e SELLER (o vendedor não vê fiado, Crédito Eficaz nem o valor do caixa).
+- **Riscos/pendências:** (1) não conferido visualmente no navegador logado; (2) o layout faz cerca de 8 consultas a mais por navegação no painel (aproximadamente 150 a 200 ms no `dev-local`); (3) o Fiado considera vencido o lançamento pendente com vencimento antes do instante atual, mesmo critério de `isFiadoOverdue`.
+
+## 2026-12-22 — Fechamentos de caixa dos representantes no painel da loja
+
+- **Branch:** `feat/fechamentos-representante-painel`, criada a partir da `feat/barra-status-admin`, que não tinha commits além da `main`. Sem commit, sem push e sem deploy. A barra de status (sessão de 17/12) continua só como alteração não commitada no diretório e não faz parte desta mudança.
+- **O que foi feito:** a loja passa a receber uma cópia de cada fechamento de caixa do portal. A nova tela `/expositores/fechamentos` tem as abas "Para conferir" e "Todos" e um filtro por representante. Cada fechamento mostra Pix, dinheiro, débito, crédito, o total no cartão (máquina Eficaz BR), o repasse, o ganho e a lista de vendas com itens e meio de pagamento. O botão "Marcar como conferido" pode ser desfeito e fica registrado na auditoria. Em `/expositores` aparece um aviso amarelo de "fechamento novo" e um botão com a contagem. O cadastro do revendedor ganhou o card "Fechamentos de caixa no portal", com o caixa aberto agora e os últimos 5.
+- **Schema/migration (só acrescenta):** `20261222150000_fechamento_caixa_conferido` com `reviewedAt` e `reviewedByName` em `reseller_cash_closings`, mais um índice. Já aplicada no `dev-local`. Em produção, roda no deploy.
+- **Arquivos:** `src/modules/reseller-portal/closing-review.ts` (novo), `src/app/(admin)/expositores/cash-closing-list.tsx` (novo), `src/app/(admin)/expositores/fechamentos/page.tsx` (novo), `src/app/(admin)/expositores/actions.ts`, `src/app/(admin)/expositores/page.tsx`, `src/app/(admin)/expositores/revendedores/[id]/page.tsx`, `src/modules/audit/audit-service.ts`, `prisma/schema.prisma` e `src/modules/reseller-portal/pdv.integration.test.ts`.
+- **Testes:** integração `pdv` 10/10 no `dev-local`. A etapa 6 agora confere a cópia da loja: valores por meio de pagamento, vendas, soma dos itens, conferir/contagem e bloqueio entre empresas. Typecheck ok. Lint com 9 warnings, os mesmos de antes. `build:app` ok.
+- **Decisões do usuário:** o aviso fica só no painel, sem WhatsApp. O cartão por enquanto só aparece, sem abater do repasse no acerto. Isso fica para uma etapa futura.
+- **Riscos/pendências:** (1) não conferido no navegador logado; (2) o PDV da loja com visual "gamificado" do portal ainda não foi feito, falta confirmar o escopo com o usuário; (3) o vídeo enviado pelo usuário (formato do iPhone) não pôde ser aberto aqui.
+- **Complemento (mesmo dia) — visual do PDV da loja no estilo do portal do representante:** só a camada visual de `src/app/(admin)/pdv/pdv-screen.tsx` e o título em `pdv/page.tsx`. Nenhuma regra de venda, preço, desconto ou pagamento mudou, e o payload enviado ao servidor é o mesmo (a foto vai só no estado da tela). Entrou o "Passo a passo da venda" (Vendedor → Produtos → Pagamento, com barra de progresso verde). A busca agora mostra cards com foto, preço grande, selo de estoque (amarelo quando há 2 ou menos) e botão "+". O carrinho ganhou foto, selo de estoque, botões −/+ grandes e preço riscado quando há desconto. O total aparece grande e o botão "Finalizar venda" fica verde quando o pagamento está completo e com vendedor. O aviso de venda registrada também mudou.
+- **Conferência no navegador:** `dev` local com o seed QA (`npx tsx --env-file=.env.local scripts/qa-multitenant-seed.mts`; o `npm run qa:multitenant:seed` falha porque os imports são carregados antes do `.env.local`). Busca, carrinho, escolha do vendedor, Pix e venda finalizada, em tela estreita e em 1366×768. A tela `/expositores/fechamentos` também foi aberta. Depois o seed QA foi apagado. Typecheck, lint dos arquivos alterados e `build:app` ok.
+- **Publicação e correção (22/12):** subiu para a `main` em `6cb47c8` (fechamentos de caixa + visual do PDV). A loja avisou que o PDV dos vendedores tinha mudado, então foram duas correções urgentes: `c29c8a6` (passo a passo só para Admin) e `dd51910`. Na `dd51910` o `pdv-screen.tsx` voltou a ser idêntico ao de `098b5a0` (vendedores e gerentes). O visual novo ficou em `pdv-screen-admin.tsx`, só para o perfil ADMIN. Deploy Ready (13:41) e `check:deploy` ok, sem erros nos logs. **Pendência:** agora existem duas telas de PDV com a mesma lógica. Toda mudança de regra no PDV precisa ser feita nas duas, ou elas precisam ser unificadas (visual escolhido por perfil, sem duplicar a lógica).
+
+## 22/12/2026 — Código do expositor escondido, 2ª via do comprovante e busca do convênio
+
+- **Código do expositor (EXP-xxx)**: saiu do portal do representante e do comprovante. No lugar aparece
+  "Meu expositor" (ou "Expositor 1, 2…" só entre os expositores daquele representante). O código também
+  deixou de ir nos dados enviados ao portal (`pdv-service.ts`, novo `display-label.ts`). O painel da loja
+  continua mostrando o código (controle interno).
+- **Ver comprovante**: no histórico de vendas do representante, nova página `/representante/admin/vendas/[id]`
+  (2ª via, atrás do PIN, só vendas do próprio representante).
+- **Convênio no PDV da loja**: busca por nome (3+ letras) ou CPF (11 dígitos ou trecho de 4+) no mesmo campo
+  do código. Mostra foto, convênio, CPF mascarado e situação; ao escolher, passa pela mesma validação do código
+  (`revalidateConvenioMember`) e o vendedor confere a foto antes de aplicar.
+- Testes: typecheck e lint limpos, `build:app` ok, `reseller-portal.integration.test` 6/6. O
+  `pdv.integration.test` estourou o tempo de conexão com o Neon dev (base acordando) e não foi rodado de novo.
+- Risco/pendência: busca do convênio não foi testada no navegador.
+
+## 25/12/2026 — Comissão "sem teto", novo Dashboard e barra de status
+
+- **Correção no ar (`96a956c`): faixa de comissão "sem teto".** Ao salvar a tela sem mexer no campo "Até", o vazio virava teto R$ 0 e a faixa não gerava comissão. É a causa mais provável do "Falta p/ Ouro" negativo no Ranking de dezembro (banco de produção não consultado; conclusão por simulação com os números da foto). A validação também passou a recusar faixa que termina antes de começar.
+  - Arquivos: `commission-tiers-form.tsx`, `src/lib/validations/commission-tiers.ts` e o teste.
+- **Novo Dashboard no ar (`dc707a6`).** Período de hoje, 7 ou 30 dias; comparação até o mesmo horário do período anterior; itens vendidos e trocas por defeito; avisos e pendências em um só quadro; vendas por hora e por colaborador; mais vendidos do período (antes, todo o histórico). Sem mudança de banco, regra ou permissão. Faturamento continua só do PDV.
+  - Arquivos: `src/app/(admin)/dashboard/*`, `src/modules/dashboard/*` (novo) e `src/modules/status-bar/status-bar-service.ts` (reaproveitado da barra de status).
+  - Códigos do Mapa Visual Eficaz: A2 a A7 e A3.1 a A3.8 gravados como `data-mve`, sem aparecer na tela.
+- **Barra de status: commit `a2e0d18` em `feat/barra-status-admin`, não publicada.** Recomendação: não publicar, porque repete os avisos do Dashboard.
+- **Decisões do usuário:** comissão de 1,5% fixa a partir de 01/2027, até ser alterada à mão; dezembro fica como está (comissão por faixa para em R$ 250,00 por vendedor).
+- **Testes:** 260 testes, typecheck e `build:app` ok; lint com os mesmos 9 warnings. Dashboard conferido no navegador local (computador e celular; administrador, gerente e estoquista). Loja de teste apagada. `check:deploy` ok depois das duas publicações.
+- **Riscos/pendências:** (1) o 1,5% precisa ser salvo pelo usuário na tela até 31/12/2026, senão só vale a partir de fevereiro; (2) Dashboard ainda não conferido em produção com login, principalmente a velocidade em 30 dias; (3) avisos de fiado vencido, Crédito Eficaz, assistência, Proteção Eficaz, convênio e revisão de caixa não foram vistos na tela, por falta de dados de teste; (4) a correção do campo "Até" não foi testada no navegador com login; (5) próxima etapa do visual: menu lateral (A1) e busca geral (A8), aguardando o "comando principal" e a lista do Mapa Visual Eficaz.
