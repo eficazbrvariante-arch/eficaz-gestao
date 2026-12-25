@@ -47,6 +47,15 @@ export const saveCommissionTiersSchema = z
     for (let i = 0; i < active.length; i++) {
       const tier = active[i];
       const isLast = i === active.length - 1;
+      // Faixa que termina antes de começar (ou vazia) nunca comissiona nada.
+      if (tier.maxAmount !== null && tier.maxAmount <= tier.minAmount) {
+        ctx.addIssue({
+          code: "custom",
+          message: `"${tier.name}" começa em ${tier.minAmount} e termina em ${tier.maxAmount} — o valor final precisa ser maior que o inicial (na última faixa, deixe vazio para "sem teto")`,
+          path: ["tiers"],
+        });
+        continue;
+      }
       if (isLast) {
         continue;
       }

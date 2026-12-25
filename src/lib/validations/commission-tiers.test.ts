@@ -37,4 +37,17 @@ describe("saveCommissionTiersSchema", () => {
     });
     expect(parsed.success).toBe(false);
   });
+
+  it.each([0, 8000])("recusa faixa que termina em R$%s, sem passar do início dela", (maxAmount) => {
+    const parsed = saveCommissionTiersSchema.safeParse({
+      tiers: [baseTier, { name: "Ouro", order: 1, minAmount: 8000, maxAmount, percent: 2, active: true }],
+    });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("aceita percentual fixo: uma única faixa a partir de R$0, sem teto", () => {
+    const fixed = { name: "Fixo", order: 0, minAmount: 0, percent: 1.5, active: true };
+    expect(saveCommissionTiersSchema.safeParse({ tiers: [{ ...fixed, maxAmount: null }] }).success).toBe(true);
+    expect(saveCommissionTiersSchema.safeParse({ tiers: [{ ...fixed, maxAmount: 0 }] }).success).toBe(false);
+  });
 });

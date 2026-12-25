@@ -137,7 +137,10 @@ export function CommissionTiersForm({
                     type="number"
                     step="0.01"
                     {...register(`tiers.${index}.maxAmount` as const, {
-                      setValueAs: (v) => (v === "" ? null : Number(v)),
+                      // O RHF também passa por aqui o valor inicial: `null`
+                      // ("sem teto") precisa continuar `null`, senão
+                      // `Number(null)` salva teto 0 e zera a faixa.
+                      setValueAs: (v) => (v === "" || v === null || v === undefined ? null : Number(v)),
                     })}
                   />
                 </div>
