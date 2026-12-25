@@ -27,7 +27,11 @@ function NavLink({ item, isActive }: { item: NavItem; isActive: boolean }) {
       aria-current={isActive ? "page" : undefined}
       className={clsx(
         "flex min-h-10 items-center gap-3 rounded-xl px-4 py-2 text-[15px] transition-colors duration-150",
-        isActive ? "bg-brand font-semibold text-brand-contrast shadow" : "text-foreground hover:bg-surface-hover"
+        // Amarelo da bandeira. A página aberta ganha o contorno, já que a cor é fixa.
+        item.pinned && "bg-[#ffdf00] font-semibold text-[#0a0f0d] shadow hover:bg-[#ffe940]",
+        item.pinned && isActive && "ring-2 ring-white",
+        !item.pinned &&
+          (isActive ? "bg-brand font-semibold text-brand-contrast shadow" : "text-foreground hover:bg-surface-hover")
       )}
     >
       <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
@@ -121,19 +125,19 @@ export function Sidebar({ role }: { role: UserRole }) {
         </div>
         <nav aria-label="Menu principal" className="relative min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-3 [scrollbar-color:var(--border-active)_transparent] [scrollbar-width:thin]">
           {groups.map((group) => {
-            const links = group.items.map((item) => (
-              <NavLink key={item.href} item={item} isActive={item.href === activeHref} />
-            ));
+            const renderLinks = (items: NavItem[]) =>
+              items.map((item) => <NavLink key={item.href} item={item} isActive={item.href === activeHref} />);
             if (flat || group.id === "principal") {
               return (
                 <div key={group.id} className="space-y-1">
-                  {links}
+                  {renderLinks(group.items)}
                 </div>
               );
             }
 
             const hasActive = group.items.some((item) => item.href === activeHref);
             const expanded = toggled[group.id] ?? hasActive;
+            const shown = expanded ? group.items : group.items.filter((item) => item.pinned);
             const panelId = `menu-${group.id}`;
             return (
               <div key={group.id} className="border-t border-border pt-1">
@@ -153,8 +157,8 @@ export function Sidebar({ role }: { role: UserRole }) {
                     className={clsx("h-4 w-4 shrink-0 text-text-secondary", expanded && "rotate-180")}
                   />
                 </button>
-                <div id={panelId} hidden={!expanded} className="space-y-1 pb-1">
-                  {links}
+                <div id={panelId} hidden={shown.length === 0} className="space-y-1 pb-1">
+                  {renderLinks(shown)}
                 </div>
               </div>
             );

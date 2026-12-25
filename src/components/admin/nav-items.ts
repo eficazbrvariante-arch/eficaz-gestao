@@ -78,6 +78,8 @@ export type NavItem = {
   available: boolean;
   /** Se ausente, o item é visível para todos os papéis. */
   visibleTo?: (role: UserRole) => boolean;
+  /** Botão amarelo, à vista mesmo com o grupo fechado. Só para um item: destacar vários não destaca nenhum. */
+  pinned?: true;
 };
 
 export const NAV_ITEMS: NavItem[] = [
@@ -100,7 +102,7 @@ export const NAV_ITEMS: NavItem[] = [
   },
   { label: "Clientes", href: "/clientes", available: true, group: "atendimento", icon: Users },
   { label: "Fornecedores", href: "/fornecedores", available: true, group: "produtos", icon: Truck, visibleTo: canManageProducts },
-  { label: "Expositores", href: "/expositores", available: true, group: "produtos", icon: Store, visibleTo: canManageDisplays },
+  { label: "Expositores", href: "/expositores", available: true, group: "produtos", icon: Store, visibleTo: canManageDisplays, pinned: true },
   {
     label: "Assistência Técnica",
     href: "/assistencia-tecnica",
