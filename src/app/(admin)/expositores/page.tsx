@@ -1,267 +1,494 @@
 import Link from "next/link";
 import { headers } from "next/headers";
+import {
+  Archive,
+  Bell,
+  ChartColumn,
+  ChevronRight,
+  CircleCheck,
+  Clock,
+  Globe,
+  Map as MapIcon,
+  MapPin,
+  Package,
+  PackageOpen,
+  PiggyBank,
+  Plus,
+  RefreshCw,
+  ShoppingCart,
+  Store,
+  Tag,
+  TrendingUp,
+  Trophy,
+  Users,
+  Wallet,
+  Warehouse,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
 import { requireUser } from "@/lib/session";
 import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
-import { formatBRL, formatDate } from "@/lib/format";
-import { StatCard } from "@/components/admin/stat-card";
+import { clsx } from "@/lib/clsx";
+import { currentMonthStartISO, formatBRL, formatDate, monthRange } from "@/lib/format";
+import { ShareBar } from "@/components/admin/stat-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { CopyField } from "@/components/ui/copy-field";
-import { getDisplaysOverview, getFinancialAlerts } from "@/modules/displays/display-service";
+import { getDisplayIndicators, getDisplaysOverview, getFinancialAlerts } from "@/modules/displays/display-service";
 import { listStoreCashClosings } from "@/modules/reseller-portal/closing-review";
 import { prisma } from "@/lib/prisma";
+import { AlertsPanel, type DashboardAlert } from "../dashboard/alerts-panel";
+import { RankBadge, SectionTitle, StatTile, type StatTone } from "../dashboard/dashboard-ui";
 import { NoDisplayPermission } from "./no-permission";
-import {
-  DISPLAY_STATUS_BADGE,
-  DISPLAY_STATUS_LABELS,
-  RESELLER_STATUS_LABELS,
-} from "./labels";
+import { DISPLAY_STATUS_BADGE, DISPLAY_STATUS_LABELS, RESELLER_STATUS_LABELS } from "./labels";
 
 /** Dias sem acerto a partir dos quais o expositor merece uma visita. */
 const VISIT_ALERT_DAYS = 15;
+/** Quantos expositores aparecem em "Visitar primeiro" e no ranking. */
+const PREVIEW = 5;
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+type DisplayRow = Awaited<ReturnType<typeof getDisplaysOverview>>["displays"][number];
+
+function needsVisit(d: DisplayRow) {
+  const days = d.daysSinceSettlement;
+  return d.status === "INSTALLED" && d.units > 0 && (days === null || days >= VISIT_ALERT_DAYS);
+}
+
+function settlementAge(days: number | null) {
+  if (days === null) return "Nunca teve acerto";
+  if (days <= 0) return "Acerto feito hoje";
+  return `Último acerto há ${plural(days, "dia", "dias")}`;
+}
 
 export default async function ExpositoresPage() {
   const user = await requireUser();
   if (!canManageDisplays(user.role)) return <NoDisplayPermission />;
 
-  const [{ displays, totals, resellerCounts }, openRequests, financialAlerts, newClosings] = await Promise.all([
-    getDisplaysOverview(user.tenantId),
-    prisma.restockRequest.count({ where: { tenantId: user.tenantId, status: { in: ["OPEN", "PARTIAL"] } } }),
-    getFinancialAlerts(user.tenantId),
-    listStoreCashClosings(user.tenantId, { onlyPending: true, take: 200 }),
-  ]);
+  // O ranking usa os Indicadores, que são só do Administrador.
+  const isAdmin = user.role === "ADMIN";
+  const month = monthRange(currentMonthStartISO());
+
+  const [{ displays, totals, resellerCounts }, openRequests, financialAlerts, newClosings, indicators] =
+    await Promise.all([
+      getDisplaysOverview(user.tenantId),
+      prisma.restockRequest.count({ where: { tenantId: user.tenantId, status: { in: ["OPEN", "PARTIAL"] } } }),
+      getFinancialAlerts(user.tenantId),
+      listStoreCashClosings(user.tenantId, { onlyPending: true, take: 200 }),
+      isAdmin ? getDisplayIndicators(user.tenantId, month.start, month.end) : null,
+    ]);
 
   // Mesmo link do card "Portal do Representante" na página de cada expositor.
   const headerList = await headers();
   const host = headerList.get("host") ?? "app.eficazbr.com.br";
   const proto = headerList.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
   const portalLoginUrl = `${proto}://${host}/representante/entrar`;
+
+  const installed = displays.filter((d) => d.status === "INSTALLED");
+  // Quem nunca teve acerto vem antes; depois, o que está há mais tempo sem visita.
+  const toVisit = displays
+    .filter(needsVisit)
+    .sort((a, b) => (b.daysSinceSettlement ?? Number.MAX_SAFE_INTEGER) - (a.daysSinceSettlement ?? Number.MAX_SAFE_INTEGER));
+  const ranking = (indicators?.displays ?? [])
+    .filter((d) => d.revenue > 0)
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, PREVIEW);
+
+  const stats: { label: string; value: string; hint: string; tone: StatTone; icon: LucideIcon }[] = [
+    {
+      label: "Mercadoria nos expositores",
+      value: formatBRL(totals.retailValue),
+      hint: canViewProductCost(user.role)
+        ? `${totals.units} un. · custo ${formatBRL(totals.costValue)}`
+        : `${totals.units} un.`,
+      tone: "green",
+      icon: Package,
+    },
+    {
+      label: "A receber dos revendedores",
+      value: formatBRL(totals.pendingAmount),
+      hint: plural(totals.pendingCount, "acerto pendente", "acertos pendentes"),
+      tone: "amber",
+      icon: Wallet,
+    },
+    {
+      label: "Repasse ainda sem acerto",
+      value: formatBRL(totals.unsettledPdvTransfer),
+      hint: `${plural(totals.unsettledPdvSales, "venda", "vendas")} do portal`,
+      tone: "violet",
+      icon: Clock,
+    },
+    {
+      label: "Vendido no mês (bruto)",
+      value: formatBRL(totals.monthGross),
+      hint: `${totals.monthItems} un. já acertadas`,
+      tone: "blue",
+      icon: TrendingUp,
+    },
+    {
+      label: "Líquido do mês para a loja",
+      value: formatBRL(totals.monthNet),
+      hint: "Já sem a comissão",
+      tone: "teal",
+      icon: PiggyBank,
+    },
+  ];
+
+  const situations: { label: string; count: number; icon: LucideIcon; on: string; ink: string }[] = [
+    {
+      label: "Instalados",
+      count: installed.length,
+      icon: MapPin,
+      on: "border-green-500/60 bg-green-500/15",
+      ink: "text-green-300",
+    },
+    {
+      label: "Na loja",
+      count: displays.filter((d) => d.status === "AVAILABLE").length,
+      icon: Warehouse,
+      on: "border-sky-500/60 bg-sky-500/15",
+      ink: "text-sky-300",
+    },
+    {
+      label: "Instalados sem mercadoria",
+      count: installed.filter((d) => d.units === 0).length,
+      icon: PackageOpen,
+      on: "border-red-500/60 bg-red-500/15",
+      ink: "text-red-300",
+    },
+    {
+      label: "Aposentados",
+      count: displays.filter((d) => d.status === "RETIRED").length,
+      icon: Archive,
+      on: "border-violet-500/60 bg-violet-500/15",
+      ink: "text-violet-300",
+    },
+  ];
+
+  const alerts: DashboardAlert[] = financialAlerts.map((a) => ({
+    key: a.id,
+    tone: a.overdue || a.overLimit ? "danger" : "warning",
+    title: a.name,
+    detail: [
+      a.overdue && `Acerto vencido: ${formatBRL(a.overdueAmount)}`,
+      a.overLimit
+        ? `Limite excedido: ${formatBRL(a.exposure)} de ${formatBRL(a.creditLimit ?? 0)}`
+        : a.nearLimit && `Perto do limite: ${formatBRL(a.exposure)} de ${formatBRL(a.creditLimit ?? 0)}`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    href: `/expositores/revendedores/${a.id}`,
+  }));
+  if (newClosings.length > 0) {
+    const sold = newClosings.reduce((acc, c) => acc + c.total, 0);
+    const card = newClosings.reduce((acc, c) => acc + c.debitTotal + c.creditTotal, 0);
+    alerts.push({
+      key: "fechamentos",
+      tone: "warning",
+      title: `Fechamentos de caixa para conferir: ${newClosings.length}`,
+      detail: `${[...new Set(newClosings.map((c) => c.resellerName))].join(", ")} · ${formatBRL(sold)} vendidos, ${formatBRL(card)} no cartão`,
+      href: "/expositores/fechamentos",
+    });
+  }
+  if (openRequests > 0) {
+    alerts.push({
+      key: "reposicao",
+      tone: "warning",
+      title: `Pedidos de reposição aguardando: ${openRequests}`,
+      href: "/expositores/pedidos",
+    });
+  }
+
+  const shortcuts: { label: string; hint: string; href: string; icon: LucideIcon; primary?: boolean }[] = [
+    { label: "Novo expositor", hint: "Cadastrar", href: "/expositores/novo", icon: Plus, primary: true },
+    { label: "Mapa", hint: "Ver os pontos", href: "/expositores/mapa", icon: MapIcon },
+    ...(isAdmin
+      ? [{ label: "Indicadores", hint: "Lucro e retorno", href: "/expositores/indicadores", icon: ChartColumn }]
+      : []),
+    { label: "Reposição", hint: "Pedidos", href: "/expositores/pedidos", icon: RefreshCw },
+    { label: "Fechamentos", hint: "De caixa", href: "/expositores/fechamentos", icon: ShoppingCart },
+    { label: "Preços", hint: "Tabela", href: "/expositores/tabela-precos", icon: Tag },
+    { label: "Revendedores", hint: "Cadastrar / Buscar", href: "/expositores/revendedores", icon: Users },
+  ];
+
   return (
-    <div>
+    <div className="space-y-4">
       <PageHeader
         title="Expositores"
         description="Mercadoria em consignação nos pontos parceiros: carga, visita, acerto e recebimento."
         actions={
-          <>
-            <Link
-              href="/expositores/mapa"
-              className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
-            >
-              Mapa
-            </Link>
-            {user.role === "ADMIN" && (
-              <Link
-                href="/expositores/indicadores"
-                className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
-              >
-                Indicadores
-              </Link>
-            )}
-            <Link
-              href="/expositores/pedidos"
-              className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
-            >
-              Pedidos de reposição
-            </Link>
-            <Link
-              href="/expositores/fechamentos"
-              className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
-            >
-              Fechamentos de caixa{newClosings.length > 0 ? ` (${newClosings.length})` : ""}
-            </Link>
-            <Link
-              href="/expositores/tabela-precos"
-              className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
-            >
-              Tabela de preços
-            </Link>
-            <Link
-              href="/expositores/revendedores"
-              className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
-            >
-              Revendedores
-            </Link>
-            <Link
-              href="/expositores/novo"
-              className="rounded-md bg-brand px-4 py-2 text-sm font-medium text-brand-contrast hover:bg-brand-hover"
-            >
-              Novo expositor
-            </Link>
-          </>
+          <Link
+            href="/expositores/novo"
+            className="hidden min-h-10 items-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-brand-contrast hover:bg-brand-hover md:flex"
+          >
+            <Plus aria-hidden="true" className="h-4 w-4" />
+            Novo expositor
+          </Link>
         }
       />
 
-      {newClosings.length > 0 && (
-        <Link
-          href="/expositores/fechamentos"
-          className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 p-4 hover:bg-warning/15"
-        >
-          <span className="text-sm text-foreground">
-            <strong>
-              {newClosings.length === 1
-                ? "1 fechamento de caixa novo"
-                : `${newClosings.length} fechamentos de caixa novos`}
-            </strong>{" "}
-            para conferir ({[...new Set(newClosings.map((c) => c.resellerName))].join(", ")}) ·{" "}
-            {formatBRL(newClosings.reduce((acc, c) => acc + c.total, 0))} vendidos, dos quais{" "}
-            {formatBRL(newClosings.reduce((acc, c) => acc + c.debitTotal + c.creditTotal, 0))} no cartão
-          </span>
-          <span className="text-sm font-medium text-brand">Conferir →</span>
-        </Link>
-      )}
+      <section aria-label="Indicadores principais">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+          {stats.map((stat, index) => (
+            <div key={stat.label} className={clsx("grid", index === 0 && "col-span-2 md:col-span-1")}>
+              <StatTile label={stat.label} value={stat.value} tone={stat.tone} icon={stat.icon}>
+                <p className="mt-1 text-xs text-text-secondary">{stat.hint}</p>
+              </StatTile>
+            </div>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-text-secondary">
+          Bruto e líquido do mês contam só o que já teve acerto. O que falta acertar está em “Repasse ainda sem
+          acerto”.
+        </p>
+      </section>
 
-      {financialAlerts.length > 0 && (
-        <div className="mb-6 rounded-lg border border-danger/30 bg-danger/5 p-4">
-          <p className="mb-2 text-sm font-semibold text-foreground">Alertas financeiros</p>
-          <ul className="space-y-1 text-sm">
-            {financialAlerts.map((a) => (
-              <li key={a.id}>
-                <Link href={`/expositores/revendedores/${a.id}`} className="font-medium text-brand hover:underline">
-                  {a.name}
-                </Link>
-                <span className="text-text-secondary">
-                  {a.overdue ? ` · acerto vencido ${formatBRL(a.overdueAmount)}` : ""}
-                  {a.overLimit
-                    ? ` · limite excedido (${formatBRL(a.exposure)} de ${formatBRL(a.creditLimit ?? 0)})`
-                    : a.nearLimit
-                      ? ` · perto do limite (${formatBRL(a.exposure)} de ${formatBRL(a.creditLimit ?? 0)})`
-                      : ""}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
+        <Card className={clsx(toVisit.length > 0 && "border-amber-400/70")}>
+          <SectionTitle icon={Store}>Situação dos expositores</SectionTitle>
+          <div
+            className={clsx(
+              "flex min-h-20 items-center gap-4 rounded-xl border p-4",
+              toVisit.length > 0
+                ? "border-amber-300 bg-gradient-to-br from-amber-300 to-amber-500 text-brand-contrast"
+                : "border-success/40 bg-success/10 text-foreground"
+            )}
+          >
+            {toVisit.length > 0 ? (
+              <span className="text-6xl font-black leading-none tabular-nums">{toVisit.length}</span>
+            ) : (
+              <CircleCheck aria-hidden="true" className="h-10 w-10 shrink-0 text-success" />
+            )}
+            <span className="min-w-0 flex-1">
+              <span className="block text-lg font-bold leading-tight">
+                {toVisit.length === 0
+                  ? "Nenhum expositor para visitar"
+                  : toVisit.length === 1
+                    ? "expositor para visitar"
+                    : "expositores para visitar"}
+              </span>
+              {toVisit.length > 0 && (
+                <span className="block text-sm font-medium">
+                  Há {VISIT_ALERT_DAYS} dias ou mais sem acerto, ou nunca acertados
                 </span>
+              )}
+            </span>
+          </div>
+
+          <ul className="mt-2 grid grid-cols-2 gap-2">
+            {situations.map(({ label, count, icon: Icon, on, ink }) => (
+              <li
+                key={label}
+                className={clsx(
+                  "flex min-h-14 items-center gap-2 rounded-xl border px-2.5 py-2",
+                  count > 0 ? on : "border-border bg-surface-elevated"
+                )}
+              >
+                <Icon
+                  aria-hidden="true"
+                  className={clsx("h-5 w-5 shrink-0", count > 0 ? ink : "text-text-secondary")}
+                />
+                <span className="text-2xl font-bold tabular-nums text-foreground">{count}</span>
+                <span className="min-w-0 text-xs leading-tight text-foreground">{label}</span>
               </li>
             ))}
           </ul>
-        </div>
-      )}
 
-      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Mercadoria nos expositores"
-          value={formatBRL(totals.retailValue)}
-          hint={
-            canViewProductCost(user.role)
-              ? `${totals.units} un. · custo ${formatBRL(totals.costValue)}`
-              : `${totals.units} un.`
-          }
-        />
-        <StatCard
-          label="A receber dos revendedores"
-          value={formatBRL(totals.pendingAmount)}
-          hint={`${totals.pendingCount} acerto(s) pendente(s)${totals.unsettledPdvSales > 0 ? ` · + ${formatBRL(totals.unsettledPdvTransfer)} de repasse em ${totals.unsettledPdvSales} venda(s) do portal ainda sem acerto` : ""}`}
-          tone={totals.pendingAmount > 0 ? "negative" : "default"}
-        />
-        <StatCard
-          label="Vendido no mês (bruto)"
-          value={formatBRL(totals.monthGross)}
-          hint={`${totals.monthItems} un. vendidas nos pontos`}
-        />
-        <StatCard
-          label="Líquido do mês para a loja"
-          value={formatBRL(totals.monthNet)}
-          hint="Já descontada a comissão dos revendedores"
-          tone="positive"
-        />
+          {toVisit.length > 0 && (
+            <div className="mt-4">
+              <p className="mb-1 text-sm font-semibold text-foreground">Visitar primeiro</p>
+              <ul className="divide-y divide-border">
+                {toVisit.slice(0, PREVIEW).map((d) => (
+                  <li key={d.id}>
+                    <Link
+                      href={`/expositores/${d.id}`}
+                      className="flex min-h-11 items-center gap-3 rounded-md px-1 py-1.5 text-sm hover:bg-surface-hover"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium text-foreground">
+                          {d.code}
+                          {d.reseller && ` · ${d.reseller.name}`}
+                        </span>
+                        <span className="block text-xs text-text-secondary">
+                          {settlementAge(d.daysSinceSettlement)}
+                        </span>
+                      </span>
+                      <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-text-secondary" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </Card>
+
+        <Card>
+          <SectionTitle icon={Bell}>Avisos e pendências{alerts.length > 0 && ` (${alerts.length})`}</SectionTitle>
+          <AlertsPanel alerts={alerts} />
+        </Card>
+
+        <Card className="lg:col-span-2 xl:col-span-1">
+          <SectionTitle icon={Zap}>Acessos rápidos</SectionTitle>
+          <nav aria-label="Acessos rápidos de Expositores" className="grid grid-cols-2 gap-2 lg:grid-cols-4 xl:grid-cols-2">
+            {shortcuts.map(({ label, hint, href, icon: Icon, primary }) => (
+              <Link
+                key={href}
+                href={href}
+                className={clsx(
+                  "flex min-h-24 flex-col items-center justify-center rounded-xl border px-1 py-2 text-center transition-colors duration-150",
+                  primary
+                    ? "col-span-2 border-brand bg-gradient-to-br from-green-500 to-lime-400 text-brand-contrast hover:from-green-400 hover:to-lime-300"
+                    : "border-border bg-surface-elevated text-foreground hover:border-border-active hover:bg-surface-hover"
+                )}
+              >
+                <Icon aria-hidden="true" className="mb-1.5 h-6 w-6 shrink-0" />
+                <span className="text-sm font-semibold">{label}</span>
+                <span className={clsx("text-xs", !primary && "text-text-secondary")}>{hint}</span>
+              </Link>
+            ))}
+          </nav>
+        </Card>
       </div>
 
-      <div className="mb-6 rounded-xl border border-border bg-surface p-4">
-        <p className="mb-1 text-sm font-semibold text-foreground">Portal do Representante</p>
-        <p className="mb-3 text-xs text-text-muted">
-          Envie este link para o representante entrar no portal. O usuário e a senha de cada um são
-          criados na página do expositor (botão &quot;Abrir&quot;).
-        </p>
-        <CopyField label="Link de acesso" value={portalLoginUrl} />
-      </div>
-
-      {openRequests > 0 && (
-        <Link
-          href="/expositores/pedidos"
-          className="mb-4 flex items-center justify-between rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground hover:bg-warning/20"
-        >
-          <span>
-            <strong>{openRequests}</strong> pedido(s) de reposição dos representantes aguardando
-          </span>
-          <span className="font-medium text-warning">Ver pedidos →</span>
-        </Link>
-      )}
-
-      <div className="mb-6 flex flex-wrap gap-2 text-sm">
-        {(Object.keys(RESELLER_STATUS_LABELS) as (keyof typeof RESELLER_STATUS_LABELS)[]).map(
-          (status) => (
-            <Link
-              key={status}
-              href={`/expositores/revendedores?status=${status}`}
-              className="rounded-full border border-border bg-surface px-3 py-1 text-text-secondary hover:bg-surface-hover"
-            >
-              {RESELLER_STATUS_LABELS[status]}:{" "}
-              <span className="font-semibold text-foreground">{resellerCounts[status] ?? 0}</span>
-            </Link>
-          )
-        )}
-      </div>
-
-      <div className="overflow-x-auto rounded-xl border border-border bg-surface shadow-sm">
-        <table className="w-full text-sm">
-          <thead className="border-b border-border text-left text-text-muted">
-            <tr>
-              <th className="px-4 py-3 font-medium">Código</th>
-              <th className="px-4 py-3 font-medium">Ponto / revendedor</th>
-              <th className="px-4 py-3 font-medium">Status</th>
-              <th className="px-4 py-3 text-right font-medium">Unidades</th>
-              <th className="px-4 py-3 text-right font-medium">Valor exposto</th>
-              <th className="px-4 py-3 font-medium">Último acerto</th>
-              <th className="px-4 py-3" />
-            </tr>
-          </thead>
-          <tbody>
+      <section aria-labelledby="todos-expositores">
+        <h2 id="todos-expositores" className="mb-3 flex items-center gap-2 text-base font-semibold text-foreground">
+          <Store aria-hidden="true" className="h-5 w-5 shrink-0 text-brand" />
+          Todos os expositores ({displays.length})
+        </h2>
+        {displays.length === 0 ? (
+          <Card>
+            <p className="text-sm text-text-secondary">
+              Nenhum expositor cadastrado ainda. Cadastre o primeiro em “Novo expositor”.
+            </p>
+          </Card>
+        ) : (
+          <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {displays.map((d) => {
-              const days = d.daysSinceSettlement;
-              const needsVisit =
-                d.status === "INSTALLED" && d.units > 0 && (days === null || days >= VISIT_ALERT_DAYS);
+              const visit = needsVisit(d);
               return (
-                <tr key={d.id} className="border-b border-border last:border-0">
-                  <td className="px-4 py-3 font-medium text-foreground">
-                    {d.code}
-                    {d.name && <span className="block text-xs text-text-muted">{d.name}</span>}
-                  </td>
-                  <td className="px-4 py-3 text-text-secondary">
+                <li
+                  key={d.id}
+                  className={clsx(
+                    "flex flex-col rounded-xl border bg-surface p-4",
+                    visit ? "border-amber-400/70" : "border-border"
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-lg font-bold text-foreground">{d.code}</p>
+                      {d.name && <p className="text-sm text-text-secondary">{d.name}</p>}
+                    </div>
+                    <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                      {visit && <Badge variant="warning">Visitar</Badge>}
+                      <Badge variant={DISPLAY_STATUS_BADGE[d.status]}>{DISPLAY_STATUS_LABELS[d.status]}</Badge>
+                    </div>
+                  </div>
+
+                  <div className="mt-2 text-sm">
                     {d.reseller ? (
-                      <Link href={`/expositores/revendedores/${d.reseller.id}`} className="hover:underline">
+                      <Link
+                        href={`/expositores/revendedores/${d.reseller.id}`}
+                        className="font-medium text-foreground underline"
+                      >
                         {d.reseller.name}
                       </Link>
                     ) : (
-                      "—"
+                      <span className="text-text-secondary">Sem revendedor</span>
                     )}
-                    {d.location && <span className="block text-xs text-text-muted">{d.location}</span>}
-                  </td>
-                  <td className="px-4 py-3">
-                    <Badge variant={DISPLAY_STATUS_BADGE[d.status]}>{DISPLAY_STATUS_LABELS[d.status]}</Badge>
-                  </td>
-                  <td className="px-4 py-3 text-right text-text-secondary">{d.units}</td>
-                  <td className="px-4 py-3 text-right text-foreground">{formatBRL(d.retailValue)}</td>
-                  <td className="px-4 py-3 text-text-secondary">
-                    {d.lastSettlementAt ? formatDate(d.lastSettlementAt) : "Nunca"}
-                    {needsVisit && (
-                      <Badge variant="warning" className="ml-2">
-                        Visitar
-                      </Badge>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <Link href={`/expositores/${d.id}`} className="text-sm font-medium text-brand hover:underline">
+                    {d.location && <p className="text-xs text-text-secondary">{d.location}</p>}
+                  </div>
+
+                  <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                    <div className="rounded-lg bg-surface-elevated px-3 py-2">
+                      <dt className="text-xs text-text-secondary">Valor exposto</dt>
+                      <dd className="font-bold tabular-nums text-foreground">{formatBRL(d.retailValue)}</dd>
+                    </div>
+                    <div className="rounded-lg bg-surface-elevated px-3 py-2">
+                      <dt className="text-xs text-text-secondary">Unidades</dt>
+                      <dd className="font-bold tabular-nums text-foreground">{d.units}</dd>
+                    </div>
+                  </dl>
+
+                  <div className="mt-auto flex items-center justify-between gap-3 pt-3">
+                    <p className="text-xs text-text-secondary">
+                      {settlementAge(d.daysSinceSettlement)}
+                      {d.lastSettlementAt && ` (${formatDate(d.lastSettlementAt)})`}
+                    </p>
+                    <Link
+                      href={`/expositores/${d.id}`}
+                      aria-label={`Abrir ${d.code}`}
+                      className="flex min-h-11 shrink-0 items-center gap-1 rounded-lg border border-border bg-surface-elevated px-4 text-sm font-semibold text-foreground hover:border-border-active hover:bg-surface-hover"
+                    >
                       Abrir
+                      <ChevronRight aria-hidden="true" className="h-4 w-4" />
                     </Link>
-                  </td>
-                </tr>
+                  </div>
+                </li>
               );
             })}
-            {displays.length === 0 && (
-              <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-text-muted">
-                  Nenhum expositor cadastrado ainda. Cadastre o primeiro em “Novo expositor”.
-                </td>
-              </tr>
+          </ul>
+        )}
+      </section>
+
+      <div className={clsx("grid grid-cols-1 gap-4 lg:grid-cols-2", indicators && "xl:grid-cols-3")}>
+        {indicators && (
+          <Card>
+            <SectionTitle icon={Trophy}>Quem mais vendeu no mês</SectionTitle>
+            {ranking.length === 0 ? (
+              <p className="text-sm text-text-secondary">Nenhuma venda nos expositores neste mês ainda.</p>
+            ) : (
+              <>
+                <ol className="space-y-3 text-sm">
+                  {ranking.map((d, index) => (
+                    <li key={d.displayId} className="flex items-center gap-3">
+                      <RankBadge position={index + 1} />
+                      <div className="min-w-0 flex-1">
+                        <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3">
+                          <Link href={`/expositores/${d.displayId}`} className="min-w-0 text-foreground hover:underline">
+                            {d.code}
+                            {d.resellerName && ` · ${d.resellerName}`}
+                          </Link>
+                          <span className="shrink-0 tabular-nums text-text-secondary">
+                            {d.units} un. · <span className="font-semibold text-foreground">{formatBRL(d.revenue)}</span>
+                          </span>
+                        </div>
+                        <ShareBar value={d.revenue} max={ranking[0].revenue} />
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+                <p className="mt-3 text-xs text-text-secondary">Conta todas as vendas do mês, com ou sem acerto.</p>
+              </>
             )}
-          </tbody>
-        </table>
+          </Card>
+        )}
+
+        <Card>
+          <SectionTitle icon={Users}>Revendedores</SectionTitle>
+          <div className="grid grid-cols-2 gap-2">
+            {(Object.keys(RESELLER_STATUS_LABELS) as (keyof typeof RESELLER_STATUS_LABELS)[]).map((status) => (
+              <Link
+                key={status}
+                href={`/expositores/revendedores?status=${status}`}
+                className="flex min-h-14 items-center gap-2.5 rounded-xl border border-border bg-surface-elevated px-3 py-2 hover:bg-surface-hover"
+              >
+                <span className="text-2xl font-bold tabular-nums text-foreground">{resellerCounts[status] ?? 0}</span>
+                <span className="min-w-0 text-xs leading-tight text-foreground">{RESELLER_STATUS_LABELS[status]}</span>
+              </Link>
+            ))}
+          </div>
+        </Card>
+
+        <Card>
+          <SectionTitle icon={Globe}>Portal do Representante</SectionTitle>
+          <p className="mb-3 text-sm text-text-secondary">
+            Envie este link para o representante entrar no portal. O usuário e a senha de cada um são criados na
+            página do expositor (botão “Abrir”).
+          </p>
+          <CopyField label="Link de acesso" value={portalLoginUrl} />
+        </Card>
       </div>
     </div>
   );
