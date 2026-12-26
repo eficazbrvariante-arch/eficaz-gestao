@@ -35,7 +35,13 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { CopyField } from "@/components/ui/copy-field";
-import { getDisplayIndicators, getDisplaysOverview, getFinancialAlerts } from "@/modules/displays/display-service";
+import {
+  getDisplayIndicators,
+  getDisplaySalesPeriods,
+  getDisplaysOverview,
+  getFinancialAlerts,
+} from "@/modules/displays/display-service";
+import { summarizeSalesPeriods } from "@/modules/displays/sales-periods";
 import { listStoreCashClosings } from "@/modules/reseller-portal/closing-review";
 import { prisma } from "@/lib/prisma";
 import { AlertsPanel, type DashboardAlert } from "../dashboard/alerts-panel";
@@ -71,14 +77,16 @@ export default async function ExpositoresPage() {
   const isAdmin = user.role === "ADMIN";
   const month = monthRange(currentMonthStartISO());
 
-  const [{ displays, totals, resellerCounts }, openRequests, financialAlerts, newClosings, indicators] =
+  const [{ displays, totals, resellerCounts }, openRequests, financialAlerts, newClosings, indicators, salesByDisplay] =
     await Promise.all([
       getDisplaysOverview(user.tenantId),
       prisma.restockRequest.count({ where: { tenantId: user.tenantId, status: { in: ["OPEN", "PARTIAL"] } } }),
       getFinancialAlerts(user.tenantId),
       listStoreCashClosings(user.tenantId, { onlyPending: true, take: 200 }),
       isAdmin ? getDisplayIndicators(user.tenantId, month.start, month.end) : null,
+      getDisplaySalesPeriods(user.tenantId),
     ]);
+  const noSales = summarizeSalesPeriods([]);
 
   // Mesmo link do card "Portal do Representante" na página de cada expositor.
   const headerList = await headers();
@@ -357,6 +365,11 @@ export default async function ExpositoresPage() {
           <Store aria-hidden="true" className="h-5 w-5 shrink-0 text-brand" />
           Todos os expositores ({displays.length})
         </h2>
+        {displays.length > 0 && (
+          <p className="-mt-2 mb-3 text-xs text-text-secondary">
+            Vendas: só as registradas no portal pelo representante. Os 3 e 7 dias já incluem hoje.
+          </p>
+        )}
         {displays.length === 0 ? (
           <Card>
             <p className="text-sm text-text-secondary">
@@ -410,6 +423,35 @@ export default async function ExpositoresPage() {
                       <dd className="font-bold tabular-nums text-foreground">{d.units}</dd>
                     </div>
                   </dl>
+
+                  <Link
+                    href={`/expositores/${d.id}#vendas`}
+                    className="mt-2 block rounded-lg border border-border bg-surface-elevated px-3 py-2 hover:border-border-active hover:bg-surface-hover"
+                  >
+                    <span className="flex items-center justify-between gap-2 text-sm font-semibold text-foreground">
+                      Vendas
+                      <span className="flex items-center gap-1 text-xs font-medium text-text-secondary">
+                        Ver como pagaram
+                        <ChevronRight aria-hidden="true" className="h-4 w-4" />
+                      </span>
+                    </span>
+                    <span className="mt-1 grid grid-cols-3 gap-2">
+                      {(salesByDisplay.get(d.id) ?? noSales).map((p) => (
+                        <span key={p.days} className="min-w-0">
+                          <span className="block text-xs text-text-secondary">{p.label}</span>
+                          <span
+                            className={clsx(
+                              "block text-sm font-bold tabular-nums",
+                              p.sales > 0 ? "text-success" : "text-foreground"
+                            )}
+                          >
+                            {formatBRL(p.total)}
+                          </span>
+                          <span className="block text-xs text-text-secondary">{plural(p.sales, "venda", "vendas")}</span>
+                        </span>
+                      ))}
+                    </span>
+                  </Link>
 
                   <div className="mt-auto flex items-center justify-between gap-3 pt-3">
                     <p className="text-xs text-text-secondary">

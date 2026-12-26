@@ -14,6 +14,7 @@ import { computeFinancialPosition, dueDateFor, restockBlockReason, settlementOut
 import { RESTOCK_WINDOW_DAYS, restockStatusFor, suggestRestock } from "./restock";
 import { computeIndicators } from "./indicators";
 import { pinColor } from "./network-map";
+import { salesPeriodsStart, summarizeSalesPeriods } from "./sales-periods";
 import {
   allocateMissing,
   isLoss,
@@ -843,6 +844,24 @@ export async function receiveSettlement(
 }
 
 /** Números do painel: mercadoria parada nos expositores e o que falta receber. */
+/**
+ * Vendas do PDV do portal (sem as canceladas) por expositor: hoje, 3 e 7 dias.
+ * Expositor sem venda no período não aparece no Map.
+ */
+export async function getDisplaySalesPeriods(tenantId: string, displayId?: string, now = new Date()) {
+  const sales = await prisma.resellerSale.findMany({
+    where: { tenantId, displayId, status: "COMPLETED", createdAt: { gte: salesPeriodsStart(now) } },
+    select: { displayId: true, createdAt: true, total: true, itemsCount: true, paymentMethod: true },
+  });
+  const byDisplay = Map.groupBy(sales, (s) => s.displayId);
+  return new Map(
+    [...byDisplay].map(([id, rows]) => [
+      id,
+      summarizeSalesPeriods(rows.map((s) => ({ ...s, total: Number(s.total) })), now),
+    ])
+  );
+}
+
 export async function getDisplaysOverview(tenantId: string) {
   // Dia 1 do mês no fuso da loja — nunca no relógio do servidor (UTC na Vercel).
   const monthStart = monthRange(currentMonthStartISO()).start;

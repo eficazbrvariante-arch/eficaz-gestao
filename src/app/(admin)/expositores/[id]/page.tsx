@@ -5,11 +5,13 @@ import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
 import {
+  getDisplaySalesPeriods,
   getPendingPdvSales,
   getRestockSuggestions,
   listPricedProducts,
   resolveItemTransfers,
 } from "@/modules/displays/display-service";
+import { summarizeSalesPeriods } from "@/modules/displays/sales-periods";
 import { unitGain } from "@/modules/displays/transfer";
 import { formatBRL, formatDate, formatDateTime } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
@@ -33,6 +35,7 @@ import {
   ReturnItemButton,
   SettlementForm,
 } from "./stock-forms";
+import { SalesPanel } from "./sales-panel";
 import { LoadForm, type LoadPrefill } from "./load-form";
 
 /** Acerto vencido (fora do render, para o componente continuar puro). */
@@ -99,7 +102,7 @@ export default async function ExpositorPage({
         }),
       ]);
 
-  const [transfers, pendingPdv, pdvSales, suggestions, restockRequest] = await Promise.all([
+  const [transfers, pendingPdv, pdvSales, salesByDisplay, suggestions, restockRequest] = await Promise.all([
     resolveItemTransfers(prisma, user.tenantId, display.resellerId, display.items),
     getPendingPdvSales(user.tenantId, display.id),
     prisma.resellerSale.findMany({
@@ -108,6 +111,7 @@ export default async function ExpositorPage({
       take: 20,
       include: { items: { select: { name: true, quantity: true } } },
     }),
+    getDisplaySalesPeriods(user.tenantId, display.id),
     retired ? Promise.resolve([]) : getRestockSuggestions(user.tenantId, display.id),
     // "Fazer a carga" de um pedido do representante: a carga já abre montada.
     query.pedido && display.resellerId && !retired
@@ -206,6 +210,11 @@ export default async function ExpositorPage({
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
         <div className="space-y-6 xl:col-span-3">
+          <Card id="vendas" className="scroll-mt-20">
+            <CardTitle>Quanto vendeu e como pagaram</CardTitle>
+            <SalesPanel periods={salesByDisplay.get(display.id) ?? summarizeSalesPeriods([])} />
+          </Card>
+
           <Card>
             <CardTitle>
               No expositor agora · {units} un. · {formatBRL(value)}
@@ -213,64 +222,66 @@ export default async function ExpositorPage({
             {items.length === 0 ? (
               <p className="text-sm text-text-muted">Nenhuma mercadoria no expositor.</p>
             ) : (
-              <table className="w-full text-sm">
-                <thead className="border-b border-border text-left text-text-muted">
-                  <tr>
-                    <th className="py-2 pr-2 font-medium">Produto</th>
-                    <th className="py-2 pr-2 text-right font-medium">Qtd.</th>
-                    <th className="py-2 pr-2 text-right font-medium">Venda</th>
-                    <th className="py-2 pr-2 text-right font-medium">Repasse</th>
-                    <th className="py-2 pr-2 text-right font-medium">Ganho rev.</th>
-                    <th className="py-2 pr-2 text-right font-medium">Total</th>
-                    <th className="py-2" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((i) => (
-                    <tr key={i.productId} className="border-b border-border last:border-0">
-                      <td className="py-2 pr-2 text-foreground">{i.name}</td>
-                      <td className="py-2 pr-2 text-right text-text-secondary">{i.quantity}</td>
-                      <td className="py-2 pr-2 text-right text-text-secondary">{formatBRL(i.unitPrice)}</td>
-                      <td className="py-2 pr-2 text-right text-text-secondary">
-                        {i.transferMissing ? (
-                          <span className="text-xs text-warning" title="Sem repasse definido: o ganho do revendedor fica zero. Use Editar.">
-                            não definido
-                          </span>
-                        ) : (
-                          formatBRL(i.transferPrice)
-                        )}
-                      </td>
-                      <td className="py-2 pr-2 text-right text-success">
-                        {formatBRL(unitGain(i.unitPrice, i.transferPrice))}
-                      </td>
-                      <td className="py-2 pr-2 text-right text-foreground">
-                        {formatBRL(i.quantity * i.unitPrice)}
-                      </td>
-                      <td className="py-2 text-right">
-                        {!retired && (
-                          <div className="flex items-start justify-end gap-3">
-                            <EditItemPriceButton
-                              displayId={display.id}
-                              productId={i.productId}
-                              productName={i.name}
-                              unitPrice={i.unitPrice}
-                              transferPrice={i.transferMissing ? null : i.transferPrice}
-                              resellerName={display.reseller?.name ?? null}
-                            />
-                            <MinQuantityButton
-                              displayId={display.id}
-                              productId={i.productId}
-                              productName={i.name}
-                              current={minByProduct.get(i.productId) ?? 0}
-                            />
-                            <ReturnItemButton displayId={display.id} productId={i.productId} max={i.quantity} />
-                          </div>
-                        )}
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="border-b border-border text-left text-text-muted">
+                    <tr>
+                      <th className="py-2 pr-2 font-medium">Produto</th>
+                      <th className="py-2 pr-2 text-right font-medium">Qtd.</th>
+                      <th className="py-2 pr-2 text-right font-medium">Venda</th>
+                      <th className="py-2 pr-2 text-right font-medium">Repasse</th>
+                      <th className="py-2 pr-2 text-right font-medium">Ganho rev.</th>
+                      <th className="py-2 pr-2 text-right font-medium">Total</th>
+                      <th className="py-2" />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {items.map((i) => (
+                      <tr key={i.productId} className="border-b border-border last:border-0">
+                        <td className="py-2 pr-2 text-foreground">{i.name}</td>
+                        <td className="py-2 pr-2 text-right text-text-secondary">{i.quantity}</td>
+                        <td className="py-2 pr-2 text-right text-text-secondary">{formatBRL(i.unitPrice)}</td>
+                        <td className="py-2 pr-2 text-right text-text-secondary">
+                          {i.transferMissing ? (
+                            <span className="text-xs text-warning" title="Sem repasse definido: o ganho do revendedor fica zero. Use Editar.">
+                              não definido
+                            </span>
+                          ) : (
+                            formatBRL(i.transferPrice)
+                          )}
+                        </td>
+                        <td className="py-2 pr-2 text-right text-success">
+                          {formatBRL(unitGain(i.unitPrice, i.transferPrice))}
+                        </td>
+                        <td className="py-2 pr-2 text-right text-foreground">
+                          {formatBRL(i.quantity * i.unitPrice)}
+                        </td>
+                        <td className="py-2 text-right">
+                          {!retired && (
+                            <div className="flex items-start justify-end gap-3">
+                              <EditItemPriceButton
+                                displayId={display.id}
+                                productId={i.productId}
+                                productName={i.name}
+                                unitPrice={i.unitPrice}
+                                transferPrice={i.transferMissing ? null : i.transferPrice}
+                                resellerName={display.reseller?.name ?? null}
+                              />
+                              <MinQuantityButton
+                                displayId={display.id}
+                                productId={i.productId}
+                                productName={i.name}
+                                current={minByProduct.get(i.productId) ?? 0}
+                              />
+                              <ReturnItemButton displayId={display.id} productId={i.productId} max={i.quantity} />
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </Card>
 
@@ -294,8 +305,9 @@ export default async function ExpositorPage({
                     <span className={s.status === "CANCELED" ? "text-text-muted line-through" : "text-text-secondary"}>
                       nº {s.number} · {s.items.map((i) => `${i.quantity}x ${i.name}`).join(", ")}
                     </span>
-                    <span className="shrink-0 text-xs text-text-muted">
-                      {formatDateTime(s.createdAt)} · {formatBRL(Number(s.total))} · repasse{" "}
+                    <span className="text-xs text-text-secondary">
+                      {formatDateTime(s.createdAt)} · {formatBRL(Number(s.total))} ·{" "}
+                      {PAYMENT_LABELS[s.paymentMethod] ?? "Outra forma"} · repasse{" "}
                       {formatBRL(Number(s.transferTotal))}{" "}
                       {s.status === "CANCELED" ? (
                         <Badge variant="neutral">Cancelada</Badge>
