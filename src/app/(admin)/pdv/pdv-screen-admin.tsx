@@ -120,78 +120,6 @@ function StockPill({ qty }: { qty: number }) {
   );
 }
 
-/**
- * Passo a passo da venda, didático como o portal do representante: cada
- * etapa acende em verde quando está feita. Só lê o estado — não decide nada.
- */
-function SaleSteps({
-  sellerName,
-  items,
-  paidOk,
-  hasCart,
-}: {
-  sellerName: string | null;
-  items: number;
-  paidOk: boolean;
-  hasCart: boolean;
-}) {
-  const steps = [
-    { label: "Vendedor", detail: sellerName ?? "Escolha quem vende", done: !!sellerName, icon: UserCog },
-    { label: "Produtos", detail: items > 0 ? `${items} no carrinho` : "Busque ou leia o código", done: items > 0, icon: ShoppingCart },
-    { label: "Pagamento", detail: paidOk ? "Valor completo" : hasCart ? "Preencha o valor" : "Aguardando", done: paidOk && hasCart, icon: Wallet },
-  ];
-  const doneCount = steps.filter((s) => s.done).length;
-  return (
-    <div className="mb-3 rounded-2xl border-2 border-border bg-surface p-3">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <p className="text-sm font-bold text-foreground">
-          {doneCount === steps.length ? "Tudo pronto! É só finalizar." : "Passo a passo da venda"}
-        </p>
-        <span className="text-xs font-semibold text-brand">
-          {doneCount}/{steps.length}
-        </span>
-      </div>
-      <div className="mb-3 h-2 overflow-hidden rounded-full bg-surface-hover">
-        <div
-          className="h-full rounded-full bg-gradient-to-r from-green-600 to-lime-400 transition-all duration-500"
-          style={{ width: `${(doneCount / steps.length) * 100}%` }}
-        />
-      </div>
-      <ol className="grid grid-cols-3 gap-2">
-        {steps.map((s, i) => {
-          const Icon = s.done ? CheckCircle2 : s.icon;
-          return (
-            <li
-              key={s.label}
-              className={clsx(
-                "flex min-w-0 items-center gap-2 rounded-xl border-2 px-2 py-1.5 transition-colors",
-                s.done ? "border-brand/60 bg-brand/10" : "border-border"
-              )}
-            >
-              <span
-                className={clsx(
-                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
-                  s.done ? "bg-brand text-brand-contrast" : "bg-surface-hover text-text-muted"
-                )}
-              >
-                <Icon className="h-4 w-4" />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-[11px] font-semibold uppercase tracking-wide text-text-muted">
-                  {i + 1}. {s.label}
-                </span>
-                <span className={clsx("block truncate text-xs font-bold", s.done ? "text-foreground" : "text-text-secondary")}>
-                  {s.detail}
-                </span>
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-    </div>
-  );
-}
-
 function round2(value: number) {
   return Math.round(value * 100) / 100;
 }
@@ -1120,13 +1048,6 @@ export function PdvScreenAdmin({
           em 1366x768 (o monitor típico do caixa) cada 8px de gap vertical
           contava. Abaixo de `lg` empilha na ordem de prioridade — busca,
           carrinho, contexto, finalização. */}
-      <SaleSteps
-        sellerName={sellerId ? sellerName : null}
-        items={cart.reduce((acc, line) => acc + line.quantity, 0)}
-        paidOk={!!sellerId && Math.abs(remaining) <= 0.005}
-        hasCart={cart.length > 0}
-      />
-
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-5 lg:gap-4">
         {/* Coluna esquerda: busca e carrinho */}
         <div className="lg:col-span-3">
