@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { FormBanner } from "@/components/ui/form-banner";
 import { setPortalAccessAction } from "./actions";
+import { useEditPanel } from "./edit-panel";
 
 /** Senha inicial legível (sem 0/O, 1/l), para mandar por WhatsApp. */
 function generatePassword() {
@@ -30,6 +31,7 @@ export function PortalAccessForm({
   current: { username: string | null; enabled: boolean; hasPassword: boolean; lastLoginAt: string | null };
 }) {
   const router = useRouter();
+  const panelSaved = useEditPanel();
   const [username, setUsername] = useState(current.username ?? "");
   const [password, setPassword] = useState("");
   const [enabled, setEnabled] = useState(current.hasPassword ? current.enabled : true);
@@ -45,6 +47,8 @@ export function PortalAccessForm({
       if (result.success) {
         setSharedPassword(password || null);
         setPassword("");
+        // Continua aberto: a senha nova só aparece agora, para enviar no WhatsApp.
+        panelSaved?.({ keepOpen: true });
         router.refresh();
       }
     });
@@ -74,7 +78,7 @@ export function PortalAccessForm({
           onChange={(e) => setUsername(e.target.value)}
           autoComplete="off"
         />
-        <p className="mt-1 text-xs text-text-muted">Letras minúsculas, números ou _ (3 a 20).</p>
+        <p className="mt-1 text-xs text-text-secondary">Letras minúsculas, números ou _ (3 a 20).</p>
       </div>
 
       <div className="mb-3">
@@ -90,7 +94,7 @@ export function PortalAccessForm({
             Gerar
           </Button>
         </div>
-        <p className="mt-1 text-xs text-text-muted">Mínimo de 8 caracteres. Trocar a senha desconecta o representante.</p>
+        <p className="mt-1 text-xs text-text-secondary">Mínimo de 8 caracteres. Trocar a senha desconecta o representante.</p>
       </div>
 
       <label className="mb-4 flex items-center gap-2 text-sm text-text-secondary">
@@ -103,7 +107,7 @@ export function PortalAccessForm({
       </Button>
 
       {current.hasPassword && (
-        <p className="mt-3 text-xs text-text-muted">
+        <p className="mt-3 text-xs text-text-secondary">
           {current.enabled ? "Acesso ativo" : "Acesso bloqueado"}
           {current.lastLoginAt ? ` · último acesso ${current.lastLoginAt}` : " · ainda não entrou"}
         </p>
@@ -124,7 +128,7 @@ export function PortalAccessForm({
               Enviar acesso para {resellerName} no WhatsApp{sharedPassword ? " (com a senha nova)" : ""}
             </a>
           ) : (
-            <p className="text-xs text-text-muted">Cadastre o WhatsApp do revendedor para enviar o acesso por lá.</p>
+            <p className="text-xs text-text-secondary">Cadastre o WhatsApp do revendedor para enviar o acesso por lá.</p>
           )}
         </div>
       )}

@@ -7,6 +7,7 @@ import { clsx } from "@/lib/clsx";
 import { Input } from "@/components/ui/input";
 import { gainMargin, parseMoneyInput, unitGain } from "@/modules/displays/transfer";
 import { setDefaultResellerPriceAction, setResellerPriceAction } from "./actions";
+import { useEditPanel } from "./edit-panel";
 
 export type PriceRow = {
   id: string;
@@ -56,7 +57,7 @@ export function PriceTableEditor({
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-3">
+      <div data-panel-ignore className="mb-3 flex flex-wrap items-center gap-3">
         <Input
           placeholder="Buscar produto..."
           value={query}
@@ -69,12 +70,12 @@ export function PriceTableEditor({
             ? `Só os que têm valor próprio para ${resellerName ?? "este revendedor"}`
             : "Só os que já têm valor padrão"}
         </label>
-        <span className="text-xs text-text-muted">{filtered.length} produto(s)</span>
+        <span className="text-xs text-text-secondary">{filtered.length} produto(s)</span>
       </div>
 
-      <div className="max-h-[70vh] overflow-auto rounded-lg border border-border">
+      <div className="max-h-[65vh] overflow-auto rounded-lg border border-border">
         <table className="w-full text-sm">
-          <thead className="sticky top-0 border-b border-border bg-surface text-left text-text-muted">
+          <thead className="sticky top-0 border-b border-border bg-surface text-left text-text-secondary">
             <tr>
               <th className="px-3 py-2 font-medium">Produto</th>
               {showCost && <th className="px-3 py-2 text-right font-medium">Custo</th>}
@@ -92,7 +93,7 @@ export function PriceTableEditor({
             ))}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-3 py-6 text-center text-text-muted">
+                <td colSpan={8} className="px-3 py-6 text-center text-text-secondary">
                   Nenhum produto encontrado.
                 </td>
               </tr>
@@ -101,7 +102,7 @@ export function PriceTableEditor({
         </table>
       </div>
       {filtered.length > 300 && (
-        <p className="mt-2 text-xs text-text-muted">Mostrando 300 de {filtered.length}. Use a busca para achar o produto.</p>
+        <p className="mt-2 text-xs text-text-secondary">Mostrando 300 de {filtered.length}. Use a busca para achar o produto.</p>
       )}
     </div>
   );
@@ -109,6 +110,7 @@ export function PriceTableEditor({
 
 function PriceTableRow({ row, resellerId, showCost }: { row: PriceRow; resellerId?: string; showCost: boolean }) {
   const router = useRouter();
+  const panelSaved = useEditPanel();
   const currentPrice = resellerId ? row.resellerPrice : row.defaultPrice;
   const currentTransfer = resellerId ? row.resellerTransfer : row.defaultTransfer;
   const [price, setPrice] = useState(toText(currentPrice));
@@ -144,6 +146,7 @@ function PriceTableRow({ row, resellerId, showCost }: { row: PriceRow; resellerI
       if (result.success) {
         setPrice(toText(fields.price));
         setTransfer(toText(fields.transferPrice));
+        panelSaved?.({ keepOpen: true });
         router.refresh();
       }
     });
@@ -158,7 +161,7 @@ function PriceTableRow({ row, resellerId, showCost }: { row: PriceRow; resellerI
     <tr className="border-b border-border last:border-0">
       <td className="px-3 py-2 text-foreground">
         {row.name}
-        <span className="block text-xs text-text-muted">{row.stockQty} na loja</span>
+        <span className="block text-xs text-text-secondary">{row.stockQty} na loja</span>
       </td>
       {showCost && (
         <td className="px-3 py-2 text-right text-text-secondary">
@@ -196,7 +199,7 @@ function PriceTableRow({ row, resellerId, showCost }: { row: PriceRow; resellerI
       </td>
       <td className="px-3 py-2 text-right">
         {effectiveTransfer === null ? (
-          <span className="text-xs text-text-muted">defina o repasse</span>
+          <span className="text-xs text-text-secondary">defina o repasse</span>
         ) : overPrice ? (
           <span className="text-xs text-danger">repasse maior que a venda</span>
         ) : (
@@ -213,7 +216,7 @@ function PriceTableRow({ row, resellerId, showCost }: { row: PriceRow; resellerI
           type="button"
           disabled={!canSave}
           onClick={() => save({ price: nextPrice, transferPrice: nextTransfer })}
-          className="text-sm font-medium text-brand hover:underline disabled:text-text-muted disabled:no-underline"
+          className="text-sm font-medium text-brand hover:underline disabled:text-text-secondary disabled:no-underline"
         >
           {isPending ? "..." : "Salvar"}
         </button>

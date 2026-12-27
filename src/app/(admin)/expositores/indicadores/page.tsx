@@ -1,37 +1,39 @@
 import Link from "next/link";
+import {
+  Banknote,
+  Boxes,
+  Calculator,
+  Clock,
+  HandCoins,
+  PiggyBank,
+  ShoppingBag,
+  Timer,
+  TrendingUp,
+  TriangleAlert,
+  Trophy,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
 import { requireUser } from "@/lib/session";
 import { formatBRL, periodRange } from "@/lib/format";
 import { getDisplayIndicators } from "@/modules/displays/display-service";
 import { OCCURRENCE_LABELS } from "@/modules/displays/occurrences";
 import { PageHeader } from "@/components/ui/page-header";
-import { Card, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { resolvePeriod } from "../../relatorios/period";
 import { PeriodPicker } from "../../relatorios/report-nav";
+import { RankBadge, SectionTitle, StatTile, type StatTone } from "../../dashboard/dashboard-ui";
+import { BackLink } from "../section-ui";
 
 const TOP = 15;
 
-function Kpi({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: "success" | "danger" }) {
-  return (
-    <div className="rounded-md border border-border bg-surface p-3">
-      <p className="text-xs text-text-muted">{label}</p>
-      <p
-        className={
-          tone === "success"
-            ? "text-lg font-semibold text-success"
-            : tone === "danger"
-              ? "text-lg font-semibold text-danger"
-              : "text-lg font-semibold text-foreground"
-        }
-      >
-        {value}
-      </p>
-      {hint && <p className="text-xs text-text-muted">{hint}</p>}
-    </div>
-  );
+function Kpi({ hint, ...tile }: { label: string; value: string; hint?: string; tone: StatTone; icon: LucideIcon }) {
+  return <StatTile {...tile}>{hint && <p className="mt-1 text-xs text-text-secondary">{hint}</p>}</StatTile>;
 }
 
 const money = (v: number) => formatBRL(v);
-const toneOf = (v: number): "success" | "danger" => (v < 0 ? "danger" : "success");
+/** Prejuízo em vermelho; o sinal de menos no valor diz o mesmo sem depender da cor. */
+const toneOf = (v: number): StatTone => (v < 0 ? "red" : "green");
 
 /**
  * Indicadores gerenciais da rede de expositores. Só Admin: mostra custo e
@@ -57,40 +59,38 @@ export default async function IndicadoresExpositoresPage({
   const losses = r.lossesByType.filter((l) => l.type !== "UNREGISTERED_SALE");
 
   return (
-    <div>
+    <div className="space-y-4">
       <PageHeader
         title="Indicadores dos expositores"
         description="Resultado da rede no período: faturamento nos pontos, repasse, lucro e retorno do capital."
-        actions={
-          <Link
-            href="/expositores"
-            className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
-          >
-            Voltar
-          </Link>
-        }
+        actions={<BackLink />}
       />
 
-      <PeriodPicker period={period} />
+      <PeriodPicker period={period} themed />
 
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Kpi label="Faturamento nos pontos" value={money(r.revenue)} hint={`${r.units} unidade(s) vendidas`} />
-        <Kpi label="Repasse gerado (receita Eficaz BR)" value={money(r.transfer)} />
-        <Kpi label="Repasse recebido no período" value={money(r.received)} />
-        <Kpi label="A receber hoje" value={money(r.receivable)} hint="acertos pendentes + vendas sem acerto" />
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <Kpi tone="blue" icon={TrendingUp} label="Faturamento nos pontos" value={money(r.revenue)} hint={`${r.units} unidade(s) vendidas`} />
+        <Kpi tone="teal" icon={HandCoins} label="Repasse gerado (receita Eficaz BR)" value={money(r.transfer)} />
+        <Kpi tone="green" icon={Banknote} label="Repasse recebido no período" value={money(r.received)} />
+        <Kpi tone="amber" icon={Clock} label="A receber hoje" value={money(r.receivable)} hint="acertos pendentes + vendas sem acerto" />
         <Kpi
+          icon={Wallet}
           label="Lucro bruto"
           value={money(r.grossProfit)}
           tone={toneOf(r.grossProfit)}
           hint={r.grossMargin !== null ? `${r.grossMargin.toLocaleString("pt-BR")}% do repasse` : undefined}
         />
-        <Kpi label="Lucro líquido" value={money(r.netProfit)} tone={toneOf(r.netProfit)} />
+        <Kpi icon={PiggyBank} label="Lucro líquido" value={money(r.netProfit)} tone={toneOf(r.netProfit)} />
         <Kpi
+          tone="violet"
+          icon={Boxes}
           label="Capital investido"
           value={money(r.capital)}
           hint={`${money(r.stockAtCost)} em mercadoria + ${money(r.displaysCost)} em expositores`}
         />
         <Kpi
+          tone="blue"
+          icon={Timer}
           label="Retorno estimado"
           value={r.paybackMonths !== null ? `${r.paybackMonths.toLocaleString("pt-BR")} meses` : "—"}
           hint={
@@ -100,21 +100,21 @@ export default async function IndicadoresExpositoresPage({
       </div>
 
       {r.estimatedUnits > 0 && (
-        <p className="mb-4 rounded-md bg-warning/10 px-3 py-2 text-sm text-warning">
+        <p className="rounded-xl border border-warning/50 bg-warning/10 px-4 py-3 text-sm text-warning">
           {r.estimatedUnits} unidade(s) são de vendas antigas sem custo gravado: o lucro usa o custo atual do produto
           (estimado).
         </p>
       )}
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Card>
-          <CardTitle>Ranking de expositores</CardTitle>
+          <SectionTitle icon={Trophy}>Ranking de expositores (por lucro bruto)</SectionTitle>
           {r.displays.length === 0 ? (
-            <p className="text-sm text-text-muted">Nenhum expositor ativo.</p>
+            <p className="text-sm text-text-secondary">Nenhum expositor ativo.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="border-b border-border text-left text-text-muted">
+                <thead className="border-b border-border text-left text-text-secondary">
                   <tr>
                     <th className="py-2 pr-2 font-medium">Expositor</th>
                     <th className="py-2 pr-2 text-right font-medium">Un.</th>
@@ -127,13 +127,20 @@ export default async function IndicadoresExpositoresPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {r.displays.map((d) => (
+                  {r.displays.map((d, index) => (
                     <tr key={d.displayId} className="border-b border-border last:border-0">
                       <td className="py-2 pr-2">
-                        <Link href={`/expositores/${d.displayId}`} className="font-medium text-brand hover:underline">
-                          {d.code}
-                        </Link>
-                        {d.resellerName && <span className="block text-xs text-text-muted">{d.resellerName}</span>}
+                        <span className="flex items-center gap-2">
+                          <RankBadge position={index + 1} />
+                          <span>
+                            <Link href={`/expositores/${d.displayId}`} className="font-semibold text-foreground underline">
+                              {d.code}
+                            </Link>
+                            {d.resellerName && (
+                              <span className="block text-xs text-text-secondary">{d.resellerName}</span>
+                            )}
+                          </span>
+                        </span>
                       </td>
                       <td className="py-2 pr-2 text-right text-text-secondary">{d.units}</td>
                       <td className="py-2 pr-2 text-right text-text-secondary">{money(d.revenue)}</td>
@@ -160,12 +167,12 @@ export default async function IndicadoresExpositoresPage({
         </Card>
 
         <Card>
-          <CardTitle>Produtos mais vendidos</CardTitle>
+          <SectionTitle icon={ShoppingBag}>Produtos mais vendidos</SectionTitle>
           {r.products.length === 0 ? (
-            <p className="text-sm text-text-muted">Nenhuma venda no período.</p>
+            <p className="text-sm text-text-secondary">Nenhuma venda no período.</p>
           ) : (
             <table className="w-full text-sm">
-              <thead className="border-b border-border text-left text-text-muted">
+              <thead className="border-b border-border text-left text-text-secondary">
                 <tr>
                   <th className="py-2 pr-2 font-medium">Produto</th>
                   <th className="py-2 pr-2 text-right font-medium">Un.</th>
@@ -190,7 +197,7 @@ export default async function IndicadoresExpositoresPage({
         </Card>
 
         <Card>
-          <CardTitle>Perdas e divergências</CardTitle>
+          <SectionTitle icon={TriangleAlert}>Perdas e divergências</SectionTitle>
           <ul className="mb-3 divide-y divide-border text-sm">
             <li className="flex justify-between gap-2 py-2">
               <span className="text-text-secondary">
@@ -201,7 +208,7 @@ export default async function IndicadoresExpositoresPage({
               </span>
             </li>
             {losses.length === 0 ? (
-              <li className="py-2 text-text-muted">Nenhuma perda ou devolução no período.</li>
+              <li className="py-2 text-text-secondary">Nenhuma perda ou devolução no período.</li>
             ) : (
               losses.map((l) => (
                 <li key={l.type} className="flex justify-between gap-2 py-2">
@@ -218,7 +225,7 @@ export default async function IndicadoresExpositoresPage({
         </Card>
 
         <Card>
-          <CardTitle>Como cada número é calculado</CardTitle>
+          <SectionTitle icon={Calculator}>Como cada número é calculado</SectionTitle>
           <dl className="space-y-2 text-sm text-text-secondary">
             <div>
               <dt className="font-medium text-foreground">Faturamento</dt>

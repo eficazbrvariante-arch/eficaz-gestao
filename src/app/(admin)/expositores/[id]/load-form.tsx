@@ -103,7 +103,7 @@ function ProductThumb({ url }: { url: string | null }) {
         // eslint-disable-next-line @next/next/no-img-element
         <img src={url} alt="" className="h-full w-full object-contain" loading="lazy" />
       ) : (
-        <span className="text-[9px] text-text-muted">sem foto</span>
+        <span className="text-[9px] text-text-secondary">sem foto</span>
       )}
     </div>
   );
@@ -314,7 +314,7 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
         </label>
         <div className="flex gap-2">
           <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-secondary" />
             <Input
               id="load-search"
               ref={searchRef}
@@ -392,16 +392,16 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
                     <div className="min-w-[140px] flex-1">
                       <p className="text-sm font-medium text-foreground">
                         {p.name}
-                        <span className="mx-1.5 text-text-muted">|</span>
+                        <span className="mx-1.5 text-text-secondary">|</span>
                         <span className="whitespace-nowrap font-semibold text-brand">{formatBRL(price)}</span>
                       </p>
-                      <p className="text-xs text-text-muted">
+                      <p className="text-xs text-text-secondary">
                         {p.internalCode ?? "sem código"} · {p.stockQty} na loja
                       </p>
                     </div>
                     <div className="ml-auto flex shrink-0 items-center gap-3">
                       {already ? (
-                        <span className="text-xs text-text-muted">Na carga</span>
+                        <span className="text-xs text-text-secondary">Na carga</span>
                       ) : (
                         <button
                           type="button"
@@ -429,7 +429,7 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
                 <button
                   type="button"
                   onClick={() => setSelected(new Set())}
-                  className="text-xs text-text-muted hover:underline"
+                  className="text-xs text-text-secondary hover:underline"
                 >
                   Limpar seleção
                 </button>
@@ -445,14 +445,14 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
           </div>
         )}
         {open && term.trim().length >= 2 && results.length === 0 && (
-          <p className="absolute inset-x-0 top-full z-20 mt-1 rounded-md border border-border bg-surface px-3 py-2 text-sm text-text-muted shadow-lg">
+          <p className="absolute inset-x-0 top-full z-20 mt-1 rounded-md border border-border bg-surface px-3 py-2 text-sm text-text-secondary shadow-lg">
             Nenhum produto com estoque na loja encontrado.
           </p>
         )}
       </div>
 
       {lines.length === 0 ? (
-        <p className="mb-3 rounded-lg border border-dashed border-border px-3 py-4 text-center text-sm text-text-muted">
+        <p className="mb-3 rounded-lg border border-dashed border-border px-3 py-4 text-center text-sm text-text-secondary">
           Busque e adicione os produtos que vão para o expositor. Dá para marcar vários de uma vez na caixinha.
         </p>
       ) : (
@@ -468,7 +468,7 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
                   <ProductThumb url={p.imageUrl} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-foreground">{p.name}</p>
-                    <p className="text-xs text-text-muted">
+                    <p className="text-xs text-text-secondary">
                       {p.stockQty} na loja
                       {showCost && p.costPrice !== null && <> · custo {formatBRL(p.costPrice)}</>}
                       {" · "}padrão {p.defaultPrice !== null ? formatBRL(p.defaultPrice) : "—"} /{" "}
@@ -485,7 +485,7 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
                   <button
                     type="button"
                     onClick={() => setLines((current) => current.filter((l) => l.product.id !== p.id))}
-                    className="rounded-md p-2 text-text-muted hover:bg-surface-hover hover:text-danger"
+                    className="rounded-md p-2 text-text-secondary hover:bg-surface-hover hover:text-danger"
                     aria-label={`Tirar ${p.name} da carga`}
                     title="Tirar da carga"
                   >
@@ -493,7 +493,7 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
                   </button>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
-                  <label className="text-xs text-text-muted">
+                  <label className="text-xs text-text-secondary">
                     Quantidade
                     <Input
                       type="number"
@@ -503,7 +503,7 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
                       onChange={(e) => updateLine(p.id, { quantity: e.target.value })}
                     />
                   </label>
-                  <label className="text-xs text-text-muted">
+                  <label className="text-xs text-text-secondary">
                     Preço de venda
                     <Input
                       inputMode="decimal"
@@ -511,7 +511,7 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
                       onChange={(e) => updateLine(p.id, { price: e.target.value })}
                     />
                   </label>
-                  <label className="text-xs text-text-muted">
+                  <label className="text-xs text-text-secondary">
                     Repasse à loja
                     <Input
                       inputMode="decimal"
@@ -534,7 +534,7 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
                     )
                   )}
                   {margin !== null && (
-                    <span className={margin < 0 ? "text-danger" : "text-text-muted"}>
+                    <span className={margin < 0 ? "text-danger" : "text-text-secondary"}>
                       Margem sobre o custo: {margin.toLocaleString("pt-BR")}%
                     </span>
                   )}
@@ -574,7 +574,7 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
             ? `Enviar ${lines.length} produtos para o expositor`
             : "Enviar para o expositor"}
       </Button>
-      <p className="mt-2 text-xs text-text-muted">
+      <p className="mt-2 text-xs text-text-secondary">
         As quantidades saem do estoque da loja agora e passam a contar como mercadoria no expositor.
       </p>
     </div>

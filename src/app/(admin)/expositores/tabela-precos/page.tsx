@@ -1,11 +1,13 @@
-import Link from "next/link";
+import { Package, Percent, Tag } from "lucide-react";
 import { requireUser } from "@/lib/session";
 import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
 import { listPricedProducts } from "@/modules/displays/display-service";
+import { SectionTitle, StatTile } from "../../dashboard/dashboard-ui";
 import { NoDisplayPermission } from "../no-permission";
 import { PriceTableEditor } from "../price-table-editor";
+import { BackLink } from "../section-ui";
 
 export default async function TabelaPrecosPage() {
   const user = await requireUser();
@@ -15,20 +17,42 @@ export default async function TabelaPrecosPage() {
   const products = await listPricedProducts(user.tenantId);
 
   return (
-    <div>
+    <div className="space-y-4">
       <PageHeader
         title="Tabela de preço dos revendedores"
-        description="Preço de venda ao consumidor e repasse à loja, padrão para todos os revendedores. O ganho do revendedor é a diferença entre os dois (ex.: venda R$ 20,00, repasse R$ 9,00 → ganho R$ 11,00, 55%). Cada revendedor pode ter valores próprios, que valem no lugar destes. Sem preço aqui, vale o preço da loja; sem repasse, ele é definido na carga do expositor."
-        actions={
-          <Link
-            href="/expositores"
-            className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
-          >
-            Voltar
-          </Link>
-        }
+        description="Preço de venda e repasse padrão, que valem para todos os revendedores."
+        actions={<BackLink />}
       />
+
+      <section aria-label="Resumo da tabela" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatTile label="Produtos na lista" value={String(products.length)} tone="blue" icon={Package} />
+        <StatTile
+          label="Com preço de venda próprio"
+          value={String(products.filter((p) => p.defaultPrice !== null).length)}
+          tone="green"
+          icon={Tag}
+        >
+          <p className="mt-1 text-xs text-text-secondary">Os outros usam o preço da loja</p>
+        </StatTile>
+        <StatTile
+          label="Com repasse definido"
+          value={String(products.filter((p) => p.defaultTransfer !== null).length)}
+          tone="violet"
+          icon={Percent}
+        >
+          <p className="mt-1 text-xs text-text-secondary">Nos outros, você define na carga</p>
+        </StatTile>
+      </section>
+
       <Card>
+        <SectionTitle icon={Tag}>Preços padrão</SectionTitle>
+        <div className="mb-4 rounded-xl border border-border bg-surface-elevated p-4 text-sm text-text-secondary">
+          <p>
+            <strong className="text-foreground">Exemplo:</strong> venda R$ 20,00 e repasse R$ 9,00. O revendedor ganha
+            R$ 11,00 (55%).
+          </p>
+          <p className="mt-1">Se um revendedor tiver valor próprio na ficha dele, vale o dele no lugar destes.</p>
+        </div>
         <PriceTableEditor
           rows={products.map((p) => ({ ...p, costPrice: showCost ? p.costPrice : null }))}
         />

@@ -7,6 +7,7 @@ import type { Map as LeafletMap, Marker } from "leaflet";
 import { Button } from "@/components/ui/button";
 import { FormBanner } from "@/components/ui/form-banner";
 import { geocodeResellerAction, setResellerLocationAction } from "./actions";
+import { useEditPanel } from "./edit-panel";
 
 /** Centro do Brasil quando o ponto ainda não tem localização. */
 const BRAZIL: [number, number] = [-14.2, -51.9];
@@ -29,6 +30,7 @@ export function LocationPicker({
   hasAddress: boolean;
 }) {
   const router = useRouter();
+  const panelSaved = useEditPanel();
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const markerRef = useRef<Marker | null>(null);
@@ -83,6 +85,7 @@ export function LocationPicker({
       setFeedback(result);
       if (result.success) {
         setDraft(null);
+        panelSaved?.({ message: result.success });
         router.refresh();
       }
     });
@@ -104,8 +107,8 @@ export function LocationPicker({
     <div>
       <FormBanner message={feedback.error} variant="error" />
       <FormBanner message={feedback.success} variant="success" />
-      <div ref={containerRef} className="relative z-0 mb-3 h-72 w-full overflow-hidden rounded-lg border border-border" />
-      <p className="mb-3 text-xs text-text-muted">
+      <div ref={containerRef} className="relative z-0 mb-3 h-[45vh] min-h-72 w-full overflow-hidden rounded-lg border border-border" />
+      <p className="mb-3 text-xs text-text-secondary">
         {latitude === null
           ? "Ponto ainda sem localização. Busque pelo endereço ou clique no mapa onde fica o ponto."
           : "Arraste o pino (ou clique no mapa) para ajustar e salve."}

@@ -1,14 +1,15 @@
-import Link from "next/link";
+import { Banknote, ClipboardCheck, CreditCard, QrCode, ShoppingCart } from "lucide-react";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays } from "@/lib/permissions";
 import { formatBRL } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
-import { StatCard } from "@/components/admin/stat-card";
 import { listStoreCashClosings } from "@/modules/reseller-portal/closing-review";
+import { SectionTitle, StatTile } from "../../dashboard/dashboard-ui";
 import { NoDisplayPermission } from "../no-permission";
 import { CashClosingList } from "../cash-closing-list";
+import { BackLink, FilterTab } from "../section-ui";
 
 type SearchParams = Promise<{ ver?: string; revendedor?: string }>;
 
@@ -31,8 +32,6 @@ export default async function FechamentosPage({ searchParams }: { searchParams: 
   const sum = (key: "total" | "pixTotal" | "cashTotal" | "debitTotal" | "creditTotal") =>
     pending.reduce((acc, c) => acc + c[key], 0);
 
-  const tab = (active: boolean) =>
-    `rounded-md px-3 py-1.5 text-sm font-medium ${active ? "bg-brand text-brand-contrast" : "border border-border bg-surface text-foreground hover:bg-surface-hover"}`;
   const query = (params: { ver?: string; revendedor?: string }) => {
     const q = new URLSearchParams();
     if (params.ver) q.set("ver", params.ver);
@@ -42,53 +41,58 @@ export default async function FechamentosPage({ searchParams }: { searchParams: 
   };
 
   return (
-    <div>
+    <div className="space-y-4">
       <PageHeader
         title="Fechamentos de caixa"
         description="Cópia de cada caixa fechado pelos representantes no portal, com os meios de pagamento e as vendas. Conferir só tira o aviso — não mexe no acerto."
-        actions={
-          <Link
-            href="/expositores"
-            className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-hover"
-          >
-            Voltar
-          </Link>
-        }
+        actions={<BackLink />}
       />
 
-      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Para conferir"
+      <section aria-label="Resumo do que falta conferir" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatTile
+          label="Caixas para conferir"
           value={String(pending.length)}
-          hint={`${formatBRL(sum("total"))} vendidos nesses caixas`}
-          tone={pending.length > 0 ? "negative" : "default"}
-        />
-        <StatCard
+          tone={pending.length > 0 ? "amber" : "green"}
+          icon={ClipboardCheck}
+        >
+          <p className="mt-1 text-xs text-text-secondary">{formatBRL(sum("total"))} vendidos neles</p>
+        </StatTile>
+        <StatTile
           label="Cartão na máquina Eficaz BR"
           value={formatBRL(sum("debitTotal") + sum("creditTotal"))}
-          hint={`Débito ${formatBRL(sum("debitTotal"))} · crédito ${formatBRL(sum("creditTotal"))} (a conferir)`}
-        />
-        <StatCard label="Pix (a conferir)" value={formatBRL(sum("pixTotal"))} />
-        <StatCard label="Dinheiro (a conferir)" value={formatBRL(sum("cashTotal"))} />
-      </div>
+          tone="blue"
+          icon={CreditCard}
+        >
+          <p className="mt-1 text-xs text-text-secondary">
+            Débito {formatBRL(sum("debitTotal"))} · crédito {formatBRL(sum("creditTotal"))}
+          </p>
+        </StatTile>
+        <StatTile label="Pix" value={formatBRL(sum("pixTotal"))} tone="teal" icon={QrCode}>
+          <p className="mt-1 text-xs text-text-secondary">A conferir</p>
+        </StatTile>
+        <StatTile label="Dinheiro" value={formatBRL(sum("cashTotal"))} tone="green" icon={Banknote}>
+          <p className="mt-1 text-xs text-text-secondary">A conferir</p>
+        </StatTile>
+      </section>
 
       <Card>
+        <SectionTitle icon={ShoppingCart}>Caixas fechados</SectionTitle>
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <Link href={query({ revendedor })} className={tab(onlyPending)}>
+          <FilterTab href={query({ revendedor })} active={onlyPending}>
             Para conferir ({pending.length})
-          </Link>
-          <Link href={query({ ver: "todos", revendedor })} className={tab(!onlyPending)}>
+          </FilterTab>
+          <FilterTab href={query({ ver: "todos", revendedor })} active={!onlyPending}>
             Todos
-          </Link>
+          </FilterTab>
           {resellers.length > 1 && (
             <span className="ml-auto flex flex-wrap gap-2">
-              <Link href={query({ ver })} className={tab(!revendedor)}>
+              <FilterTab href={query({ ver })} active={!revendedor}>
                 Todos os representantes
-              </Link>
+              </FilterTab>
               {resellers.map((r) => (
-                <Link key={r.id} href={query({ ver, revendedor: r.id })} className={tab(revendedor === r.id)}>
+                <FilterTab key={r.id} href={query({ ver, revendedor: r.id })} active={revendedor === r.id}>
                   {r.name}
-                </Link>
+                </FilterTab>
               ))}
             </span>
           )}

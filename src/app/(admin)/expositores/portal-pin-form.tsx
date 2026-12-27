@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { FormBanner } from "@/components/ui/form-banner";
 import { setResellerPinAction } from "./actions";
+import { useEditPanel } from "./edit-panel";
 
 /**
  * PIN que protege o administrativo do portal (ganhos, repasses, acertos). O
@@ -13,6 +14,7 @@ import { setResellerPinAction } from "./actions";
  * revendedor esquece; ele também pode trocar no próprio portal.
  */
 export function PortalPinForm({ resellerId, hasPin }: { resellerId: string; hasPin: boolean }) {
+  const panelSaved = useEditPanel();
   const [pin, setPin] = useState("");
   const [feedback, setFeedback] = useState<{ error?: string; success?: string }>({});
   const [isPending, startTransition] = useTransition();
@@ -22,7 +24,10 @@ export function PortalPinForm({ resellerId, hasPin }: { resellerId: string; hasP
     startTransition(async () => {
       const result = await setResellerPinAction(resellerId, pin);
       setFeedback(result);
-      if (result.success) setPin("");
+      if (result.success) {
+        setPin("");
+        panelSaved?.({ message: result.success });
+      }
     });
   }
 
@@ -30,7 +35,7 @@ export function PortalPinForm({ resellerId, hasPin }: { resellerId: string; hasP
     <div>
       <FormBanner message={feedback.error} variant="error" />
       <FormBanner message={feedback.success} variant="success" />
-      <p className="mb-3 text-sm text-text-muted">
+      <p className="mb-3 text-sm text-text-secondary">
         {hasPin
           ? "O revendedor já tem PIN. Digite um novo só se precisar trocar (ex.: ele esqueceu)."
           : "Sem PIN ainda — no primeiro acesso ao administrativo, o revendedor cria o dele com a senha do portal. Ou defina aqui."}

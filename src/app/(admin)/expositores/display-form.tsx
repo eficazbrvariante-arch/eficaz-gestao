@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { displaySchema, type DisplayInput } from "@/lib/validations/display";
 import { createDisplayAction, updateDisplayAction } from "./actions";
+import { useEditPanel } from "./edit-panel";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -25,6 +26,7 @@ export function DisplayForm({
   /** Mostra o custo do expositor (só perfis que veem custo). */
   showCost?: boolean;
 }) {
+  const panelSaved = useEditPanel();
   const [serverError, setServerError] = useState<string>();
   const [success, setSuccess] = useState<string>();
   const [isPending, startTransition] = useTransition();
@@ -46,7 +48,10 @@ export function DisplayForm({
         ? await updateDisplayAction(displayId, data)
         : await createDisplayAction(data);
       if (result?.error) setServerError(result.error);
-      if (result?.success) setSuccess(result.success);
+      if (result?.success) {
+        setSuccess(result.success);
+        panelSaved?.({ message: result.success });
+      }
     });
   };
 
@@ -89,7 +94,7 @@ export function DisplayForm({
         <div className="mb-4 sm:w-1/2">
           <Label htmlFor="acquisitionCost">Custo do expositor (opcional)</Label>
           <Input id="acquisitionCost" inputMode="decimal" placeholder="Ex.: 350,00" {...register("acquisitionCost")} />
-          <p className="mt-1 text-xs text-text-muted">Entra no capital investido e no retorno dos indicadores.</p>
+          <p className="mt-1 text-xs text-text-secondary">Entra no capital investido e no retorno dos indicadores.</p>
         </div>
       )}
 

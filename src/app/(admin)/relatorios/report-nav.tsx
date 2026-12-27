@@ -52,12 +52,20 @@ export const PERIOD_PICKER_DIRTY_EVENT = "period-picker:dirty";
 export function PeriodPicker({
   period,
   extraParams,
+  themed = false,
 }: {
   period: Period;
+  /** Usa as cores do tema escuro (telas já no visual novo). */
+  themed?: boolean;
   /** Outros parâmetros da URL (ex.: busca) a preservar ao aplicar o período. */
   extraParams?: Record<string, string | undefined>;
 }) {
   const pathname = usePathname();
+  const inputClass = clsx(
+    "rounded-md border px-3 py-1.5 text-sm",
+    themed ? "min-h-11 border-border bg-surface-elevated text-foreground [color-scheme:dark]" : "border-slate-300"
+  );
+  const labelClass = clsx("mb-1 block text-xs font-medium", themed ? "text-foreground" : "text-slate-900");
 
   function notifyDirty(form: HTMLFormElement | null) {
     if (!form) return;
@@ -72,7 +80,12 @@ export function PeriodPicker({
     .join("&");
 
   return (
-    <div className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <div
+      className={clsx(
+        "rounded-xl border p-4 shadow-sm",
+        themed ? "border-border bg-surface" : "mb-6 border-slate-200 bg-white"
+      )}
+    >
       <div className="flex flex-wrap items-end gap-4">
         <form className="flex flex-wrap items-end gap-3" onChange={(e) => notifyDirty(e.currentTarget)}>
           {Object.entries(extraParams ?? {})
@@ -81,7 +94,7 @@ export function PeriodPicker({
               <input key={key} type="hidden" name={key} value={value} />
             ))}
           <div>
-            <label htmlFor="de" className="mb-1 block text-xs font-medium text-slate-900">
+            <label htmlFor="de" className={labelClass}>
               De
             </label>
             <input
@@ -89,11 +102,11 @@ export function PeriodPicker({
               id="de"
               name="de"
               defaultValue={period.from}
-              className="rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+              className={inputClass}
             />
           </div>
           <div>
-            <label htmlFor="ate" className="mb-1 block text-xs font-medium text-slate-900">
+            <label htmlFor="ate" className={labelClass}>
               Até
             </label>
             <input
@@ -101,12 +114,17 @@ export function PeriodPicker({
               id="ate"
               name="ate"
               defaultValue={period.to}
-              className="rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+              className={inputClass}
             />
           </div>
           <button
             type="submit"
-            className="rounded-md bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+            className={clsx(
+              "rounded-md px-4 py-1.5 text-sm font-medium",
+              themed
+                ? "min-h-11 bg-brand text-brand-contrast hover:bg-brand-hover"
+                : "bg-slate-900 text-white hover:bg-slate-800"
+            )}
           >
             Aplicar
           </button>
@@ -121,9 +139,14 @@ export function PeriodPicker({
                 href={`${pathname}?de=${shortcut.from}&ate=${shortcut.to}${extraQuery ? `&${extraQuery}` : ""}`}
                 className={clsx(
                   "rounded-full px-3 py-1.5 text-xs",
-                  isActive
-                    ? "bg-slate-900 text-white"
-                    : "border border-slate-300 text-slate-800 hover:bg-slate-50"
+                  themed && "inline-flex min-h-11 items-center border px-4 font-semibold",
+                  themed
+                    ? isActive
+                      ? "border-brand bg-brand text-brand-contrast"
+                      : "border-border bg-surface-elevated text-foreground hover:bg-surface-hover"
+                    : isActive
+                      ? "bg-slate-900 text-white"
+                      : "border border-slate-300 text-slate-800 hover:bg-slate-50"
                 )}
               >
                 {shortcut.label}

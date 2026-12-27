@@ -41,7 +41,7 @@ export function RestockRequestList({
   showReseller?: boolean;
 }) {
   if (requests.length === 0) {
-    return <p className="text-sm text-text-muted">Nenhum pedido de reposição.</p>;
+    return <p className="text-sm text-text-secondary">Nenhum pedido de reposição.</p>;
   }
   return (
     <ul className="space-y-3">
@@ -68,7 +68,7 @@ function RestockRequestCard({ request: r, showReseller }: { request: RestockRequ
   }
 
   return (
-    <li className="rounded-lg border border-border p-3 text-sm">
+    <li className="rounded-xl border border-border bg-surface-elevated p-3 text-sm">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div>
           {showReseller && (
@@ -81,7 +81,7 @@ function RestockRequestCard({ request: r, showReseller }: { request: RestockRequ
               {r.display.code}
             </Link>
           )}
-          <span className="ml-2 text-xs text-text-muted">{formatDateTime(r.createdAt)}</span>
+          <span className="ml-2 text-xs text-text-secondary">{formatDateTime(r.createdAt)}</span>
         </div>
         <Badge variant={STATUS[r.status].variant}>{STATUS[r.status].label}</Badge>
       </div>
@@ -99,13 +99,13 @@ function RestockRequestCard({ request: r, showReseller }: { request: RestockRequ
                 <span className="ml-1 text-xs text-danger">(loja tem {i.stockQty})</span>
               )}
             </span>
-            <span className="text-text-muted">{formatBRL(i.quantity * i.unitPrice)}</span>
+            <span className="text-text-secondary">{formatBRL(i.quantity * i.unitPrice)}</span>
           </li>
         ))}
       </ul>
-      {r.notes && <p className="mb-2 text-xs italic text-text-muted">“{r.notes}”</p>}
+      {r.notes && <p className="mb-2 text-xs italic text-text-secondary">“{r.notes}”</p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-text-muted">Total no preço combinado: {formatBRL(total)}</span>
+        <span className="text-xs text-text-secondary">Total no preço combinado: {formatBRL(total)}</span>
         {r.status === "OPEN" || r.status === "PARTIAL" ? (
           <span className="flex gap-3">
             {r.display && (
@@ -135,7 +135,7 @@ function RestockRequestCard({ request: r, showReseller }: { request: RestockRequ
           </span>
         ) : (
           r.handledAt && (
-            <span className="text-xs text-text-muted">
+            <span className="text-xs text-text-secondary">
               {formatDateTime(r.handledAt)}
               {r.handledBy ? ` · ${r.handledBy}` : ""}
             </span>

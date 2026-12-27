@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { resellerSchema, type ResellerInput } from "@/lib/validations/display";
 import { createResellerAction, updateResellerAction } from "./actions";
+import { useEditPanel } from "./edit-panel";
 import { RESELLER_STATUS_LABELS } from "./labels";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,6 +22,7 @@ export function ResellerForm({
   resellerId?: string;
   defaultValues?: Partial<ResellerInput>;
 }) {
+  const panelSaved = useEditPanel();
   const [serverError, setServerError] = useState<string>();
   const [success, setSuccess] = useState<string>();
   const [isPending, startTransition] = useTransition();
@@ -45,7 +47,10 @@ export function ResellerForm({
         ? await updateResellerAction(resellerId, data)
         : await createResellerAction(data);
       if (result?.error) setServerError(result.error);
-      if (result?.success) setSuccess(result.success);
+      if (result?.success) {
+        setSuccess(result.success);
+        panelSaved?.({ message: result.success });
+      }
     });
   };
 
@@ -114,13 +119,13 @@ export function ResellerForm({
           <FieldError message={errors.addressState?.message} />
         </div>
       </div>
-      <p className="-mt-2 mb-4 text-xs text-text-muted">
+      <p className="-mt-2 mb-4 text-xs text-text-secondary">
         Só o endereço comercial do ponto é usado para colocá-lo no mapa da rede (OpenStreetMap).
       </p>
 
-      <p className="mb-4 max-w-xl text-xs text-text-muted">
+      <p className="mb-4 max-w-xl text-xs text-text-secondary">
         O ganho do revendedor é a diferença entre o preço de venda e o repasse à loja de cada produto — os dois
-        valores ficam na tabela de preços (padrão) e na tabela deste revendedor, mais abaixo.
+        valores ficam na tabela de preços (padrão) e na tabela deste revendedor.
       </p>
 
       <div className="mb-6">

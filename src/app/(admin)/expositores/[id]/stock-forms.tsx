@@ -154,7 +154,7 @@ export function SettlementForm({
   }
 
   if (items.length === 0 && pendingPdv.count === 0) {
-    return <p className="text-sm text-text-muted">O expositor está vazio — faça uma carga primeiro.</p>;
+    return <p className="text-sm text-text-secondary">O expositor está vazio — faça uma carga primeiro.</p>;
   }
 
   return (
@@ -165,7 +165,7 @@ export function SettlementForm({
       <div className="mb-4 rounded-lg border border-border p-3 text-sm">
         <p className="font-medium text-foreground">Vendas no PDV do portal desde o último acerto</p>
         {pendingPdv.count === 0 ? (
-          <p className="text-text-muted">Nenhuma.</p>
+          <p className="text-text-secondary">Nenhuma.</p>
         ) : (
           <p className="text-text-secondary">
             {pendingPdv.count} venda(s) · {pendingPdv.units} un. · {formatBRL(pendingPdv.total)} vendido · repasse{" "}
@@ -178,7 +178,7 @@ export function SettlementForm({
         <div className="mb-4 overflow-x-auto">
           <p className="mb-1 text-sm font-medium text-foreground">Conferência do expositor</p>
           <table className="w-full text-sm">
-            <thead className="border-b border-border text-left text-text-muted">
+            <thead className="border-b border-border text-left text-text-secondary">
               <tr>
                 <th className="py-2 pr-2 font-medium">Produto</th>
                 <th className="py-2 pr-2 text-right font-medium">Sistema</th>
@@ -192,7 +192,7 @@ export function SettlementForm({
                 <tr className={r.missing > 0 ? "" : "border-b border-border last:border-0"}>
                   <td className="py-2 pr-2 text-foreground">
                     {r.name}
-                    <span className="block text-xs text-text-muted">
+                    <span className="block text-xs text-text-secondary">
                       venda {formatBRL(r.unitPrice)} · repasse {formatBRL(r.transferPrice)}
                     </span>
                   </td>
@@ -209,7 +209,7 @@ export function SettlementForm({
                       aria-label={`Contagem de ${r.name}`}
                     />
                   </td>
-                  <td className={r.missing > 0 ? "py-2 text-right font-medium text-warning" : "py-2 text-right text-text-muted"}>
+                  <td className={r.missing > 0 ? "py-2 text-right font-medium text-warning" : "py-2 text-right text-text-secondary"}>
                     {r.missing}
                   </td>
                 </tr>
@@ -227,7 +227,7 @@ export function SettlementForm({
               ))}
             </tbody>
           </table>
-          <p className="mt-1 text-xs text-text-muted">
+          <p className="mt-1 text-xs text-text-secondary">
             O sistema já desconta as vendas do PDV. Se faltar produto, explique a falta (extravio, furto, dano ou
             devolução). O que ficar sem explicação entra como venda não registrada, cobrada pelo preço de venda.
           </p>
@@ -236,16 +236,16 @@ export function SettlementForm({
 
       <div className="mb-4 rounded-lg bg-surface-hover p-3 text-sm">
         <div className="flex justify-between">
-          <span className="text-text-muted">Vendido ({pendingPdv.units + unregistered.units} un.)</span>
+          <span className="text-text-secondary">Vendido ({pendingPdv.units + unregistered.units} un.)</span>
           <span className="text-foreground">{formatBRL(gross)}</span>
         </div>
         <div className="flex justify-between">
-          <span className="text-text-muted">Ganho do revendedor (vendas do PDV)</span>
+          <span className="text-text-secondary">Ganho do revendedor (vendas do PDV)</span>
           <span className="text-foreground">− {formatBRL(gain)}</span>
         </div>
         {lossesCharged > 0 && (
           <div className="flex justify-between">
-            <span className="text-text-muted">Perdas cobradas do revendedor (repasse)</span>
+            <span className="text-text-secondary">Perdas cobradas do revendedor (repasse)</span>
             <span className="text-foreground">+ {formatBRL(lossesCharged)}</span>
           </div>
         )}
@@ -267,7 +267,7 @@ export function SettlementForm({
             ))}
           </Select>
           {paymentMethod === "CASH" && (
-            <p className="mt-1 text-xs text-text-muted">Entra como suprimento no caixa aberto.</p>
+            <p className="mt-1 text-xs text-text-secondary">Entra como suprimento no caixa aberto.</p>
           )}
         </div>
         <div>
@@ -279,7 +279,7 @@ export function SettlementForm({
       <Button type="button" variant="brand" onClick={submit} disabled={isPending || hasInvalid || nothing}>
         {isPending ? "Registrando..." : "Registrar acerto"}
       </Button>
-      <p className="mt-2 text-xs text-text-muted">
+      <p className="mt-2 text-xs text-text-secondary">
         {nothing
           ? "Nada para acertar: nenhuma venda no PDV e a contagem bate com o sistema."
           : "Deixe em branco o que bate com o sistema. Para repor, registre o acerto e depois faça uma nova carga."}
@@ -451,7 +451,7 @@ export function EditItemPriceButton({
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex flex-wrap items-end justify-end gap-2">
-        <label className="text-left text-xs text-text-muted">
+        <label className="text-left text-xs text-text-secondary">
           Venda
           <Input
             inputMode="decimal"
@@ -463,7 +463,7 @@ export function EditItemPriceButton({
             aria-label={`Novo preço de venda de ${productName}`}
           />
         </label>
-        <label className="text-left text-xs text-text-muted">
+        <label className="text-left text-xs text-text-secondary">
           Repasse
           <Input
             inputMode="decimal"
@@ -478,7 +478,7 @@ export function EditItemPriceButton({
           type="button"
           onClick={save}
           disabled={isPending || invalid || unchanged}
-          className="pb-1.5 text-sm font-medium text-brand hover:underline disabled:text-text-muted disabled:no-underline"
+          className="pb-1.5 text-sm font-medium text-brand hover:underline disabled:text-text-secondary disabled:no-underline"
         >
           {isPending ? "..." : "Salvar"}
         </button>
@@ -494,7 +494,7 @@ export function EditItemPriceButton({
         <span className="text-xs text-success">Ganho do revendedor: {formatBRL(unitGain(typedPrice, typedTransfer))}</span>
       )}
       {resellerName && (
-        <label className="flex items-center gap-1 text-xs text-text-muted">
+        <label className="flex items-center gap-1 text-xs text-text-secondary">
           <input
             type="checkbox"
             checked={saveAsResellerPrice}
@@ -644,9 +644,9 @@ function OccurrenceEditor({
                 </label>
               )}
               {isLossType && qty > 0 && !row.ex.charge[type] && (
-                <p className="mt-0.5 text-text-muted">Eficaz BR absorve</p>
+                <p className="mt-0.5 text-text-secondary">Eficaz BR absorve</p>
               )}
-              {type === "RETURNED" && qty > 0 && <p className="mt-0.5 text-text-muted">Volta ao estoque da loja</p>}
+              {type === "RETURNED" && qty > 0 && <p className="mt-0.5 text-text-secondary">Volta ao estoque da loja</p>}
             </div>
           );
         })}

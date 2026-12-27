@@ -24,7 +24,7 @@ export function CashClosingList({
   showReseller?: boolean;
   emptyText?: string;
 }) {
-  if (closings.length === 0) return <p className="text-sm text-text-muted">{emptyText}</p>;
+  if (closings.length === 0) return <p className="text-sm text-text-secondary">{emptyText}</p>;
   return (
     <ul className="space-y-4">
       {closings.map((c) => (
@@ -59,7 +59,7 @@ function CashClosingCard({ closing: c, showReseller }: { closing: StoreClosing; 
 
   return (
     <li
-      className={`rounded-lg border p-4 text-sm ${c.reviewedAt ? "border-border" : "border-warning/50 bg-warning/5"}`}
+      className={`rounded-xl border p-4 text-sm ${c.reviewedAt ? "border-border bg-surface-elevated" : "border-amber-400/70 bg-warning/5"}`}
     >
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -84,8 +84,8 @@ function CashClosingCard({ closing: c, showReseller }: { closing: StoreClosing; 
 
       <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-4">
         {methods.map((m) => (
-          <div key={m.label} className="rounded-md border border-border p-2">
-            <p className="text-xs text-text-muted">{m.label}</p>
+          <div key={m.label} className="rounded-lg border border-border bg-surface p-2">
+            <p className="text-xs text-text-secondary">{m.label}</p>
             <p className="font-semibold text-foreground">{formatBRL(m.value)}</p>
           </div>
         ))}
@@ -108,7 +108,7 @@ function CashClosingCard({ closing: c, showReseller }: { closing: StoreClosing; 
       {open && (
         <div className="mb-3 overflow-x-auto rounded-md border border-border">
           <table className="w-full text-left text-sm">
-            <thead className="bg-surface-hover text-xs text-text-muted">
+            <thead className="bg-surface-hover text-xs text-text-secondary">
               <tr>
                 <th className="px-3 py-2">Venda</th>
                 <th className="px-3 py-2">Hora</th>
@@ -147,7 +147,7 @@ function CashClosingCard({ closing: c, showReseller }: { closing: StoreClosing; 
           {open ? "Esconder vendas" : `Ver as ${c.salesCount} vendas`}
         </button>
         {c.reviewedAt ? (
-          <span className="flex items-center gap-3 text-xs text-text-muted">
+          <span className="flex items-center gap-3 text-xs text-text-secondary">
             Conferido em {formatDateTime(c.reviewedAt)}
             {c.reviewedByName ? ` · ${c.reviewedByName}` : ""}
             <button

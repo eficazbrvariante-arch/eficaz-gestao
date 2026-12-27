@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { FormBanner } from "@/components/ui/form-banner";
 import { parseMoneyInput } from "@/modules/displays/transfer";
 import { updateResellerFinanceAction } from "./actions";
+import { useEditPanel } from "./edit-panel";
 
 /** Limite de crédito, prazo dos acertos e bloqueios de reposição (só Admin edita). */
 export function ResellerFinanceForm({
@@ -25,6 +26,7 @@ export function ResellerFinanceForm({
   canEdit: boolean;
 }) {
   const router = useRouter();
+  const panelSaved = useEditPanel();
   const [limit, setLimit] = useState(defaults.creditLimit !== null ? defaults.creditLimit.toFixed(2).replace(".", ",") : "");
   const [term, setTerm] = useState(String(defaults.paymentTermDays));
   const [overdue, setOverdue] = useState(defaults.blockRestockWhenOverdue);
@@ -47,7 +49,10 @@ export function ResellerFinanceForm({
         blockRestockWhenOverLimit: overLimit,
       });
       setFeedback(result);
-      if (result.success) router.refresh();
+      if (result.success) {
+        panelSaved?.({ message: result.success });
+        router.refresh();
+      }
     });
   }
 
@@ -88,16 +93,16 @@ export function ResellerFinanceForm({
         <input type="checkbox" checked={overLimit} onChange={(e) => setOverLimit(e.target.checked)} disabled={!canEdit} />
         Bloquear reposição quando passar do limite
       </label>
-      <p className="text-xs text-text-muted">
+      <p className="text-xs text-text-secondary">
         Com bloqueio, o portal recusa o pedido de reposição e a carga na loja só sai com a confirmação do Admin (fica
         na auditoria).
       </p>
       {canEdit ? (
-        <Button type="button" variant="secondary" fullWidth={false} onClick={save} disabled={isPending}>
+        <Button type="button" variant="brand" fullWidth={false} onClick={save} disabled={isPending}>
           {isPending ? "Salvando..." : "Salvar configuração financeira"}
         </Button>
       ) : (
-        <p className="text-xs text-text-muted">Só o Admin altera limite, prazo e bloqueios.</p>
+        <p className="text-xs text-text-secondary">Só o Admin altera limite, prazo e bloqueios.</p>
       )}
     </div>
   );
