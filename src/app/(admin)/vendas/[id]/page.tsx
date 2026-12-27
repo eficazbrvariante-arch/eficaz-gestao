@@ -2,9 +2,11 @@ import { notFound } from "next/navigation";
 import QRCode from "qrcode";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { formatBRL, formatDateTime, nameInitials } from "@/lib/format";
+import { formatBRL, formatDate, formatDateTime, formatISODate, nameInitials } from "@/lib/format";
 import { canCancelSale, canEditSale, canViewAllSales } from "@/lib/permissions";
 import { storeDisplayHost, storeOrigin } from "@/modules/catalog/tenant-resolver";
+import { warrantyEndISO } from "@/modules/sales/exchange-origin";
+import { getCustomerExchangeOrigins } from "@/modules/sales/exchange-origin-service";
 import { SaleActions } from "./sale-controls";
 
 const METHOD_LABELS: Record<string, string> = {
@@ -50,7 +52,7 @@ export default async function ComprovantePage({
     prisma.sale.findFirst({
       where: { id, tenantId: user.tenantId },
       include: {
-        items: { include: { defects: true } },
+        items: { include: { defects: { orderBy: { reportedAt: "asc" } } } },
         payments: true,
         customer: true,
         seller: { select: { name: true } },
@@ -69,6 +71,20 @@ export default async function ComprovantePage({
   ]);
 
   if (!sale) notFound();
+
+  // Troca por defeito: a garantia conta da primeira compra. Se a venda inteira
+  // repõe produtos de uma mesma compra, a nota impressa sai com a data dela; a
+  // data real da troca continua aparecendo na tela.
+  const exchangeOrigins = sale.customerId
+    ? await getCustomerExchangeOrigins(user.tenantId, sale.customerId)
+    : null;
+  const saleOrigins = sale.items.flatMap((item) => exchangeOrigins?.get(item.id) ?? []);
+  const exchangedUnits = saleOrigins.reduce((sum, o) => sum + o.quantity, 0);
+  const soldUnits = sale.items.reduce((sum, item) => sum + item.quantity, 0);
+  const originalSale =
+    exchangedUnits === soldUnits && new Set(saleOrigins.map((o) => o.sale.id)).size === 1
+      ? saleOrigins[0].sale
+      : null;
 
   const siteHost = storeDisplayHost(tenant);
   // Sem `width`: o SVG sai só com `viewBox`, então o tamanho final (tela e
@@ -180,8 +196,17 @@ export default async function ComprovantePage({
           </div>
           <div className="flex justify-between">
             <span>Data</span>
-            <span>{formatDateTime(sale.createdAt)}</span>
+            <span className={originalSale ? "print:hidden" : undefined}>{formatDateTime(sale.createdAt)}</span>
+            {originalSale && (
+              <span className="hidden print:inline">{formatDateTime(originalSale.createdAt)}</span>
+            )}
           </div>
+          {originalSale && (
+            <div className="flex justify-between print:hidden">
+              <span>Data que sai na nota impressa</span>
+              <span className="font-medium text-slate-900">{formatDateTime(originalSale.createdAt)}</span>
+            </div>
+          )}
           <div className="flex justify-between">
             <span>Vendedor</span>
             <span>{nameInitials(sale.seller.name)}</span>
@@ -208,6 +233,9 @@ export default async function ComprovantePage({
           <tbody>
             {sale.items.map((item) => {
               const defectQty = item.defects.reduce((sum, d) => sum + d.quantity, 0);
+              const origins = exchangeOrigins?.get(item.id) ?? [];
+              // Item trocado nesta nota: a garantia dele vem da primeira compra.
+              const firstPurchase = origins[0]?.sale.createdAt ?? sale.createdAt;
               return (
                 <tr key={item.id} className="border-t border-slate-100">
                   <td className="py-1.5 text-slate-900">
@@ -216,6 +244,25 @@ export default async function ComprovantePage({
                       <span className="ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
                         Trocado por defeito
                         {defectQty < item.quantity ? ` (${defectQty}/${item.quantity})` : ""}
+                      </span>
+                    )}
+                    {/* Só na tela: quando cada troca aconteceu. */}
+                    {item.defects.map((d) => (
+                      <span key={d.id} className="block text-[11px] text-slate-600 print:hidden">
+                        Este produto foi trocado em {formatDateTime(d.reportedAt)}
+                      </span>
+                    ))}
+                    {origins.map((o, index) => (
+                      <span key={index} className="block text-[11px] text-slate-600">
+                        Troca na garantia da venda #{o.sale.number}
+                        {o.quantity < item.quantity ? ` (${o.quantity}/${item.quantity})` : ""}
+                        <span className="print:hidden"> · feita em {formatDateTime(o.exchangedAt)}</span>
+                      </span>
+                    ))}
+                    {(defectQty > 0 || origins.length > 0) && (
+                      <span className="block text-[11px] text-slate-700">
+                        Garantia conta da primeira compra: {formatDate(firstPurchase)} até{" "}
+                        {formatISODate(warrantyEndISO(firstPurchase))}
                       </span>
                     )}
                   </td>

@@ -739,6 +739,10 @@ export function SaleActions({
             Troca só deste item — o restante da venda não é afetado. Gera crédito de loja no valor
             do item pro cliente; o produto sai do estoque vendável.
           </p>
+          <p className="mb-3 text-sm text-amber-900">
+            Para entregar o mesmo produto novo: faça a venda no PDV para este cliente, pagando com o
+            crédito de loja. A nota nova já sai com a data da primeira compra.
+          </p>
           <FormBanner message={defectError} variant="error" />
 
           <div className="mb-3">
