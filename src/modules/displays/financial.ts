@@ -87,3 +87,35 @@ export function restockBlockReason(
 export function dueDateFor(createdAt: Date, paymentTermDays: number) {
   return new Date(createdAt.getTime() + Math.max(0, paymentTermDays) * 24 * 60 * 60 * 1000);
 }
+
+/**
+ * Saldo de um expositor com a Eficaz BR, para o destaque da tela do expositor.
+ * Dinheiro e Pix ficam com o representante; débito e crédito passam na máquina
+ * da Eficaz BR, então o cartão das vendas sem acerto abate do que ele paga.
+ * `balance` negativo = a Eficaz BR é quem paga a diferença a ele.
+ */
+export function computeDisplayBalance(input: {
+  openTransfer: number;
+  /** Débito + crédito das vendas ainda sem acerto. */
+  card: number;
+  settlements: SettlementBalance[];
+  now?: Date;
+}) {
+  const position = computeFinancialPosition({
+    consigned: 0,
+    openTransfer: input.openTransfer,
+    settlements: input.settlements,
+    creditLimit: null,
+    now: input.now,
+  });
+  const card = round2(input.card);
+  return {
+    openTransfer: position.openTransfer,
+    pendingSettlements: position.pendingSettlements,
+    overdueAmount: position.overdueAmount,
+    card,
+    balance: round2(position.exposure - card),
+  };
+}
+
+export type DisplayBalance = ReturnType<typeof computeDisplayBalance>;

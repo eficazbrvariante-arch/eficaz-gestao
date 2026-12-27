@@ -5,6 +5,7 @@ import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
 import {
+  getDisplayBalance,
   getDisplaySalesPeriods,
   getPendingPdvSales,
   getRestockSuggestions,
@@ -36,6 +37,7 @@ import {
   SettlementForm,
 } from "./stock-forms";
 import { SalesPanel } from "./sales-panel";
+import { BalancePanel } from "./balance-panel";
 import { LoadForm, type LoadPrefill } from "./load-form";
 
 /** Acerto vencido (fora do render, para o componente continuar puro). */
@@ -61,7 +63,7 @@ export default async function ExpositorPage({
       reseller: true,
       items: {
         where: { quantity: { gt: 0 } },
-        include: { product: { select: { name: true } } },
+        include: { product: { select: { name: true, costPrice: true } } },
         orderBy: { product: { name: "asc" } },
       },
       settlements: {
@@ -127,6 +129,7 @@ export default async function ExpositorPage({
         })
       : Promise.resolve(null),
   ]);
+  const balance = await getDisplayBalance(user.tenantId, display.id, pendingPdv);
   const prefill: LoadPrefill | undefined = restockRequest
     ? {
         label: `Carga do pedido de reposição de ${formatDate(restockRequest.createdAt)}`,
@@ -164,6 +167,12 @@ export default async function ExpositorPage({
     });
   }
   const value = items.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0);
+  // Custo fica fora de `items`, que vai para o navegador pelo formulário de acerto.
+  const costByProduct = new Map(
+    showCost ? display.items.map((i) => [i.productId, Number(i.product.costPrice)]) : []
+  );
+  const costValue = items.reduce((acc, i) => acc + i.quantity * (costByProduct.get(i.productId) ?? 0), 0);
+  const missingCost = [...costByProduct.values()].filter((cost) => cost <= 0).length;
 
   // Mesmo link do card "Portal do Representante" na ficha do revendedor.
   const headerList = await headers();
@@ -212,6 +221,7 @@ export default async function ExpositorPage({
         <div className="space-y-6 xl:col-span-3">
           <Card id="vendas" className="scroll-mt-20">
             <CardTitle>Quanto vendeu e como pagaram</CardTitle>
+            <BalancePanel balance={balance} pendingSales={pendingPdv.count} />
             <SalesPanel periods={salesByDisplay.get(display.id) ?? summarizeSalesPeriods([])} />
           </Card>
 
@@ -219,6 +229,26 @@ export default async function ExpositorPage({
             <CardTitle>
               No expositor agora · {units} un. · {formatBRL(value)}
             </CardTitle>
+            {showCost && items.length > 0 && (
+              <dl className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="rounded-xl border border-border bg-surface-elevated p-3">
+                  <dt className="text-sm text-text-secondary">Valor de venda (o que o vendedor vê)</dt>
+                  <dd className="text-xl font-bold tabular-nums text-foreground">{formatBRL(value)}</dd>
+                </div>
+                <div className="rounded-xl border border-border bg-surface-elevated p-3">
+                  <dt className="text-sm text-text-secondary">Quanto você gastou (custo real)</dt>
+                  <dd className="text-xl font-bold tabular-nums text-foreground">{formatBRL(costValue)}</dd>
+                  {missingCost > 0 && (
+                    <dd className="mt-1 text-xs text-warning">
+                      Incompleto: {missingCost} {missingCost === 1 ? "produto" : "produtos"} sem custo.{" "}
+                      <Link href="/produtos?category=expositores&cost=missing" className="font-semibold underline">
+                        Preencher custos
+                      </Link>
+                    </dd>
+                  )}
+                </div>
+              </dl>
+            )}
             {items.length === 0 ? (
               <p className="text-sm text-text-muted">Nenhuma mercadoria no expositor.</p>
             ) : (
@@ -228,6 +258,8 @@ export default async function ExpositorPage({
                     <tr>
                       <th className="py-2 pr-2 font-medium">Produto</th>
                       <th className="py-2 pr-2 text-right font-medium">Qtd.</th>
+                      {showCost && <th className="py-2 pr-2 text-right font-medium">Custo un.</th>}
+                      {showCost && <th className="py-2 pr-2 text-right font-medium">Custo total</th>}
                       <th className="py-2 pr-2 text-right font-medium">Venda</th>
                       <th className="py-2 pr-2 text-right font-medium">Repasse</th>
                       <th className="py-2 pr-2 text-right font-medium">Ganho rev.</th>
@@ -240,6 +272,21 @@ export default async function ExpositorPage({
                       <tr key={i.productId} className="border-b border-border last:border-0">
                         <td className="py-2 pr-2 text-foreground">{i.name}</td>
                         <td className="py-2 pr-2 text-right text-text-secondary">{i.quantity}</td>
+                        {showCost &&
+                          ((costByProduct.get(i.productId) ?? 0) > 0 ? (
+                            <>
+                              <td className="py-2 pr-2 text-right text-text-secondary">
+                                {formatBRL(costByProduct.get(i.productId) ?? 0)}
+                              </td>
+                              <td className="py-2 pr-2 text-right font-medium text-foreground">
+                                {formatBRL(i.quantity * (costByProduct.get(i.productId) ?? 0))}
+                              </td>
+                            </>
+                          ) : (
+                            <td colSpan={2} className="py-2 pr-2 text-right text-xs text-warning">
+                              sem custo
+                            </td>
+                          ))}
                         <td className="py-2 pr-2 text-right text-text-secondary">{formatBRL(i.unitPrice)}</td>
                         <td className="py-2 pr-2 text-right text-text-secondary">
                           {i.transferMissing ? (

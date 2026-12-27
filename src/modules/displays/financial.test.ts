@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeFinancialPosition, dueDateFor, restockBlockReason, settlementOutstanding } from "./financial";
+import { computeDisplayBalance, computeFinancialPosition, dueDateFor, restockBlockReason, settlementOutstanding } from "./financial";
 
 const now = new Date("2026-12-07T15:00:00Z");
 const day = 24 * 60 * 60 * 1000;
@@ -73,5 +73,30 @@ describe("restockBlockReason", () => {
 describe("dueDateFor", () => {
   it("data do acerto + prazo", () => {
     expect(dueDateFor(now, 7).getTime()).toBe(now.getTime() + 7 * day);
+  });
+});
+
+describe("computeDisplayBalance", () => {
+  it("desconta o cartão que passou na máquina da Eficaz BR", () => {
+    expect(computeDisplayBalance({ openTransfer: 350, card: 200, settlements: [] }).balance).toBe(150);
+  });
+
+  it("fica negativo quando o cartão passa da parte da Eficaz BR", () => {
+    expect(computeDisplayBalance({ openTransfer: 350, card: 400, settlements: [] }).balance).toBe(-50);
+  });
+
+  it("soma o que falta dos acertos e separa o vencido", () => {
+    const now = new Date("2026-12-26T12:00:00Z");
+    const result = computeDisplayBalance({
+      openTransfer: 100,
+      card: 30.1,
+      now,
+      settlements: [
+        { netAmount: 80, paidAmount: 20, dueDate: new Date("2026-12-20T12:00:00Z"), paidAt: null },
+        { netAmount: 40, paidAmount: 0, dueDate: new Date("2026-12-30T12:00:00Z"), paidAt: null },
+        { netAmount: 90, paidAmount: 90, dueDate: null, paidAt: now },
+      ],
+    });
+    expect(result).toMatchObject({ pendingSettlements: 100, overdueAmount: 60, balance: 169.9 });
   });
 });

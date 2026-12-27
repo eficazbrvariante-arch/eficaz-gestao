@@ -75,6 +75,7 @@ export default async function ExpositoresPage() {
 
   // O ranking usa os Indicadores, que são só do Administrador.
   const isAdmin = user.role === "ADMIN";
+  const showCost = canViewProductCost(user.role);
   const month = monthRange(currentMonthStartISO());
 
   const [{ displays, totals, resellerCounts }, openRequests, financialAlerts, newClosings, indicators, salesByDisplay] =
@@ -108,7 +109,7 @@ export default async function ExpositoresPage() {
     {
       label: "Mercadoria nos expositores",
       value: formatBRL(totals.retailValue),
-      hint: canViewProductCost(user.role)
+      hint: showCost
         ? `${totals.units} un. · custo ${formatBRL(totals.costValue)}`
         : `${totals.units} un.`,
       tone: "green",
@@ -422,6 +423,19 @@ export default async function ExpositoresPage() {
                       <dt className="text-xs text-text-secondary">Unidades</dt>
                       <dd className="font-bold tabular-nums text-foreground">{d.units}</dd>
                     </div>
+                    {showCost && (
+                      <div className="col-span-2 rounded-lg bg-surface-elevated px-3 py-2">
+                        <dt className="text-xs text-text-secondary">Quanto você gastou (custo real)</dt>
+                        <dd className="font-bold tabular-nums text-foreground">
+                          {formatBRL(d.costValue)}
+                          {d.missingCost > 0 && (
+                            <span className="block text-xs font-medium text-warning">
+                              Incompleto: {plural(d.missingCost, "produto", "produtos")} sem custo
+                            </span>
+                          )}
+                        </dd>
+                      </div>
+                    )}
                   </dl>
 
                   <Link

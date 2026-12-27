@@ -10,7 +10,7 @@ import {
   type DisplaySettlementInput,
 } from "@/lib/validations/display";
 import { resolveTransferPrice, round2, summarizeLines } from "./transfer";
-import { computeFinancialPosition, dueDateFor, restockBlockReason, settlementOutstanding } from "./financial";
+import { computeDisplayBalance, computeFinancialPosition, dueDateFor, restockBlockReason, settlementOutstanding } from "./financial";
 import { RESTOCK_WINDOW_DAYS, restockStatusFor, suggestRestock } from "./restock";
 import { computeIndicators } from "./indicators";
 import { pinColor } from "./network-map";
@@ -770,7 +770,35 @@ export async function getPendingPdvSales(tenantId: string, displayId: string) {
       }))
     )
   );
-  return { count: sales.length, ...summary };
+  // Débito e crédito passam na máquina da Eficaz BR: esse dinheiro já está com a loja.
+  const card = round2(
+    sales
+      .filter((s) => s.paymentMethod === "DEBIT" || s.paymentMethod === "CREDIT")
+      .reduce((acc, s) => acc + Number(s.total), 0)
+  );
+  return { count: sales.length, card, ...summary };
+}
+
+/** Saldo do expositor com a Eficaz BR agora (ver `computeDisplayBalance`). */
+export async function getDisplayBalance(
+  tenantId: string,
+  displayId: string,
+  pending: { transfer: number; card: number }
+) {
+  const settlements = await prisma.displaySettlement.findMany({
+    where: { tenantId, displayId, paidAt: null },
+    select: { netAmount: true, paidAmount: true, dueDate: true, paidAt: true },
+  });
+  return computeDisplayBalance({
+    openTransfer: pending.transfer,
+    card: pending.card,
+    settlements: settlements.map((s) => ({
+      netAmount: Number(s.netAmount),
+      paidAmount: Number(s.paidAmount),
+      dueDate: s.dueDate,
+      paidAt: s.paidAt,
+    })),
+  });
 }
 
 /** Recebe um acerto que ficou "a receber". */
@@ -915,6 +943,8 @@ export async function getDisplaysOverview(tenantId: string) {
       units,
       retailValue: round2(retailValue),
       costValue: round2(costValue),
+      /** Produtos deste expositor ainda sem custo: o custo acima está incompleto. */
+      missingCost: d.items.filter((i) => i.quantity > 0 && Number(i.product.costPrice) <= 0).length,
       lastSettlementAt: d.settlements[0]?.createdAt ?? null,
       daysSinceSettlement: d.settlements[0]
         ? Math.floor((now - d.settlements[0].createdAt.getTime()) / 86_400_000)
