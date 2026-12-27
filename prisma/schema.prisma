@@ -631,6 +631,9 @@ model Product {
   /// `commissionEnabled` e `commissionType = FIXED`. Multiplicado pela
   /// quantidade do item na venda — não depende do preço/desconto praticado.
   commissionFixedAmount Decimal?       @db.Decimal(10, 2)
+  /// Colocado à mão na lista "Produtos dos Expositores" da tela Produtos. O que
+  /// tem unidade em algum expositor entra na lista sozinho, sem este campo.
+  inDisplayList         Boolean        @default(false)
   /// Quando o Colaborador de Estoque confirmou esse produto no ciclo de
   /// contagem atual. Nulo = ainda pendente (aparece na fila dele). Zerado
   /// em massa quando um novo ciclo de contagem é iniciado.

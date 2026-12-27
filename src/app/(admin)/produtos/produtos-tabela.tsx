@@ -34,6 +34,7 @@ import type { ProductListItem, ProductSort, SortDir } from "@/modules/products/p
 import {
   bulkDeleteProductsAction,
   bulkSetCommissionEnabledAction,
+  bulkSetDisplayListAction,
   bulkUpdateProductsAction,
   deleteProductAction,
   duplicateProductAction,
@@ -307,6 +308,8 @@ export function ProdutosTabela({
   const searchParams = useSearchParams();
   const showToast = useToast();
   const [isPending, startTransition] = useTransition();
+  /** Já vendo "Produtos dos Expositores": ali o botão tira da lista em vez de colocar. */
+  const viewingDisplayList = searchParams.get("category") === "expositores";
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [deleteTarget, setDeleteTarget] = useState<ProductListItem | null>(null);
@@ -679,6 +682,19 @@ export function ProdutosTabela({
             </Button>
             <Button variant="secondary" fullWidth={false} disabled={isPending} onClick={() => setBulkField("brand")}>
               Alterar marca
+            </Button>
+            <Button
+              variant="secondary"
+              fullWidth={false}
+              disabled={isPending}
+              onClick={() =>
+                runAction(
+                  () => bulkSetDisplayListAction([...selected], !viewingDisplayList),
+                  "Lista atualizada."
+                )
+              }
+            >
+              {viewingDisplayList ? "Tirar dos Produtos dos Expositores" : "Colocar em Produtos dos Expositores"}
             </Button>
             {canEditCommission && (
               <>

@@ -684,6 +684,39 @@ export async function bulkUpdateProductsAction(
 }
 
 /**
+ * Coloca ou tira produtos da lista "Produtos dos Expositores" (filtro da tela
+ * Produtos). Não mexe em estoque, categoria nem na mercadoria do expositor: o
+ * que tem unidade em algum expositor continua aparecendo na lista.
+ */
+export async function bulkSetDisplayListAction(ids: string[], inDisplayList: boolean) {
+  const auth = await requireProductManager();
+  if ("error" in auth) return { error: auth.error };
+  const { user } = auth;
+  if (ids.length === 0) return { error: "Nenhum produto selecionado." };
+
+  const where = { id: { in: ids }, tenantId: user.tenantId };
+  const { count } = await prisma.product.updateMany({ where, data: { inDisplayList } });
+  revalidatePath("/produtos");
+  if (inDisplayList) {
+    return { success: `${count} produto(s) em Produtos dos Expositores.` };
+  }
+
+  const stillOnDisplay = await prisma.product.count({
+    where: {
+      ...where,
+      displayItems: { some: { quantity: { gt: 0 }, display: { status: { not: "RETIRED" } } } },
+    },
+  });
+  const removed = count - stillOnDisplay;
+  return {
+    success:
+      stillOnDisplay === 0
+        ? `${removed} produto(s) fora da lista.`
+        : `${removed} produto(s) fora da lista. ${stillOnDisplay} continua(m): ainda tem unidade em expositor.`,
+  };
+}
+
+/**
  * Liga/desliga a comissão de venda em massa — separado de `bulkUpdateProductsAction`
  * porque é uma permissão mais restrita (só ADMIN decide quem ganha comissão,
  * não qualquer um que edita produto — ver `canEditCommission`).

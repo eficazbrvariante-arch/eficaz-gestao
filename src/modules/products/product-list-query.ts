@@ -9,7 +9,8 @@ export type CostFilter = "all" | "missing";
 
 /**
  * Opção do filtro de categoria que não é uma categoria de verdade: mostra o
- * que está hoje nos expositores, sem tirar o produto da categoria dele.
+ * que está hoje em algum expositor e o que foi colocado na lista à mão
+ * (`Product.inDisplayList`), sem tirar o produto da categoria dele.
  */
 export const DISPLAY_PRODUCTS_FILTER = "expositores";
 
@@ -138,7 +139,15 @@ export async function getProductList(
     ];
   }
   if (categoryId === DISPLAY_PRODUCTS_FILTER) {
-    where.displayItems = { some: { quantity: { gt: 0 }, display: { status: { not: "RETIRED" } } } };
+    // Em `AND` porque a busca por texto já usa o `OR` do filtro.
+    where.AND = [
+      {
+        OR: [
+          { inDisplayList: true },
+          { displayItems: { some: { quantity: { gt: 0 }, display: { status: { not: "RETIRED" } } } } },
+        ],
+      },
+    ];
   } else if (categoryId) {
     where.categoryId = categoryId;
   }
