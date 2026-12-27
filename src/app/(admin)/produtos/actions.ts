@@ -432,6 +432,34 @@ export async function createProductAction(input: ProductInput) {
   redirect("/produtos");
 }
 
+/**
+ * Valor de custo direto na listagem de Produtos, sem abrir o cadastro. Mesma
+ * trava do cadastro: só quem pode ver o custo altera (`getProductCostAccess`).
+ */
+export async function quickSetCostAction(input: { productId: string; costPrice: number }) {
+  const auth = await requireProductManager();
+  if ("error" in auth) return { error: auth.error };
+  const { user } = auth;
+  if (!(await getProductCostAccess(user)).canView) {
+    return { error: "Você não tem permissão para alterar o custo." };
+  }
+
+  const costPrice = Math.round(Number(input.costPrice) * 100) / 100;
+  if (!Number.isFinite(costPrice) || costPrice < 0 || costPrice > 99_999_999) {
+    return { error: "Informe um valor de custo válido." };
+  }
+
+  const updated = await prisma.product.updateMany({
+    where: { id: input.productId, tenantId: user.tenantId },
+    data: { costPrice },
+  });
+  if (updated.count === 0) return { error: "Produto não encontrado." };
+
+  revalidatePath("/produtos");
+  revalidatePath("/expositores");
+  return { success: "Custo salvo." };
+}
+
 export async function updateProductAction(id: string, input: ProductInput) {
   const auth = await requireProductManager();
   if ("error" in auth) return { error: auth.error };

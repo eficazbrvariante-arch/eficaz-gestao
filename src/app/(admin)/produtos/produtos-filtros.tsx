@@ -7,13 +7,18 @@ import { Select } from "@/components/ui/select";
 import { BarcodeScannerField } from "@/components/ui/barcode-scanner-field";
 
 const SEARCH_DEBOUNCE_MS = 400;
+/** Mesmo valor de `DISPLAY_PRODUCTS_FILTER` (o módulo da consulta só roda no servidor). */
+const DISPLAY_PRODUCTS_FILTER = "expositores";
 
 export function ProdutosFiltros({
   categories,
   brands,
+  showCost,
 }: {
   categories: { id: string; name: string }[];
   brands: { id: string; name: string }[];
+  /** Só quem pode ver custo filtra por produtos sem custo. */
+  showCost: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -69,13 +74,19 @@ export function ProdutosFiltros({
   const brand = searchParams.get("brand") ?? "";
   const status = searchParams.get("status") ?? "all";
   const stock = searchParams.get("stock") ?? "all";
+  const cost = searchParams.get("cost") ?? "all";
   const hasActiveFilters = Boolean(
-    searchParams.get("q") || category || brand || status !== "all" || stock !== "all"
+    searchParams.get("q") ||
+      category ||
+      brand ||
+      status !== "all" ||
+      stock !== "all" ||
+      (showCost && cost !== "all")
   );
 
   return (
     <div className="mb-4 flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:flex-wrap sm:items-center">
-      <div className="flex min-w-0 flex-1 gap-2 sm:max-w-md">
+      <div className="flex min-w-0 flex-1 gap-2 sm:max-w-md sm:min-w-80">
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
@@ -105,9 +116,10 @@ export function ProdutosFiltros({
         value={category}
         onChange={(event) => updateParams({ category: event.target.value || null })}
         aria-label="Filtrar por categoria"
-        className="sm:w-40"
+        className="sm:w-60"
       >
         <option value="">Todas categorias</option>
+        <option value={DISPLAY_PRODUCTS_FILTER}>Produtos dos Expositores</option>
         {categories.map((item) => (
           <option key={item.id} value={item.id}>
             {item.name}
@@ -155,6 +167,20 @@ export function ProdutosFiltros({
         <option value="low">Estoque baixo</option>
         <option value="out">Sem estoque</option>
       </Select>
+
+      {showCost && (
+        <Select
+          value={cost}
+          onChange={(event) =>
+            updateParams({ cost: event.target.value === "all" ? null : event.target.value })
+          }
+          aria-label="Filtrar por custo"
+          className="sm:w-40"
+        >
+          <option value="all">Com e sem custo</option>
+          <option value="missing">Só sem custo</option>
+        </Select>
+      )}
 
       {hasActiveFilters && (
         <button

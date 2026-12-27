@@ -5,6 +5,13 @@ export type ProductSort = "name" | "price" | "stock" | "updatedAt";
 export type SortDir = "asc" | "desc";
 export type StatusFilter = "all" | "active" | "inactive";
 export type StockFilter = "all" | "instock" | "low" | "out";
+export type CostFilter = "all" | "missing";
+
+/**
+ * Opção do filtro de categoria que não é uma categoria de verdade: mostra o
+ * que está hoje nos expositores, sem tirar o produto da categoria dele.
+ */
+export const DISPLAY_PRODUCTS_FILTER = "expositores";
 
 export type ProductListParams = {
   tenantId: string;
@@ -13,6 +20,9 @@ export type ProductListParams = {
   brandId?: string;
   status: StatusFilter;
   stock: StockFilter;
+  cost: CostFilter;
+  /** Só para quem pode ver custo (`canViewProductCost`): sem isso, nem o valor nem o filtro valem. */
+  includeCost: boolean;
   sort: ProductSort;
   dir: SortDir;
   page: number;
@@ -49,16 +59,17 @@ export type ProductListItem = Omit<
   promoPrice: number | null;
   catalogPrice: number;
   avgRating: number | null;
+  /** Nulo para quem não pode ver custo; 0 = ainda sem custo cadastrado. */
+  costPrice: number | null;
 };
 
-function toProductListItem(product: RawProductListItem): ProductListItem {
-  // O custo fica de fora de propósito: a lista não mostra custo e ela vai
-  // pro navegador de qualquer um que gerencia produtos (inclusive Gerente,
-  // que não pode ver custo — ver `canViewProductCost`).
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { costPrice, ...rest } = product;
+function toProductListItem(product: RawProductListItem, includeCost: boolean): ProductListItem {
   return {
-    ...rest,
+    ...product,
+    // A lista vai pro navegador de qualquer um que gerencia produtos
+    // (inclusive Gerente, que não pode ver custo — ver `canViewProductCost`):
+    // sem permissão, o valor nunca sai do servidor.
+    costPrice: includeCost ? Number(product.costPrice) : null,
     salePrice: Number(product.salePrice),
     promoPrice: product.promoPrice !== null ? Number(product.promoPrice) : null,
     catalogPrice: Number(product.catalogPrice),
@@ -113,7 +124,7 @@ async function lowStockProductIds(tenantId: string): Promise<string[]> {
 export async function getProductList(
   params: ProductListParams
 ): Promise<{ items: ProductListItem[]; total: number }> {
-  const { tenantId, q, categoryId, brandId, status, stock, sort, dir, page, pageSize } = params;
+  const { tenantId, q, categoryId, brandId, status, stock, cost, includeCost, sort, dir, page, pageSize } = params;
 
   const where: Prisma.ProductWhereInput = { tenantId };
 
@@ -126,7 +137,12 @@ export async function getProductList(
       { brand: { name: { contains: q, mode: "insensitive" } } },
     ];
   }
-  if (categoryId) where.categoryId = categoryId;
+  if (categoryId === DISPLAY_PRODUCTS_FILTER) {
+    where.displayItems = { some: { quantity: { gt: 0 }, display: { status: { not: "RETIRED" } } } };
+  } else if (categoryId) {
+    where.categoryId = categoryId;
+  }
+  if (includeCost && cost === "missing") where.costPrice = { lte: 0 };
   if (brandId) where.brandId = brandId;
   if (status === "active") where.active = true;
   if (status === "inactive") where.active = false;
@@ -161,5 +177,5 @@ export async function getProductList(
     prisma.product.count({ where }),
   ]);
 
-  return { items: items.map(toProductListItem), total };
+  return { items: items.map((item) => toProductListItem(item, includeCost)), total };
 }

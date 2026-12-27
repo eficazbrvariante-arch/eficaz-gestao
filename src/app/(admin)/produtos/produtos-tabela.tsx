@@ -38,6 +38,7 @@ import {
   deleteProductAction,
   duplicateProductAction,
   quickAdjustStockAction,
+  quickSetCostAction,
   toggleProductActiveAction,
 } from "./actions";
 import { ProductLabelDialog, type LabelTarget } from "./product-label-dialog";
@@ -166,6 +167,87 @@ function StockQuickEdit({
   );
 }
 
+/** "12,50", "1.234,50" ou "12.50" → número; vazio ou inválido → null. */
+function parseCost(text: string) {
+  const clean = text.trim();
+  if (clean === "") return null;
+  const value = Number(clean.includes(",") ? clean.replace(/\./g, "").replace(",", ".") : clean);
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/**
+ * Valor de custo direto na listagem. Enter salva e já pula para o próximo
+ * produto da lista, para preencher vários em sequência só pelo teclado.
+ */
+function CostQuickEdit({
+  product,
+  runAction,
+}: {
+  product: ProductListItem;
+  runAction: (action: () => Promise<ActionResult>, fallbackSuccess: string, onDone?: () => void) => void;
+}) {
+  const saved = product.costPrice ?? 0;
+  const [text, setText] = useState(saved > 0 ? saved.toFixed(2).replace(".", ",") : "");
+  const value = parseCost(text);
+  const changed = value !== null && value !== saved;
+
+  function save() {
+    if (value === null || !changed) return;
+    runAction(() => quickSetCostAction({ productId: product.id, costPrice: value }), "Custo salvo.");
+  }
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    save();
+    // Computador e celular têm cada um a sua lista na página: só conta a que está visível.
+    const inputs = [...document.querySelectorAll<HTMLInputElement>("input[data-cost-input]")].filter(
+      (input) => input.offsetParent !== null
+    );
+    const next = inputs[inputs.indexOf(event.currentTarget) + 1];
+    next?.focus();
+    next?.select();
+  }
+
+  return (
+    <div>
+      <div className="flex items-center gap-1">
+        <span className="text-xs text-slate-600">R$</span>
+        <input
+          data-cost-input
+          type="text"
+          inputMode="decimal"
+          placeholder="0,00"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={handleKeyDown}
+          title="Valor de custo: digite e aperte Enter"
+          aria-label={`Valor de custo de ${product.name}`}
+          className={clsx(
+            "h-9 w-20 rounded border px-2 text-right text-sm text-gray-800 focus:border-brand focus:ring-1 focus:ring-brand focus:outline-none",
+            saved > 0 ? "border-slate-300" : "border-amber-500 bg-amber-50"
+          )}
+        />
+        <button
+          type="button"
+          disabled={!changed}
+          onClick={save}
+          title="Salvar custo"
+          aria-label={`Salvar custo de ${product.name}`}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-slate-300 text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+        >
+          <Check className="h-4 w-4" />
+        </button>
+      </div>
+      {saved <= 0 && (
+        <div className="mt-1">
+          <Badge variant="warning">Sem custo</Badge>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SortHeader({
   field,
   label,
@@ -203,6 +285,7 @@ export function ProdutosTabela({
   storeSubdomain,
   categories,
   brands,
+  showCost,
   canManageCommission,
   canEditCommission,
 }: {
@@ -212,6 +295,8 @@ export function ProdutosTabela({
   storeSubdomain: string | null;
   categories: { id: string; name: string }[];
   brands: { id: string; name: string }[];
+  /** Valor de custo na lista — só para quem pode ver custo (`canViewProductCost`). */
+  showCost: boolean;
   /** Comissão é configuração sensível — só quem gerencia Colaboradores vê o badge/produto comissionado. */
   canManageCommission: boolean;
   /** Só ADMIN vê os botões de ligar/desligar comissão em massa — Gerente só visualiza. */
@@ -334,7 +419,8 @@ export function ProdutosTabela({
         searchParams.get("category") ||
         searchParams.get("brand") ||
         (searchParams.get("status") && searchParams.get("status") !== "all") ||
-        (searchParams.get("stock") && searchParams.get("stock") !== "all")
+        (searchParams.get("stock") && searchParams.get("stock") !== "all") ||
+        searchParams.get("cost") === "missing"
     );
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-10 text-center shadow-sm">
@@ -367,6 +453,7 @@ export function ProdutosTabela({
               <th className="px-2 py-3">
                 <SortHeader field="price" label="Preço" sort={sort} dir={dir} onSort={handleSort} />
               </th>
+              {showCost && <th className="px-2 py-3 font-medium">Custo</th>}
               <th className="px-2 py-3">
                 <SortHeader field="stock" label="Estoque" sort={sort} dir={dir} onSort={handleSort} />
               </th>
@@ -404,6 +491,11 @@ export function ProdutosTabela({
                       <div className="text-xs text-emerald-600">Promo: {formatBRL(product.promoPrice)}</div>
                     )}
                   </td>
+                  {showCost && (
+                    <td className="px-2 py-3">
+                      <CostQuickEdit product={product} runAction={runAction} />
+                    </td>
+                  )}
                   <td className="px-2 py-3">
                     <div className="text-gray-800">{product.stockQty}</div>
                     <StockBadge product={product} />
@@ -510,6 +602,12 @@ export function ProdutosTabela({
                     <StockBadge product={product} />
                   </div>
                   <StockQuickEdit product={product} isPending={isPending} runAction={runAction} />
+                  {showCost && (
+                    <div className="mt-2">
+                      <div className="mb-1 text-sm text-slate-600">Valor de custo</div>
+                      <CostQuickEdit product={product} runAction={runAction} />
+                    </div>
+                  )}
                 </div>
                 <DropdownMenu trigger={<MoreHorizontal className="h-4 w-4" />}>
                   <Link href={`/produtos/${product.id}`} className={dropdownItemClassName()}>

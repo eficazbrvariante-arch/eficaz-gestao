@@ -1,6 +1,6 @@
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { canEditCommission, canManageEmployeeLedger } from "@/lib/permissions";
+import { canEditCommission, canManageEmployeeLedger, canViewProductCost } from "@/lib/permissions";
 import { ProdutosTabs } from "./produtos-tabs";
 import { ProdutosHeader } from "./produtos-header";
 import { ProdutosResumoCards } from "./produtos-resumo-cards";
@@ -10,6 +10,7 @@ import { Pagination } from "@/components/ui/pagination";
 import {
   getProductList,
   getProductSummary,
+  type CostFilter,
   type ProductSort,
   type SortDir,
   type StatusFilter,
@@ -19,6 +20,7 @@ import {
 const SORT_VALUES: ProductSort[] = ["name", "price", "stock", "updatedAt"];
 const STATUS_VALUES: StatusFilter[] = ["all", "active", "inactive"];
 const STOCK_VALUES: StockFilter[] = ["all", "instock", "low", "out"];
+const COST_VALUES: CostFilter[] = ["all", "missing"];
 const PAGE_SIZE_VALUES = [20, 50, 100];
 
 function pick<T extends string>(value: string | undefined, allowed: T[], fallback: T): T {
@@ -34,6 +36,7 @@ export default async function ProdutosPage({
     brand?: string;
     status?: string;
     stock?: string;
+    cost?: string;
     sort?: string;
     dir?: string;
     page?: string;
@@ -48,6 +51,8 @@ export default async function ProdutosPage({
   const brandId = params.brand || undefined;
   const status = pick(params.status, STATUS_VALUES, "all");
   const stock = pick(params.stock, STOCK_VALUES, "all");
+  const cost = pick(params.cost, COST_VALUES, "all");
+  const showCost = canViewProductCost(user.role);
   const sort = pick(params.sort, SORT_VALUES, "name");
   const dir = pick(params.dir, ["asc", "desc"] as SortDir[], "asc");
   const page = Math.max(1, Number(params.page) || 1);
@@ -75,6 +80,8 @@ export default async function ProdutosPage({
       brandId,
       status,
       stock,
+      cost,
+      includeCost: showCost,
       sort,
       dir,
       page,
@@ -87,7 +94,7 @@ export default async function ProdutosPage({
       <ProdutosHeader />
       <ProdutosTabs />
       <ProdutosResumoCards summary={summary} status={status} stock={stock} />
-      <ProdutosFiltros categories={categories} brands={brands} />
+      <ProdutosFiltros categories={categories} brands={brands} showCost={showCost} />
       <ProdutosTabela
         items={items}
         sort={sort}
@@ -95,6 +102,7 @@ export default async function ProdutosPage({
         storeSubdomain={tenant.subdomain}
         categories={categories}
         brands={brands}
+        showCost={showCost}
         canManageCommission={canManageEmployeeLedger(user.role)}
         canEditCommission={canEditCommission(user.role)}
       />
