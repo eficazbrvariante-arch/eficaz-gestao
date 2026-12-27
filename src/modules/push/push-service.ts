@@ -83,11 +83,12 @@ export async function notifyNewOrder(tenantId: string, orderId: string) {
 
 export async function notifyNewPdvNotice(
   tenantId: string,
-  notice: { id: string; authorName: string; message: string }
+  notice: { id: string; authorName: string; message: string },
+  origin: "STORE" | "DISPLAY" = "STORE"
 ) {
   if (!vapidDetails()) return;
   try {
-    await notifyAdmins(tenantId, pdvNoticePushMessage(notice));
+    await notifyAdmins(tenantId, pdvNoticePushMessage(notice, origin));
   } catch (error) {
     console.error("[push] falha ao notificar aviso do PDV", error);
   }

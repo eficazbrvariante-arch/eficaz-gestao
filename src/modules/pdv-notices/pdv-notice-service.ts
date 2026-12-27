@@ -6,11 +6,15 @@ import type { PdvNoticeInput, PdvNoticeReplyInput } from "@/lib/validations/pdv-
 const PDV_LIST_LIMIT = 5;
 /** Resposta a um aviso mais antigo que esses 5 ainda aparece no PDV por este tempo. */
 const RECENT_REPLY_MS = 48 * 60 * 60 * 1000;
+/** No PDV do expositor a lista é o histórico da conversa dele. */
+const RESELLER_LIST_LIMIT = 30;
 const UNREAD_LIMIT = 30;
 const READ_LIMIT = 20;
 
 export type PdvNoticeView = {
   id: string;
+  /** De qual PDV veio. No do expositor, `authorName` é o nome do representante. */
+  origin: "STORE" | "DISPLAY";
   message: string;
   authorName: string;
   /** Só quando o login aberto era de outra pessoa. */
@@ -29,6 +33,7 @@ export type PdvNoticesOverview = {
 
 type NoticeRow = {
   id: string;
+  resellerId: string | null;
   message: string;
   authorId: string;
   authorName: string;
@@ -43,6 +48,7 @@ type NoticeRow = {
 
 const toView = (row: NoticeRow): PdvNoticeView => ({
   id: row.id,
+  origin: row.resellerId === null ? "STORE" : "DISPLAY",
   message: row.message,
   authorName: row.authorName,
   sentByName: row.sentById === row.authorId ? null : row.sentByName,
@@ -54,15 +60,16 @@ const toView = (row: NoticeRow): PdvNoticeView => ({
       : null,
 });
 
+/** Avisos do PDV da loja. As mensagens dos expositores nunca aparecem aqui. */
 export async function listRecentPdvNotices(tenantId: string, now = new Date()): Promise<PdvNoticeView[]> {
   const [latest, replied] = await Promise.all([
     prisma.pdvNotice.findMany({
-      where: { tenantId },
+      where: { tenantId, resellerId: null },
       orderBy: { createdAt: "desc" },
       take: PDV_LIST_LIMIT,
     }),
     prisma.pdvNotice.findMany({
-      where: { tenantId, repliedAt: { gte: new Date(now.getTime() - RECENT_REPLY_MS) } },
+      where: { tenantId, resellerId: null, repliedAt: { gte: new Date(now.getTime() - RECENT_REPLY_MS) } },
       orderBy: { repliedAt: "desc" },
       take: PDV_LIST_LIMIT,
     }),
@@ -98,6 +105,36 @@ export async function createPdvNotice(
   return { ok: true, notice };
 }
 
+/** Conversa de um único PDV de expositor. */
+export async function listResellerPdvNotices(tenantId: string, resellerId: string): Promise<PdvNoticeView[]> {
+  const rows = await prisma.pdvNotice.findMany({
+    where: { tenantId, resellerId },
+    orderBy: { createdAt: "desc" },
+    take: RESELLER_LIST_LIMIT,
+  });
+  return rows.map(toView);
+}
+
+/** `reseller` vem sempre da sessão do portal, nunca do que o navegador mandou. */
+export async function createResellerPdvNotice(
+  reseller: { tenantId: string; resellerId: string; name: string },
+  message: string
+) {
+  return prisma.pdvNotice.create({
+    data: {
+      tenantId: reseller.tenantId,
+      resellerId: reseller.resellerId,
+      message,
+      authorId: reseller.resellerId,
+      authorName: reseller.name,
+      sentById: reseller.resellerId,
+      sentByName: reseller.name,
+    },
+    select: { id: true, authorName: true, message: true },
+  });
+}
+
+/** Todos os PDVs juntos (loja e expositores), só para o Administrador. */
 export async function getPdvNoticesOverview(tenantId: string, now = new Date()): Promise<PdvNoticesOverview> {
   const [unreadCount, unread, read] = await Promise.all([
     prisma.pdvNotice.count({ where: { tenantId, readAt: null } }),

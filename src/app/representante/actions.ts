@@ -1,6 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
+import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -40,6 +41,13 @@ import {
   editResellerSale,
   type ResellerReceipt,
 } from "@/modules/reseller-portal/pdv-service";
+import { resellerNoticeSchema } from "@/lib/validations/pdv-notice";
+import {
+  createResellerPdvNotice,
+  listResellerPdvNotices,
+  type PdvNoticeView,
+} from "@/modules/pdv-notices/pdv-notice-service";
+import { notifyNewPdvNotice } from "@/modules/push/push-service";
 import { recordAudit } from "@/modules/audit/audit-service";
 import { formatBRL } from "@/lib/format";
 import { prisma } from "@/lib/prisma";
@@ -73,6 +81,22 @@ export async function resellerLoginAction(input: { username: string; password: s
 export async function resellerLogoutAction() {
   await endResellerSession();
   redirect("/representante/entrar");
+}
+
+// ---------------------------------------------------------------- Mensagens para a loja
+
+/** Sem `revalidatePath`: recarregar o PDV aqui atrapalharia uma venda em andamento. */
+export async function sendResellerNoticeAction(input: {
+  message: string;
+}): Promise<{ error: string } | { notices: PdvNoticeView[] }> {
+  const session = await getResellerSession();
+  if (!session) return EXPIRED;
+  const parsed = resellerNoticeSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+
+  const notice = await createResellerPdvNotice(session, parsed.data.message);
+  after(() => notifyNewPdvNotice(session.tenantId, notice, "DISPLAY"));
+  return { notices: await listResellerPdvNotices(session.tenantId, session.resellerId) };
 }
 
 // ---------------------------------------------------------------- PDV (atendimento)

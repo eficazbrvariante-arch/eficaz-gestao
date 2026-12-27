@@ -3464,6 +3464,9 @@ model ResellerCashClosing {
 model PdvNotice {
   id            String    @id @default(cuid())
   tenantId      String
+  /// PDV do expositor que mandou. Nulo = PDV da loja. Sem FK de propósito: se o
+  /// representante for apagado, a mensagem não pode virar aviso da loja.
+  resellerId    String?
   message       String
   /// Quem a pessoa disse ser na lista do PDV (sem senha)...
   authorId      String
@@ -3483,5 +3486,6 @@ model PdvNotice {
 
   @@index([tenantId, createdAt])
   @@index([tenantId, readAt, createdAt])
+  @@index([tenantId, resellerId, createdAt])
   @@map("pdv_notices")
 }

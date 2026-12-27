@@ -18,12 +18,6 @@ export async function refreshOnlineOrdersAction(): Promise<OnlineOrdersOverview 
   return getOnlineOrdersOverview(user.tenantId);
 }
 
-export async function refreshPdvNoticesAction(): Promise<PdvNoticesOverview | null> {
-  const user = await requireUser();
-  if (!canReviewPdvNotices(user.role)) return null;
-  return getPdvNoticesOverview(user.tenantId);
-}
-
 export async function markPdvNoticeReadAction(noticeId: string): Promise<PdvNoticesOverview | null> {
   const user = await requireUser();
   if (!canReviewPdvNotices(user.role) || typeof noticeId !== "string") return null;

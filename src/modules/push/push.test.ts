@@ -28,6 +28,15 @@ describe("mensagens", () => {
     expect(message).toMatchObject({ url: "/pedidos?status=NEW", tag: "pedido-p1" });
   });
 
+  it("mensagem de expositor se identifica no título", () => {
+    const notice = { id: "a1", authorName: "Banca do Zé", message: "Acabou o cabo" };
+    expect(pdvNoticePushMessage(notice).title).toBe("Aviso do PDV");
+    expect(pdvNoticePushMessage(notice, "DISPLAY")).toMatchObject({
+      title: "Mensagem de expositor",
+      body: "Banca do Zé: Acabou o cabo",
+    });
+  });
+
   it("aviso leva o nome, em uma linha, e corta texto longo", () => {
     expect(pdvNoticePushMessage({ id: "a1", authorName: "Maria", message: "Acabou\na bobina" }).body).toBe(
       "Maria: Acabou a bobina"

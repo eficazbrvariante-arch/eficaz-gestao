@@ -26,10 +26,13 @@ export function orderPushMessage(order: {
   };
 }
 
-export function pdvNoticePushMessage(notice: { id: string; authorName: string; message: string }): PushMessage {
+export function pdvNoticePushMessage(
+  notice: { id: string; authorName: string; message: string },
+  origin: "STORE" | "DISPLAY" = "STORE"
+): PushMessage {
   const text = `${notice.authorName}: ${notice.message.replace(/\s+/g, " ")}`;
   return {
-    title: "Aviso do PDV",
+    title: origin === "DISPLAY" ? "Mensagem de expositor" : "Aviso do PDV",
     body: text.length > BODY_MAX_LENGTH ? `${text.slice(0, BODY_MAX_LENGTH - 1).trimEnd()}…` : text,
     url: "/dashboard",
     tag: `aviso-${notice.id}`,

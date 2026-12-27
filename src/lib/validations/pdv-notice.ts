@@ -10,6 +10,14 @@ export const pdvNoticeSchema = z.object({
     .min(3, "Escreva o aviso.")
     .max(PDV_NOTICE_MAX_LENGTH, `O aviso pode ter até ${PDV_NOTICE_MAX_LENGTH} letras.`),
 });
+/** Mensagem do PDV do expositor: quem manda é o próprio login do portal. */
+export const resellerNoticeSchema = z.object({
+  message: z
+    .string()
+    .trim()
+    .min(3, "Escreva a mensagem.")
+    .max(PDV_NOTICE_MAX_LENGTH, `A mensagem pode ter até ${PDV_NOTICE_MAX_LENGTH} letras.`),
+});
 export const pdvNoticeReplySchema = z.object({
   noticeId: z.string().min(1, "Aviso não encontrado."),
   reply: z

@@ -1,0 +1,77 @@
+/**
+ * Mensagens dos PDVs: cada expositor só vê a própria conversa, o PDV da loja não
+ * vê a dos expositores e o Administrador vê todas. Banco `dev-local`, fixture própria.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { prisma } from "@/lib/prisma";
+import {
+  createPdvNotice,
+  createResellerPdvNotice,
+  getPdvNoticesOverview,
+  listRecentPdvNotices,
+  listResellerPdvNotices,
+  replyToPdvNotice,
+} from "./pdv-notice-service";
+
+const SUBDOMAIN = "qa-pdv-notices-test";
+let tenantId: string;
+let a: { tenantId: string; resellerId: string; name: string };
+let b: typeof a;
+
+const texts = (rows: { message: string }[]) => rows.map((row) => row.message);
+
+beforeAll(async () => {
+  await prisma.tenant.deleteMany({ where: { subdomain: SUBDOMAIN } });
+  tenantId = (
+    await prisma.tenant.create({ data: { name: "QA Avisos", subdomain: SUBDOMAIN, email: `admin@${SUBDOMAIN}.qa.test` } })
+  ).id;
+  const user = await prisma.user.create({
+    data: { tenantId, name: "Vendedor QA", email: `v@${SUBDOMAIN}.qa.test`, passwordHash: "qa", role: "SELLER" },
+  });
+  const make = async (name: string) => ({
+    tenantId,
+    resellerId: (await prisma.reseller.create({ data: { tenantId, name, status: "ACTIVE" } })).id,
+    name,
+  });
+  a = await make("Ponto A");
+  b = await make("Ponto B");
+  await createPdvNotice(tenantId, { id: user.id, name: user.name }, { authorId: user.id, message: "da loja" });
+  await createResellerPdvNotice(a, "do ponto A");
+  await createResellerPdvNotice(b, "do ponto B");
+}, 60_000);
+
+afterAll(async () => {
+  await prisma.tenant.deleteMany({ where: { subdomain: SUBDOMAIN } });
+});
+
+describe("mensagens dos PDVs", () => {
+  it("cada PDV só vê a própria conversa", async () => {
+    expect(texts(await listResellerPdvNotices(tenantId, a.resellerId))).toEqual(["do ponto A"]);
+    expect(texts(await listResellerPdvNotices(tenantId, b.resellerId))).toEqual(["do ponto B"]);
+    expect(texts(await listRecentPdvNotices(tenantId))).toEqual(["da loja"]);
+  });
+
+  it("o Administrador vê todas, com a origem", async () => {
+    const { unread, unreadCount } = await getPdvNoticesOverview(tenantId);
+    expect(unreadCount).toBe(3);
+    expect(unread.map((n) => [n.message, n.origin, n.authorName])).toEqual(
+      expect.arrayContaining([
+        ["da loja", "STORE", "Vendedor QA"],
+        ["do ponto A", "DISPLAY", "Ponto A"],
+        ["do ponto B", "DISPLAY", "Ponto B"],
+      ])
+    );
+  });
+
+  it("a resposta chega só a quem perguntou e sai de falta responder", async () => {
+    const [notice] = await listResellerPdvNotices(tenantId, a.resellerId);
+    expect(await replyToPdvNotice(tenantId, "Admin", { noticeId: notice.id, reply: "resposta A" })).toEqual({ ok: true });
+
+    expect((await listResellerPdvNotices(tenantId, a.resellerId))[0].reply?.text).toBe("resposta A");
+    expect((await listResellerPdvNotices(tenantId, b.resellerId))[0].reply).toBeNull();
+    expect((await listRecentPdvNotices(tenantId)).some((n) => n.reply)).toBe(false);
+    const overview = await getPdvNoticesOverview(tenantId);
+    expect(texts(overview.unread)).not.toContain("do ponto A");
+    expect(texts(overview.read)).toEqual(["do ponto A"]);
+  });
+});

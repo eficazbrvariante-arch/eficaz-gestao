@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Viewport } from "next";
 import { requireTenant } from "@/lib/session";
-import { canApplyDiscount, canDiscountFreely, canManageFiado, canRecordCashMovement, canSell, canSetInitialPriceAtPdv } from "@/lib/permissions";
+import { canApplyDiscount, canDiscountFreely, canManageFiado, canRecordCashMovement, canReviewPdvNotices, canSell, canSetInitialPriceAtPdv } from "@/lib/permissions";
 import { getOpenCashRegister } from "@/modules/cash/cash-service";
 import { getBirthdayAlerts } from "@/modules/customers/birthday-service";
 import { countPendingConvenioMembers } from "@/modules/convenios/convenio-member-review-service";
@@ -13,7 +13,8 @@ import { listActiveEmployeesAction } from "../ponto/actions";
 import { PdvScreen } from "./pdv-screen";
 import { PdvScreenAdmin } from "./pdv-screen-admin";
 import { PdvNoticesPanel } from "./notices-panel";
-import { listRecentPdvNotices } from "@/modules/pdv-notices/pdv-notice-service";
+import { PdvNoticesCard } from "../dashboard/pdv-notices-card";
+import { getPdvNoticesOverview, listRecentPdvNotices } from "@/modules/pdv-notices/pdv-notice-service";
 
 // Trava o zoom só nesta rota: o PDV é operado por toque rápido e um pinch
 // acidental durante uma venda não pode distorcer o layout dos botões.
@@ -35,13 +36,19 @@ export default async function PdvPage() {
     );
   }
 
-  const [register, ledgerEmployees, recentNotices] = await Promise.all([
+  const [register, ledgerEmployees, recentNotices, allNotices] = await Promise.all([
     getOpenCashRegister(user.tenantId),
     listActiveEmployeesAction(),
     listRecentPdvNotices(user.tenantId),
+    canReviewPdvNotices(user.role) ? getPdvNoticesOverview(user.tenantId) : null,
   ]);
   // Também com o caixa fechado: dá para avisar antes de abrir ou depois de fechar.
-  const noticesPanel = <PdvNoticesPanel employees={ledgerEmployees} initialNotices={recentNotices} />;
+  const noticesPanel = (
+    <>
+      {allNotices && <PdvNoticesCard initial={allNotices} className="mt-6 print:hidden" />}
+      <PdvNoticesPanel employees={ledgerEmployees} initialNotices={recentNotices} />
+    </>
+  );
   const isAdmin = user.role === "ADMIN";
   const ScreenForRole = isAdmin ? PdvScreenAdmin : PdvScreen;
 
