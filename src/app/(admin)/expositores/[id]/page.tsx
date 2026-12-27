@@ -38,8 +38,8 @@ import { CopyField } from "@/components/ui/copy-field";
 import { NoDisplayPermission } from "../no-permission";
 import { DisplayForm } from "../display-form";
 import { CostToggle, CostValue, CostVisibilityProvider } from "../cost-visibility";
-import { EditPanel } from "../edit-panel";
-import { BackLink, CollapsibleList, SectionHeader, SummaryList } from "../section-ui";
+import { InlineEdit } from "../edit-panel";
+import { BackLink, CollapsibleList, SummaryList } from "../section-ui";
 import { SectionTitle, StatTile } from "../../dashboard/dashboard-ui";
 import {
   DISPLAY_STATUS_BADGE,
@@ -317,58 +317,72 @@ export default async function ExpositorPage({
 
           <div className="min-w-0 space-y-4 xl:col-span-2">
             <Card>
-              <SectionHeader
-                icon={Store}
-                title="Dados do expositor"
-                action={
-                  !retired && (
-                    <EditPanel title={`Dados do expositor ${display.code}`}>
-                      <DisplayForm
-                        displayId={display.id}
-                        resellers={resellers}
-                        defaultValues={{
-                          code: display.code,
-                          name: display.name ?? "",
-                          resellerId: display.resellerId ?? "",
-                          location: display.location ?? "",
-                          notes: display.notes ?? "",
-                          acquisitionCost:
-                            showCost && display.acquisitionCost !== null
-                              ? Number(display.acquisitionCost).toFixed(2).replace(".", ",")
-                              : "",
-                        }}
-                        showCost={showCost}
-                      />
-                    </EditPanel>
-                  )
-                }
-              />
-              <SummaryList
-                items={[
-                  { label: "Código", value: display.code },
-                  { label: "Apelido", value: display.name },
-                  {
-                    label: "Instalado em",
-                    value: reseller ? (
-                      <Link href={`/expositores/revendedores/${reseller.id}`} className="underline">
-                        {reseller.name}
-                      </Link>
-                    ) : (
-                      "Ainda na loja"
-                    ),
-                  },
-                  { label: "Posição no ponto", value: display.location },
-                  ...(showCost
-                    ? [
-                        {
-                          label: "Custo do expositor",
-                          value: display.acquisitionCost !== null ? <CostValue>{formatBRL(Number(display.acquisitionCost))}</CostValue> : null,
-                        },
-                      ]
-                    : []),
-                  { label: "Observações", value: display.notes, full: true },
-                ]}
-              />
+              {retired ? (
+                <>
+                  <SectionTitle icon={Store}>Dados do expositor</SectionTitle>
+                  <SummaryList
+                    items={[
+                      { label: "Código", value: display.code },
+                      { label: "Apelido", value: display.name },
+                      {
+                        label: "Instalado em",
+                        value: reseller ? (
+                          <Link href={`/expositores/revendedores/${reseller.id}`} className="underline">
+                            {reseller.name}
+                          </Link>
+                        ) : (
+                          "Ainda na loja"
+                        ),
+                      },
+                      { label: "Posição no ponto", value: display.location },
+                      ...(showCost
+                        ? [
+                            {
+                              label: "Custo do expositor",
+                              value: display.acquisitionCost !== null ? <CostValue>{formatBRL(Number(display.acquisitionCost))}</CostValue> : null,
+                            },
+                          ]
+                        : []),
+                      { label: "Observações", value: display.notes, full: true },
+                    ]}
+                  />
+                </>
+              ) : (
+                <InlineEdit
+                  heading={<SectionTitle icon={Store}>Dados do expositor</SectionTitle>}
+                  name={`expositor ${display.code}`}
+                  summary={
+                    <>
+                      {display.name ? `${display.name} · ` : ""}
+                      {reseller ? (
+                        <Link href={`/expositores/revendedores/${reseller.id}`} className="underline">
+                          {reseller.name}
+                        </Link>
+                      ) : (
+                        "Ainda na loja"
+                      )}
+                      {display.location ? ` · ${display.location}` : ""}
+                    </>
+                  }
+                >
+                  <DisplayForm
+                    displayId={display.id}
+                    resellers={resellers}
+                    defaultValues={{
+                      code: display.code,
+                      name: display.name ?? "",
+                      resellerId: display.resellerId ?? "",
+                      location: display.location ?? "",
+                      notes: display.notes ?? "",
+                      acquisitionCost:
+                        showCost && display.acquisitionCost !== null
+                          ? Number(display.acquisitionCost).toFixed(2).replace(".", ",")
+                          : "",
+                    }}
+                    showCost={showCost}
+                  />
+                </InlineEdit>
+              )}
             </Card>
 
             <Card>

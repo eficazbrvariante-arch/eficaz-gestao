@@ -146,3 +146,81 @@ export function EditPanel({
     </>
   );
 }
+
+/**
+ * Versão que economiza espaço: o quadro mostra só o título e uma linha de
+ * resumo, e o formulário abre embaixo, no próprio quadro, ao clicar em editar.
+ */
+export function InlineEdit({
+  heading,
+  name,
+  summary,
+  children,
+}: {
+  heading: ReactNode;
+  /** Do que são os dados, para o leitor de tela. */
+  name: string;
+  summary: ReactNode;
+  children: ReactNode;
+}) {
+  const showToast = useToast();
+  const regionId = useId();
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const dirtyRef = useRef(false);
+  const [open, setOpen] = useState(false);
+
+  function close() {
+    dirtyRef.current = false;
+    setOpen(false);
+    buttonRef.current?.focus();
+  }
+
+  function toggle() {
+    if (!open) {
+      setOpen(true);
+      return;
+    }
+    if (dirtyRef.current && !window.confirm("Fechar sem salvar? O que você digitou será perdido.")) return;
+    close();
+  }
+
+  function onSaved({ message, keepOpen = false }: SavedOptions = {}) {
+    dirtyRef.current = false;
+    if (keepOpen) return;
+    close();
+    if (message) showToast(message);
+  }
+
+  const Icon = open ? X : Pencil;
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 [&_h2]:mb-0">
+        {heading}
+        <button
+          ref={buttonRef}
+          type="button"
+          onClick={toggle}
+          aria-expanded={open}
+          aria-controls={open ? regionId : undefined}
+          aria-label={`${open ? "Fechar" : "Editar dados"}: ${name}`}
+          className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-border bg-surface-elevated px-4 text-sm font-semibold text-foreground hover:border-border-active hover:bg-surface-hover"
+        >
+          <Icon aria-hidden="true" className="h-4 w-4" />
+          {open ? "Fechar" : "Editar dados"}
+        </button>
+      </div>
+      <p className="mt-2 break-words text-sm text-text-secondary">{summary}</p>
+      {open && (
+        <div
+          id={regionId}
+          className="mt-4 border-t border-border pt-4"
+          onChange={() => {
+            dirtyRef.current = true;
+          }}
+        >
+          <PanelContext.Provider value={onSaved}>{children}</PanelContext.Provider>
+        </div>
+      )}
+    </>
+  );
+}
