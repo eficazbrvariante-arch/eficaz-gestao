@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { FormBanner } from "@/components/ui/form-banner";
 import { BarcodeScannerField } from "@/components/ui/barcode-scanner-field";
+import { CostValue } from "../cost-visibility";
 import { loadDisplayAction } from "../actions";
 import { gainMargin, parseMoneyInput, unitGain } from "@/modules/displays/transfer";
 
@@ -470,7 +471,7 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
                     <p className="truncate text-sm font-medium text-foreground">{p.name}</p>
                     <p className="text-xs text-text-secondary">
                       {p.stockQty} na loja
-                      {showCost && p.costPrice !== null && <> · custo {formatBRL(p.costPrice)}</>}
+                      {showCost && p.costPrice !== null && <> · custo <CostValue>{formatBRL(p.costPrice)}</CostValue></>}
                       {" · "}padrão {p.defaultPrice !== null ? formatBRL(p.defaultPrice) : "—"} /{" "}
                       {p.defaultTransfer !== null ? formatBRL(p.defaultTransfer) : "—"}
                       {resellerName && (p.resellerPrice !== null || p.resellerTransfer !== null) && (
@@ -535,7 +536,7 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
                   )}
                   {margin !== null && (
                     <span className={margin < 0 ? "text-danger" : "text-text-secondary"}>
-                      Margem sobre o custo: {margin.toLocaleString("pt-BR")}%
+                      Margem sobre o custo: <CostValue>{margin.toLocaleString("pt-BR")}%</CostValue>
                     </span>
                   )}
                 </div>

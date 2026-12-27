@@ -23,7 +23,7 @@ export function StatTile({
   children,
 }: {
   label: string;
-  value: string;
+  value: ReactNode;
   tone: StatTone;
   icon: LucideIcon;
   children?: ReactNode;
