@@ -224,3 +224,27 @@ export async function replyToPdvNotice(
     ? { ok: true }
     : { ok: false, error: "Este aviso já foi respondido ou não existe mais. Atualize a página para conferir." };
 }
+
+const REPLY_GONE = { ok: false, error: "Esta resposta mudou ou foi excluída. Atualize a página para conferir." } as const;
+
+/**
+ * Corrige (`text`) ou exclui (`null`) a resposta do Administrador. Excluir deixa
+ * a mensagem como vista e sem resposta. Devolve o texto antigo para a auditoria.
+ */
+export async function changePdvNoticeReply(
+  tenantId: string,
+  noticeId: string,
+  text: string | null
+): Promise<{ ok: true; previous: string; authorName: string } | { ok: false; error: string }> {
+  const current = await prisma.pdvNotice.findFirst({
+    where: { id: noticeId, tenantId, reply: { not: null } },
+    select: { reply: true, authorName: true },
+  });
+  if (!current?.reply) return REPLY_GONE;
+  // Condicional no texto lido: duas telas abertas não atropelam uma à outra.
+  const saved = await prisma.pdvNotice.updateMany({
+    where: { id: noticeId, tenantId, reply: current.reply },
+    data: text === null ? { reply: null, repliedAt: null, repliedByName: null } : { reply: text },
+  });
+  return saved.count === 1 ? { ok: true, previous: current.reply, authorName: current.authorName } : REPLY_GONE;
+}

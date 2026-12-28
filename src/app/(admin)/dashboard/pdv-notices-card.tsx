@@ -2,18 +2,37 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { CameraOff, Check, CircleCheck, ClipboardList, Clock, LayoutGrid, Reply, Store, Wrench, X } from "lucide-react";
+import {
+  CameraOff,
+  Check,
+  CircleCheck,
+  ClipboardList,
+  Clock,
+  LayoutGrid,
+  MessagesSquare,
+  Pencil,
+  Reply,
+  Store,
+  Trash2,
+  Wrench,
+  X,
+} from "lucide-react";
 import { clsx } from "@/lib/clsx";
 import { PdvNoticeReply } from "@/components/admin/pdv-notice-reply";
 import { Button } from "@/components/ui/button";
-import { Card, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PDV_NOTICE_MAX_LENGTH } from "@/lib/validations/pdv-notice";
 import type { PdvNoticesOverview, PdvNoticeView } from "@/modules/pdv-notices/pdv-notice-service";
 import type { RepairNoticeKind, RepairNoticeView } from "@/modules/repairs/repair-notices";
-import { markPdvNoticeReadAction, replyPdvNoticeAction } from "./actions";
+import {
+  deletePdvNoticeReplyAction,
+  editPdvNoticeReplyAction,
+  markPdvNoticeReadAction,
+  replyPdvNoticeAction,
+} from "./actions";
 import { SectionTitle } from "./dashboard-ui";
 import { useAutoRefresh } from "./use-auto-refresh";
 
@@ -32,16 +51,42 @@ const TAG = "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text
 /** O mesmo amarelo do botão "Expositores" no menu fixo. */
 const DISPLAY_YELLOW = "bg-[#ffdf00] text-[#0a0f0d]";
 
-/** De qual expositor veio (na loja, o painel já diz) e se ainda falta responder. */
+/** Filtros no topo, como as etiquetas do WhatsApp. Cada um acende na cor do menu. */
+type Filter = "ALL" | "STORE" | "REPAIR" | "DISPLAY";
+const FILTERS: { value: Filter; label: string; icon: typeof Store; on: string; empty: string }[] = [
+  { value: "ALL", label: "Todas", icon: MessagesSquare, on: "border-transparent bg-brand text-[#0a0f0d]", empty: "Nenhuma mensagem ainda." },
+  { value: "STORE", label: "PDV Eficaz", icon: Store, on: "border-transparent bg-brand text-[#0a0f0d]", empty: "Nenhuma mensagem do PDV ainda." },
+  {
+    value: "REPAIR",
+    label: "Assistência Técnica",
+    icon: Wrench,
+    on: "border-[#5b84d6] bg-[#002776] text-white",
+    empty: "Nenhuma ordem de serviço ainda.",
+  },
+  {
+    value: "DISPLAY",
+    label: "Expositores",
+    icon: LayoutGrid,
+    on: clsx("border-transparent", DISPLAY_YELLOW),
+    empty: "Nenhuma mensagem dos expositores ainda.",
+  },
+];
+
+/** De onde veio e se ainda falta responder. */
 function NoticeTags({ notice }: { notice: PdvNoticeView }) {
   const pending = !notice.reply && !notice.read;
   const StateIcon = pending ? Clock : Check;
   return (
     <p className="mb-1.5 flex flex-wrap gap-1.5">
-      {notice.origin === "DISPLAY" && (
+      {notice.origin === "DISPLAY" ? (
         <span className={clsx(TAG, "min-w-0 border-transparent", DISPLAY_YELLOW)}>
           <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 break-words">Expositor: {notice.authorName}</span>
+        </span>
+      ) : (
+        <span className={clsx(TAG, "border-border bg-surface text-foreground")}>
+          <Store aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+          PDV Eficaz
         </span>
       )}
       <span className={clsx(TAG, "border-border bg-surface", pending ? "text-warning" : "text-success")}>
@@ -144,28 +189,30 @@ function ServiceNotice({ service }: { service: RepairNoticeView }) {
 }
 
 /**
- * Mensagens dos PDVs em dois painéis: em cima as da loja, embaixo as dos
- * expositores, com a tarja amarela do menu. As OS da assistência entram junto
- * com as da loja. Aparece no Dashboard e no PDV do
- * Administrador. Atualiza sozinho, como o de pedidos.
+ * Mensagens da loja, dos expositores e as OS da assistência num quadro só, com
+ * os filtros no topo. Aparece no Dashboard e no PDV do Administrador. Atualiza
+ * sozinho, como o de pedidos.
  */
 export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOverview; className?: string }) {
   const { data, offline, setData } = useAutoRefresh(initial, loadOverview);
-  const [feedback, setFeedback] = useState<{ origin: PdvNoticeView["origin"]; ok: boolean; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [photoOf, setPhotoOf] = useState<PdvNoticeView | null>(null);
+  const [filter, setFilter] = useState<Filter>("ALL");
+  const [deleting, setDeleting] = useState<PdvNoticeView | null>(null);
+  // Aviso com o campo de texto aberto: para responder ou para editar a resposta.
   const [replyingId, setReplyingId] = useState<string | null>(null);
   // Fica aqui, e não no campo, para a atualização automática não apagar o que está sendo escrito.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [isPending, startTransition] = useTransition();
 
-  const markRead = ({ id, origin }: PdvNoticeView) =>
+  const markRead = ({ id }: PdvNoticeView) =>
     startTransition(async () => {
       setFeedback(null);
       try {
         const next = await markPdvNoticeReadAction(id);
         if (next) setData(next);
       } catch {
-        setFeedback({ origin, ok: false, text: "Não foi possível marcar como visto. Tente de novo." });
+        setFeedback({ ok: false, text: "Não foi possível marcar como visto. Tente de novo." });
       }
     });
 
@@ -173,46 +220,79 @@ export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOver
     startTransition(async () => {
       setFeedback(null);
       try {
-        const result = await replyPdvNoticeAction({ noticeId: notice.id, reply: drafts[notice.id] ?? "" });
+        const save = notice.reply ? editPdvNoticeReplyAction : replyPdvNoticeAction;
+        const result = await save({ noticeId: notice.id, reply: drafts[notice.id] ?? "" });
         if ("error" in result) {
-          setFeedback({ origin: notice.origin, ok: false, text: result.error });
+          setFeedback({ ok: false, text: result.error });
           return;
         }
         setData(result.overview);
         setReplyingId(null);
         setDrafts((current) => ({ ...current, [notice.id]: "" }));
-        setFeedback({ origin: notice.origin, ok: true, text: `Resposta enviada para ${notice.authorName}.` });
-      } catch {
         setFeedback({
-          origin: notice.origin,
-          ok: false,
-          text: "Não foi possível enviar a resposta. O texto continua aqui, tente de novo.",
+          ok: true,
+          text: notice.reply ? `Resposta para ${notice.authorName} corrigida.` : `Resposta enviada para ${notice.authorName}.`,
         });
+      } catch {
+        setFeedback({ ok: false, text: "Não foi possível enviar a resposta. O texto continua aqui, tente de novo." });
       }
+    });
+
+  const deleteReply = (notice: PdvNoticeView) =>
+    startTransition(async () => {
+      setFeedback(null);
+      try {
+        const result = await deletePdvNoticeReplyAction(notice.id);
+        if ("error" in result) {
+          setFeedback({ ok: false, text: result.error });
+        } else {
+          setData(result.overview);
+          setReplyingId((current) => (current === notice.id ? null : current));
+          setDrafts((current) => ({ ...current, [notice.id]: "" }));
+          setFeedback({ ok: true, text: `Resposta para ${notice.authorName} excluída.` });
+        }
+      } catch {
+        setFeedback({ ok: false, text: "Não foi possível excluir a resposta. Tente de novo." });
+      }
+      setDeleting(null);
     });
 
   const actions = (notice: PdvNoticeView) => {
     const open = replyingId === notice.id;
     const draft = drafts[notice.id] ?? "";
-    if (notice.reply && notice.read) return null;
+    const editing = notice.reply !== null;
+    const OpenIcon = open ? X : editing ? Pencil : Reply;
+    const openLabel = open ? "Fechar" : editing ? "Editar resposta" : "Responder";
     return (
       <>
         <div className="mt-2 flex flex-wrap gap-2">
-          {!notice.reply && (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={`${openLabel}: aviso de ${notice.authorName}`}
+            disabled={isPending}
+            onClick={() => {
+              setReplyingId(open ? null : notice.id);
+              if (!open && notice.reply) {
+                const { text } = notice.reply;
+                setDrafts((current) => ({ ...current, [notice.id]: text }));
+              }
+            }}
+            className={SMALL_BUTTON}
+          >
+            <OpenIcon aria-hidden="true" className={clsx("h-4 w-4", !open && "text-success")} />
+            {openLabel}
+          </button>
+          {editing && (
             <button
               type="button"
-              aria-expanded={open}
-              aria-label={`${open ? "Fechar resposta" : "Responder"}: aviso de ${notice.authorName}`}
+              aria-label={`Excluir resposta: aviso de ${notice.authorName}`}
               disabled={isPending}
-              onClick={() => setReplyingId(open ? null : notice.id)}
+              onClick={() => setDeleting(notice)}
               className={SMALL_BUTTON}
             >
-              {open ? (
-                <X aria-hidden="true" className="h-4 w-4" />
-              ) : (
-                <Reply aria-hidden="true" className="h-4 w-4 text-success" />
-              )}
-              {open ? "Fechar resposta" : "Responder"}
+              <Trash2 aria-hidden="true" className="h-4 w-4 text-danger" />
+              Excluir resposta
             </button>
           )}
           {!notice.read && (
@@ -222,7 +302,7 @@ export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOver
             </button>
           )}
         </div>
-        {open && !notice.reply && (
+        {open && (
           <form
             className="mt-3 space-y-2"
             onSubmit={(event) => {
@@ -230,7 +310,9 @@ export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOver
               sendReply(notice);
             }}
           >
-            <Label htmlFor={`resposta-${notice.id}`}>Resposta para {notice.authorName}</Label>
+            <Label htmlFor={`resposta-${notice.id}`}>
+              {editing ? "Corrigir a resposta" : "Resposta"} para {notice.authorName}
+            </Label>
             <Textarea
               id={`resposta-${notice.id}`}
               autoFocus
@@ -245,9 +327,9 @@ export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOver
               variant="brand"
               fullWidth={false}
               className="min-h-11 px-5"
-              disabled={isPending || draft.trim().length < 2}
+              disabled={isPending || draft.trim().length < 2 || draft.trim() === notice.reply?.text}
             >
-              {isPending ? "Enviando..." : "Enviar resposta"}
+              {isPending ? "Salvando..." : editing ? "Salvar resposta" : "Enviar resposta"}
             </Button>
           </form>
         )}
@@ -255,42 +337,64 @@ export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOver
     );
   };
 
-  const panel = (origin: PdvNoticeView["origin"]) => {
-    const fromDisplay = origin === "DISPLAY";
-    const count = data.unreadByOrigin[origin];
-    const unread = data.unread.filter((notice) => notice.origin === origin);
-    const read = data.read.filter((notice) => notice.origin === origin);
-    const message = feedback?.origin === origin ? feedback : null;
-    const services = fromDisplay ? null : data.services;
-    // Primeiro o que falta responder, depois os serviços da bancada, depois o histórico.
-    const rows: ({ notice: PdvNoticeView } | { service: RepairNoticeView })[] = [
-      ...unread.map((notice) => ({ notice })),
-      ...(services?.open ?? []).map((service) => ({ service })),
-      ...[
-        ...read.map((notice) => ({ notice, at: notice.createdAtMs })),
-        ...(services?.done ?? []).map((service) => ({ service, at: service.createdAtMs })),
-      ].sort((a, b) => b.at - a.at),
-    ];
-    const suffix = count > 0 && ` (${count})`;
-    return (
-      <Card className={clsx("overflow-hidden", count > 0 && (fromDisplay ? "border-[#ffdf00]" : "border-sky-400/70"))}>
-        {fromDisplay ? (
-          <CardTitle className={clsx("-mx-5 -mt-5 flex items-center gap-2 px-5 py-3 text-base", DISPLAY_YELLOW)}>
-            <LayoutGrid aria-hidden="true" className="h-5 w-5 shrink-0" />
-            <span>Mensagens dos expositores{suffix}</span>
-          </CardTitle>
-        ) : (
-          <SectionTitle icon={Store}>Mensagens do PDV Eficaz Gestão{suffix}</SectionTitle>
-        )}
+  const { services, unreadByOrigin } = data;
+  const counts: Record<Filter, number> = {
+    ALL: data.unreadCount,
+    STORE: unreadByOrigin.STORE,
+    REPAIR: services.quoteCount + services.todoCount,
+    DISPLAY: unreadByOrigin.DISPLAY,
+  };
+  const showServices = filter === "ALL" || filter === "REPAIR";
+  const byFilter = (notice: PdvNoticeView) => filter === "ALL" || notice.origin === filter;
+  const unread = data.unread.filter(byFilter);
+  // Primeiro o que falta responder, depois os serviços da bancada, depois o histórico.
+  const rows: ({ notice: PdvNoticeView } | { service: RepairNoticeView })[] = [
+    ...unread.sort((a, b) => b.createdAtMs - a.createdAtMs).map((notice) => ({ notice })),
+    ...(showServices ? services.open : []).map((service) => ({ service })),
+    ...[
+      ...data.read.filter(byFilter).map((notice) => ({ notice, at: notice.createdAtMs })),
+      ...(showServices ? services.done : []).map((service) => ({ service, at: service.createdAtMs })),
+    ].sort((a, b) => b.at - a.at),
+  ];
+  const active = FILTERS.find((item) => item.value === filter) ?? FILTERS[0];
+
+  return (
+    <div className={clsx("flex min-w-0 flex-col gap-4", className)}>
+      <Card className={clsx("overflow-hidden", data.unreadCount > 0 && "border-sky-400/70")}>
+        <SectionTitle icon={MessagesSquare}>Mensagens</SectionTitle>
         {offline && (
           <p className="mb-2 text-xs font-semibold text-warning">Sem conexão. Dados das {data.updatedAt}</p>
         )}
 
-        <p role="status" className={clsx("text-sm", message && "mb-2", message?.ok ? "text-success" : "text-danger")}>
-          {message?.text}
+        <div role="group" aria-label="Tipo de mensagem" className="mb-3 flex flex-wrap gap-2">
+          {FILTERS.map(({ value, label, icon: Icon, on }) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
+              className={clsx(
+                "inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 text-sm font-semibold",
+                filter === value ? on : "border-border bg-surface text-foreground hover:bg-surface-hover"
+              )}
+            >
+              <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+              {label}
+              {counts[value] > 0 && (
+                <span className="tabular-nums">
+                  {counts[value]}
+                  <span className="sr-only">{value === "REPAIR" ? " serviços em aberto" : " para responder"}</span>
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+
+        <p role="status" className={clsx("text-sm", feedback && "mb-2", feedback?.ok ? "text-success" : "text-danger")}>
+          {feedback?.text}
         </p>
 
-        {services && services.quoteCount + services.todoCount > 0 && (
+        {filter === "REPAIR" && counts.REPAIR > 0 && (
           <Link
             href="/assistencia-tecnica"
             aria-label={`Abrir a Assistência Técnica: ${services.quoteCount} para orçamento, ${services.todoCount} a fazer`}
@@ -312,21 +416,24 @@ export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOver
           </Link>
         )}
 
-        {unread.length === 0 && (
+        {filter !== "REPAIR" && unread.length === 0 && (
           <p className="flex items-center gap-2 text-sm text-text-secondary">
             <CircleCheck aria-hidden="true" className="h-5 w-5 shrink-0 text-success" />
             Nenhuma mensagem para responder.
           </p>
         )}
+        {rows.length === 0 && <p className="mt-2 text-sm text-text-secondary">{active.empty}</p>}
 
         {/* Histórico contínuo: o que está pendente em cima e, rolando, o que já foi resolvido. */}
         {rows.length > 0 && (
           <ul
+            // Trocar de filtro começa do topo da lista.
+            key={filter}
             tabIndex={0}
-            aria-label={fromDisplay ? "Mensagens dos expositores" : "Mensagens do PDV Eficaz Gestão"}
+            aria-label={`Mensagens: ${active.label}`}
             className={clsx(
-              "max-h-[28rem] space-y-2 overflow-y-auto [scrollbar-color:var(--border-active)_transparent] [scrollbar-width:thin]",
-              unread.length === 0 && "mt-3"
+              "max-h-[36rem] space-y-2 overflow-y-auto [scrollbar-color:var(--border-active)_transparent] [scrollbar-width:thin]",
+              filter !== "REPAIR" && unread.length === 0 && "mt-3"
             )}
           >
             {rows.map((row) =>
@@ -353,13 +460,31 @@ export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOver
           </ul>
         )}
       </Card>
-    );
-  };
-
-  return (
-    <div className={clsx("flex min-w-0 flex-col gap-4", className)}>
-      {panel("STORE")}
-      {panel("DISPLAY")}
+      <Dialog
+        open={deleting !== null}
+        onClose={() => setDeleting(null)}
+        title="Excluir esta resposta?"
+        description={`${deleting?.authorName ?? ""} deixa de ver a resposta. A mensagem recebida continua aqui.`}
+        footer={
+          <>
+            <Button type="button" variant="secondary" fullWidth={false} className="min-h-11 px-5" onClick={() => setDeleting(null)}>
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              fullWidth={false}
+              className="min-h-11 px-5"
+              disabled={isPending}
+              onClick={() => deleting && deleteReply(deleting)}
+            >
+              {isPending ? "Excluindo..." : "Excluir resposta"}
+            </Button>
+          </>
+        }
+      >
+        <p className="whitespace-pre-wrap break-words text-sm text-foreground">{deleting?.reply?.text}</p>
+      </Dialog>
       <Dialog
         open={photoOf !== null}
         onClose={() => setPhotoOf(null)}

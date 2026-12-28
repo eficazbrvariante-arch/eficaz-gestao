@@ -12,6 +12,8 @@ export type AuditAction =
   | "sale.cancel"
   | "sale.edit"
   | "sale.revise"
+  | "pdv_notice.reply_edit"
+  | "pdv_notice.reply_delete"
   | "sale.payment_method_edit"
   | "sale.item_defect"
   | "product.initial_price"
@@ -100,6 +102,8 @@ export type AuditAction =
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "sale.cancel": "Venda cancelada",
   "sale.revise": "Venda editada no caixa aberto (pagamento ou produto)",
+  "pdv_notice.reply_edit": "Resposta a mensagem do PDV editada",
+  "pdv_notice.reply_delete": "Resposta a mensagem do PDV excluída",
   "sale.edit": "Preço/desconto (e, se for o caso, total e pagamento) corrigido em venda concluída",
   "sale.payment_method_edit": "Forma de pagamento corrigida em venda concluída",
   "sale.item_defect": "Troca por defeito registrada",

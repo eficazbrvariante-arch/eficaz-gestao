@@ -102,6 +102,8 @@ export type EditSalePaymentsInput = z.infer<typeof editSalePaymentsSchema>;
 
 /** Edição no caixa aberto, por quem vende (ver `reviseSale`). */
 export const reviseSaleSchema = z.object({
+  /** Quem está fazendo a troca: nem sempre é quem vendeu nem o login aberto. */
+  editorId: z.string().trim().min(1, "Escolha quem está fazendo a troca."),
   swaps: z
     .array(
       z.object({

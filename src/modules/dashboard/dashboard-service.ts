@@ -19,6 +19,12 @@ export type DashboardSales = {
   itemsSold: number;
   /** Unidades trocadas por defeito no período (data do registro da troca). */
   exchangedItems: number;
+  /**
+   * Descontos dados no período: quanto a loja deixou de ganhar e quantos foram.
+   * Conta cada item com desconto e cada venda com benefício de convênio. Preço
+   * promocional do cadastro não entra: a venda não guarda o preço cheio.
+   */
+  discounts: { amount: number; count: number };
   topProducts: { name: string; quantity: number }[];
   bySeller: { sellerId: string; name: string; count: number; total: number }[];
   byHour: HourBucket[];
@@ -48,13 +54,15 @@ export async function getDashboardSales(
   const inPeriod = { gte: current.start, lt: current.end };
   const saleWhere = { tenantId, status: "COMPLETED" as const, createdAt: inPeriod };
 
-  const [sales, previousAgg, itemsAgg, topItems, defects] = await Promise.all([
+  const [sales, previousAgg, itemsAgg, topItems, defects, discountedItems] = await Promise.all([
     prisma.sale.findMany({
       where: saleWhere,
       select: {
         createdAt: true,
         total: true,
         costTotal: true,
+        discount: true,
+        convenioDiscount: true,
         sellerId: true,
         seller: { select: { name: true } },
       },
@@ -80,15 +88,20 @@ export async function getDashboardSales(
       where: { tenantId, reportedAt: inPeriod },
       _sum: { quantity: true },
     }),
+    prisma.saleItem.count({ where: { sale: saleWhere, discount: { gt: 0 } } }),
   ]);
 
   const bySeller = new Map<string, DashboardSales["bySeller"][number]>();
   let revenue = 0;
   let cost = 0;
+  let discountAmount = 0;
+  let convenioCount = 0;
   for (const sale of sales) {
     const total = Number(sale.total);
     revenue += total;
     cost += Number(sale.costTotal);
+    discountAmount += Number(sale.discount) + Number(sale.convenioDiscount);
+    if (Number(sale.convenioDiscount) > 0) convenioCount += 1;
     const row = bySeller.get(sale.sellerId);
     if (row) {
       row.count += 1;
@@ -109,6 +122,7 @@ export async function getDashboardSales(
     previous: toTotals(previousAgg._sum.total, previousAgg._sum.costTotal, previousAgg._count),
     itemsSold: itemsAgg._sum.quantity ?? 0,
     exchangedItems: defects._sum.quantity ?? 0,
+    discounts: { amount: round2(discountAmount), count: discountedItems + convenioCount },
     topProducts: topItems.map((item) => ({
       name: item.nameSnapshot,
       quantity: item._sum.quantity ?? 0,

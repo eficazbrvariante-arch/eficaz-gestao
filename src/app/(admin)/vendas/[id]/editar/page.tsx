@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { formatDateTime } from "@/lib/format";
 import { canReviseSale } from "@/lib/permissions";
 import { PageHeader } from "@/components/ui/page-header";
+import { listActiveEmployeesAction } from "@/app/(admin)/ponto/actions";
 import { saleRevisionBlock, type RevisableMethod } from "@/modules/sales/sale-revision";
 import { EditSaleForm } from "./edit-sale-form";
 
@@ -40,6 +41,8 @@ export default async function EditarVendaPage({ params }: { params: Promise<{ id
     commissionPaid: sale.commissionPayment !== null,
   });
 
+  const employees = block ? [] : await listActiveEmployeesAction();
+
   return (
     <div className="max-w-4xl">
       <PageHeader
@@ -62,6 +65,7 @@ export default async function EditarVendaPage({ params }: { params: Promise<{ id
           key={sale.editedAt?.getTime() ?? 0}
           saleId={sale.id}
           total={Number(sale.total)}
+          employees={employees.map(({ id, name }) => ({ id, name }))}
           needsPhoto={user.role !== "ADMIN"}
           items={sale.items.map((item) => ({
             itemId: item.id,

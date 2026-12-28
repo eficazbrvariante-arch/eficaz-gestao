@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import {
+  changePdvNoticeReply,
   createPdvNotice,
   createResellerPdvNotice,
   getPdvNoticesOverview,
@@ -74,5 +75,26 @@ describe("mensagens dos PDVs", () => {
     const overview = await getPdvNoticesOverview(tenantId);
     expect(texts(overview.unread)).not.toContain("do ponto A");
     expect(texts(overview.read)).toEqual(["do ponto A"]);
+  });
+
+  it("corrige e exclui a resposta, sem mexer na mensagem nem em outra empresa", async () => {
+    const [notice] = await listResellerPdvNotices(tenantId, a.resellerId);
+    const reply = async () => (await listResellerPdvNotices(tenantId, a.resellerId))[0].reply?.text ?? null;
+
+    expect((await changePdvNoticeReply("outra-empresa", notice.id, "invasão")).ok).toBe(false);
+    expect(await changePdvNoticeReply(tenantId, notice.id, "corrigida")).toEqual({
+      ok: true,
+      previous: "resposta A",
+      authorName: "Ponto A",
+    });
+    expect(await reply()).toBe("corrigida");
+
+    expect((await changePdvNoticeReply(tenantId, notice.id, null)).ok).toBe(true);
+    expect(await reply()).toBeNull();
+    expect((await listResellerPdvNotices(tenantId, a.resellerId))[0]).toMatchObject({ message: "do ponto A", read: true });
+    expect((await changePdvNoticeReply(tenantId, notice.id, "tarde demais")).ok).toBe(false);
+
+    // Depois de excluir, dá para responder de novo.
+    expect(await replyToPdvNotice(tenantId, "Admin", { noticeId: notice.id, reply: "nova" })).toEqual({ ok: true });
   });
 });

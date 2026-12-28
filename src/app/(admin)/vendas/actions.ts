@@ -191,7 +191,7 @@ export async function reviseSaleAction(
     action: "sale.revise",
     entity: "Sale",
     entityId: saleId,
-    description: `Editou a venda #${result.number}. ${result.summary.replaceAll("\n", ". ")}`,
+    description: `${result.editorName} editou a venda #${result.number}. ${result.summary.replaceAll("\n", ". ")}`,
   });
 
   revalidatePath("/vendas");

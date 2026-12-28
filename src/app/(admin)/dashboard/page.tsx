@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import {
   ArrowLeftRight,
   Bell,
+  BadgePercent,
   Boxes,
   ChartColumn,
   Clock,
@@ -11,6 +12,7 @@ import {
   ShoppingBag,
   ShoppingCart,
   Tag,
+  Tags,
   Ticket,
   TrendingUp,
   Trophy,
@@ -111,6 +113,7 @@ export default async function DashboardPage({
     tone: StatTone;
     icon: LucideIcon;
     compare?: [number, number];
+    note?: string;
     restricted?: boolean;
   }[] = [
     {
@@ -146,6 +149,21 @@ export default async function DashboardPage({
     },
     { label: "Itens vendidos", tone: "amber", icon: Boxes, value: String(sales.itemsSold) },
     { label: "Trocas por defeito", tone: "red", icon: RefreshCw, value: String(sales.exchangedItems) },
+    {
+      label: "Total em descontos",
+      tone: "red",
+      icon: BadgePercent,
+      value: formatBRL(sales.discounts.amount),
+      note: "Deixou de ganhar",
+      restricted: true,
+    },
+    {
+      label: "Descontos dados",
+      tone: "amber",
+      icon: Tags,
+      value: String(sales.discounts.count),
+      restricted: true,
+    },
   ];
   const visibleStats = stats.filter((stat) => showFinancials || !stat.restricted);
 
@@ -332,13 +350,14 @@ export default async function DashboardPage({
       <section data-mve="A2" aria-label="Indicadores principais">
         <div
           className={clsx(
-            "grid grid-cols-2 gap-3 md:grid-cols-3",
-            visibleStats.length > 3 && "xl:grid-cols-6"
+            "grid grid-cols-2 gap-3",
+            visibleStats.length > 3 ? "lg:grid-cols-4" : "md:grid-cols-3"
           )}
         >
           {visibleStats.map((stat) => (
             <StatTile key={stat.label} label={stat.label} value={stat.value} tone={stat.tone} icon={stat.icon}>
               {stat.compare && <Change current={stat.compare[0]} previous={stat.compare[1]} base={base} />}
+              {stat.note && <p className="mt-1 text-xs text-text-secondary">{stat.note}</p>}
             </StatTile>
           ))}
         </div>

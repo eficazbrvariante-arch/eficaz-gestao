@@ -41,9 +41,9 @@ const paymentsKey = (payments: PaymentLine[]) =>
 export async function reviseSale(
   actor: { tenantId: string; id: string; name: string },
   saleId: string,
-  input: Pick<ReviseSaleInput, "swaps" | "payments">,
+  input: Pick<ReviseSaleInput, "editorId" | "swaps" | "payments">,
   photo: Uint8Array<ArrayBuffer> | null
-): Promise<{ ok: true; number: number; summary: string; productsChanged: boolean } | { ok: false; error: string }> {
+): Promise<{ ok: true; number: number; editorName: string; summary: string; productsChanged: boolean } | { ok: false; error: string }> {
   try {
     return await prisma.$transaction(
       async (tx) => {
@@ -73,6 +73,12 @@ export async function reviseSale(
           commissionPaid: sale.commissionPayment !== null,
         });
         if (block) throw new RevisionError(block);
+
+        const editor = await tx.user.findFirst({
+          where: { id: input.editorId, tenantId: actor.tenantId, active: true },
+          select: { id: true, name: true },
+        });
+        if (!editor) throw new RevisionError("Colaborador não encontrado. Escolha o nome de novo.");
 
         const lines: RevisionLine[] = sale.items.map((item) => ({
           itemId: item.id,
@@ -211,7 +217,7 @@ export async function reviseSale(
             cashReceived,
             changeAmount: cashReceived === null ? 0 : round2(cashReceived - cashPortion),
             editedAt: new Date(),
-            editedById: actor.id,
+            editedById: editor.id,
           },
         });
         if (sale.customerId && Math.abs(newTotal - oldTotal) > CENT) {
@@ -228,12 +234,14 @@ export async function reviseSale(
           }),
           ...(paymentsChanged ? [`Pagamento: ${describePayments(before)} → ${describePayments(after)}`] : []),
           ...(Math.abs(newTotal - oldTotal) > CENT ? [`Total: ${formatBRL(oldTotal)} → ${formatBRL(newTotal)}`] : []),
+          // O nome é escolhido numa lista, sem senha: o login aberto fica registrado junto.
+          ...(editor.id !== actor.id ? [`Login aberto: ${actor.name}`] : []),
         ].join("\n");
         await tx.saleEdit.create({
-          data: { tenantId: actor.tenantId, saleId: sale.id, userId: actor.id, userName: actor.name, summary, photo },
+          data: { tenantId: actor.tenantId, saleId: sale.id, userId: editor.id, userName: editor.name, summary, photo },
         });
 
-        return { ok: true as const, number: sale.number, summary, productsChanged: swapped.length > 0 };
+        return { ok: true as const, number: sale.number, editorName: editor.name, summary, productsChanged: swapped.length > 0 };
       },
       { timeout: 15_000 }
     );

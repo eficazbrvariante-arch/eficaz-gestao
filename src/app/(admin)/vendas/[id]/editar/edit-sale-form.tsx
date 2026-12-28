@@ -132,12 +132,14 @@ function ProductPicker({ itemId, onPick, onClose }: { itemId: string; onPick: (o
 export function EditSaleForm({
   saleId,
   total: oldTotal,
+  employees,
   needsPhoto,
   items,
   payments: oldPayments,
 }: {
   saleId: string;
   total: number;
+  employees: { id: string; name: string }[];
   needsPhoto: boolean;
   items: (RevisionLine & { locked: boolean })[];
   payments: { method: RevisableMethod; amount: number }[];
@@ -151,6 +153,8 @@ export function EditSaleForm({
   const [payments, setPayments] = useState(() =>
     oldPayments.map((p) => ({ method: p.method, text: amountText(p.amount) }))
   );
+  // Começa vazio de propósito: quem troca precisa escolher o próprio nome.
+  const [editorId, setEditorId] = useState("");
   const [error, setError] = useState<string>();
   const [saving, startSaving] = useTransition();
 
@@ -189,6 +193,7 @@ export function EditSaleForm({
     startSaving(async () => {
       try {
         const result = await reviseSaleAction(saleId, {
+          editorId,
           swaps: swappedLines.map(({ itemId, productId, variantId }) => ({ itemId, productId, variantId })),
           payments: payments.map((p, index) => ({ method: p.method, amount: amounts[index] })),
           photo,
@@ -326,6 +331,23 @@ export function EditSaleForm({
       </div>
 
       <aside className={`${CARD} space-y-4 md:sticky md:top-4`}>
+        <div>
+          <Label htmlFor="quem-troca">Quem está fazendo a troca</Label>
+          <Select
+            id="quem-troca"
+            className="min-h-11"
+            value={editorId}
+            disabled={saving}
+            onChange={(e) => setEditorId(e.target.value)}
+          >
+            <option value="">Escolha seu nome</option>
+            {employees.map((employee) => (
+              <option key={employee.id} value={employee.id}>
+                {employee.name}
+              </option>
+            ))}
+          </Select>
+        </div>
         {needsPhoto && (
           <IdentityCamera
             ref={cameraRef}
@@ -361,6 +383,9 @@ export function EditSaleForm({
             variant="error"
           />
         </div>
+        {changed && !editorId && (
+          <p className="text-sm text-text-secondary">Escolha quem está fazendo a troca para salvar.</p>
+        )}
         {!paymentsValid && (
           <p className="text-sm text-text-secondary">Digite quanto foi pago em cada forma, sem passar do total.</p>
         )}
@@ -369,7 +394,7 @@ export function EditSaleForm({
           variant="brand"
           className="min-h-11"
           onClick={save}
-          disabled={saving || !changed || !revision.ok || !paymentsValid || (needsPhoto && camera !== "ready")}
+          disabled={saving || !changed || !editorId || !revision.ok || !paymentsValid || (needsPhoto && camera !== "ready")}
         >
           {saving ? "Salvando..." : needsPhoto ? "Tirar foto e salvar" : "Salvar edição"}
         </Button>
