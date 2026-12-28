@@ -52,8 +52,9 @@ describe("mensagens dos PDVs", () => {
   });
 
   it("o Administrador vê todas, com a origem", async () => {
-    const { unread, unreadCount } = await getPdvNoticesOverview(tenantId);
+    const { unread, unreadCount, unreadByOrigin } = await getPdvNoticesOverview(tenantId);
     expect(unreadCount).toBe(3);
+    expect(unreadByOrigin).toEqual({ STORE: 1, DISPLAY: 2 });
     expect(unread.map((n) => [n.message, n.origin, n.authorName])).toEqual(
       expect.arrayContaining([
         ["da loja", "STORE", "Vendedor QA"],

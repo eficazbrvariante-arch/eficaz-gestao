@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { formatDateTime } from "@/lib/format";
+import { getRepairNotices, type RepairNoticesOverview } from "@/modules/repairs/repair-notices";
 import type { PdvNoticeInput, PdvNoticeReplyInput } from "@/lib/validations/pdv-notice";
 
 /** Quantos o PDV mostra: é um lembrete do que já foi avisado, não o histórico. */
@@ -9,7 +10,8 @@ const RECENT_REPLY_MS = 48 * 60 * 60 * 1000;
 /** No PDV do expositor a lista é o histórico da conversa dele. */
 const RESELLER_LIST_LIMIT = 30;
 const UNREAD_LIMIT = 30;
-const READ_LIMIT = 20;
+/** Histórico contínuo de cada painel do Administrador; o limite só protege a tela. */
+const READ_LIMIT = 200;
 
 export type PdvNoticeView = {
   id: string;
@@ -20,6 +22,8 @@ export type PdvNoticeView = {
   /** Só quando o login aberto era de outra pessoa. */
   sentByName: string | null;
   createdAt: string;
+  /** Para misturar com as OS na ordem certa. */
+  createdAtMs: number;
   read: boolean;
   reply: { text: string; byName: string; at: string } | null;
 };
@@ -27,8 +31,12 @@ export type PdvNoticeView = {
 export type PdvNoticesOverview = {
   updatedAt: string;
   unreadCount: number;
+  /** Quantas faltam em cada painel: loja e expositores. */
+  unreadByOrigin: Record<PdvNoticeView["origin"], number>;
   unread: PdvNoticeView[];
   read: PdvNoticeView[];
+  /** OS da assistência, mostradas junto com as mensagens da loja. */
+  services: RepairNoticesOverview;
 };
 
 type NoticeRow = {
@@ -53,6 +61,7 @@ const toView = (row: NoticeRow): PdvNoticeView => ({
   authorName: row.authorName,
   sentByName: row.sentById === row.authorId ? null : row.sentByName,
   createdAt: formatDateTime(row.createdAt),
+  createdAtMs: row.createdAt.getTime(),
   read: row.readAt !== null,
   reply:
     row.reply && row.repliedAt
@@ -136,24 +145,35 @@ export async function createResellerPdvNotice(
 
 /** Todos os PDVs juntos (loja e expositores), só para o Administrador. */
 export async function getPdvNoticesOverview(tenantId: string, now = new Date()): Promise<PdvNoticesOverview> {
-  const [unreadCount, unread, read] = await Promise.all([
-    prisma.pdvNotice.count({ where: { tenantId, readAt: null } }),
-    prisma.pdvNotice.findMany({
-      where: { tenantId, readAt: null },
-      orderBy: { createdAt: "desc" },
-      take: UNREAD_LIMIT,
-    }),
-    prisma.pdvNotice.findMany({
-      where: { tenantId, readAt: { not: null } },
-      orderBy: { createdAt: "desc" },
-      take: READ_LIMIT,
-    }),
+  // Cada origem com o próprio limite: muita mensagem de um lado não some com as do outro.
+  const load = async (resellerId: null | { not: null }) => {
+    const [count, unread, read] = await Promise.all([
+      prisma.pdvNotice.count({ where: { tenantId, resellerId, readAt: null } }),
+      prisma.pdvNotice.findMany({
+        where: { tenantId, resellerId, readAt: null },
+        orderBy: { createdAt: "desc" },
+        take: UNREAD_LIMIT,
+      }),
+      prisma.pdvNotice.findMany({
+        where: { tenantId, resellerId, readAt: { not: null } },
+        orderBy: { createdAt: "desc" },
+        take: READ_LIMIT,
+      }),
+    ]);
+    return { count, unread, read };
+  };
+  const [store, display, services] = await Promise.all([
+    load(null),
+    load({ not: null }),
+    getRepairNotices(tenantId),
   ]);
   return {
     updatedAt: formatDateTime(now).slice(-5),
-    unreadCount,
-    unread: unread.map(toView),
-    read: read.map(toView),
+    unreadCount: store.count + display.count,
+    unreadByOrigin: { STORE: store.count, DISPLAY: display.count },
+    unread: [...store.unread, ...display.unread].map(toView),
+    read: [...store.read, ...display.read].map(toView),
+    services,
   };
 }
 
