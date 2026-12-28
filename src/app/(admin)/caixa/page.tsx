@@ -8,6 +8,7 @@ import {
   canViewPendingCashReviews,
   canViewReports,
 } from "@/lib/permissions";
+import { visibleCashMovements } from "@/lib/cash-movement-visibility";
 import { getCashSummary, getOpenCashRegister } from "@/modules/cash/cash-service";
 import { OpenCashForm, CloseCashForm, SubmitCashForReviewForm, CashMovementForm } from "./cash-forms";
 
@@ -96,14 +97,20 @@ export default async function CaixaPage() {
     );
   }
 
-  const [summary, movements] = await Promise.all([
+  const [summary, allMovements] = await Promise.all([
     getCashSummary(user.tenantId, register.id),
     prisma.cashMovement.findMany({
       where: { cashRegisterId: register.id },
-      include: { user: { select: { name: true } }, performedBy: { select: { name: true } } },
+      include: {
+        user: { select: { name: true, role: true } },
+        performedBy: { select: { name: true, role: true } },
+      },
       orderBy: { createdAt: "desc" },
     }),
   ]);
+
+  // Sangria do Administrador só ele vê; as contas do caixa não mudam.
+  const movements = visibleCashMovements(allMovements, user.role);
 
   // Dinheiro/Pix/débito/crédito somam venda do PDV + recebimento de
   // Assistência Técnica (ver `totalCash`/`totalPix`/`totalDebit`/`totalCredit`
@@ -256,7 +263,7 @@ export default async function CaixaPage() {
                 {movements.length === 0 && (
                   <tr>
                     <td className="px-4 py-6 text-center text-slate-400">
-                      Nenhuma sangria ou suprimento neste caixa.
+                      Nenhuma movimentação para mostrar.
                     </td>
                   </tr>
                 )}
