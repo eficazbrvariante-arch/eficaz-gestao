@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Megaphone } from "lucide-react";
+import { IdentityCamera, type CameraStatus, type IdentityCameraHandle } from "@/components/admin/identity-camera";
 import { PdvNoticeReply } from "@/components/admin/pdv-notice-reply";
 import { Button } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/ui/card";
@@ -32,16 +33,24 @@ export function PdvNoticesPanel({
   initialNotices: PdvNoticeView[];
 }) {
   const { data: notices, offline, setData: setNotices } = useAutoRefresh(initialNotices, loadNotices);
+  const cameraRef = useRef<IdentityCameraHandle>(null);
+  const [camera, setCamera] = useState<CameraStatus>("opening");
   const [authorId, setAuthorId] = useState("");
   const [message, setMessage] = useState("");
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const send = () =>
+  const send = () => {
+    // Câmera com problema não impede o aviso: ele vai marcado como "sem foto".
+    const photo = cameraRef.current?.capture() ?? null;
+    if (!photo && camera !== "error") {
+      setFeedback({ ok: false, text: "A câmera ainda não está pronta. Espere a sua imagem aparecer." });
+      return;
+    }
     startTransition(async () => {
       setFeedback(null);
       try {
-        const result = await sendPdvNoticeAction({ authorId, message });
+        const result = await sendPdvNoticeAction({ authorId, message, photo });
         if ("error" in result) {
           setFeedback({ ok: false, text: result.error });
           return;
@@ -54,6 +63,7 @@ export function PdvNoticesPanel({
         setFeedback({ ok: false, text: "Não foi possível enviar. Confira a internet e tente de novo." });
       }
     });
+  };
 
   return (
     <Card className="mt-6 print:hidden">
@@ -69,7 +79,8 @@ export function PdvNoticesPanel({
             send();
           }}
         >
-          <div>
+          <div className="flex flex-wrap items-start gap-3">
+          <div className="min-w-36 flex-1">
             <Label htmlFor="aviso-autor">Quem está mandando</Label>
             <Select
               id="aviso-autor"
@@ -85,6 +96,21 @@ export function PdvNoticesPanel({
                 </option>
               ))}
             </Select>
+            {authorId && camera === "error" && (
+              <p className="mt-2 text-sm text-text-secondary">
+                Dá para enviar assim mesmo, mas o aviso vai marcado como “sem foto”.
+              </p>
+            )}
+          </div>
+          {authorId && (
+            <div className={camera === "error" ? "w-full" : "w-32"}>
+              <IdentityCamera
+                ref={cameraRef}
+                onStatus={setCamera}
+                hint="Centralize o seu rosto ao enviar a mensagem."
+              />
+            </div>
+          )}
           </div>
           <div>
             <Label htmlFor="aviso-texto">Aviso para o administrador</Label>
@@ -104,7 +130,7 @@ export function PdvNoticesPanel({
               variant="brand"
               fullWidth={false}
               className="min-h-11 px-6"
-              disabled={isPending || !authorId || message.trim().length < 3}
+              disabled={isPending || !authorId || camera === "opening" || message.trim().length < 3}
             >
               {isPending ? "Enviando..." : "Enviar aviso"}
             </Button>

@@ -16,14 +16,23 @@ function Row({ label, value, className }: { label: ReactNode; value: string; cla
  * Quanto o expositor tem que pagar para a Eficaz BR. É o saldo de agora: não
  * muda com o período escolhido no quadro de vendas.
  */
-export function BalancePanel({ balance, pendingSales }: { balance: DisplayBalance; pendingSales: number }) {
+export function BalancePanel({
+  balance,
+  pendingSales,
+  children,
+}: {
+  balance: DisplayBalance;
+  pendingSales: number;
+  /** Formulário de recebimento. */
+  children?: ReactNode;
+}) {
   const { balance: total, openTransfer, card, pendingSettlements, overdueAmount } = balance;
   const owes = total > 0;
   const hasDetail = openTransfer > 0 || card > 0 || pendingSettlements > 0;
   return (
     <section
       aria-label="Saldo com a Eficaz BR"
-      className={`mb-4 rounded-xl border-2 bg-surface-elevated p-4 ${owes ? "border-warning" : "border-border"}`}
+      className={`scroll-mt-20 rounded-xl border-2 bg-surface-elevated p-4 ${owes ? "border-warning" : "border-border"}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <h3 className="flex items-center gap-2 text-base font-semibold text-foreground">
@@ -34,12 +43,14 @@ export function BalancePanel({ balance, pendingSales }: { balance: DisplayBalanc
       </div>
       {hasDetail ? (
         <dl className="mt-3 space-y-1 border-t border-border pt-3 text-sm">
-          <Row
-            label={`Parte da Eficaz BR em ${pendingSales} ${pendingSales === 1 ? "venda" : "vendas"} sem acerto`}
-            value={formatBRL(openTransfer)}
-          />
+          {pendingSales > 0 && (
+            <Row
+              label={`Parte da Eficaz BR em ${pendingSales} ${pendingSales === 1 ? "venda" : "vendas"} sem acerto`}
+              value={formatBRL(openTransfer)}
+            />
+          )}
           {pendingSettlements > 0 && (
-            <Row label="Acertos feitos e ainda não pagos" value={`+ ${formatBRL(pendingSettlements)}`} />
+            <Row label="Acertos feitos e ainda não pagos" value={`${pendingSales > 0 ? "+ " : ""}${formatBRL(pendingSettlements)}`} />
           )}
           {card > 0 && <Row label="Cartão que já caiu na máquina da Eficaz BR" value={`− ${formatBRL(card)}`} />}
           {overdueAmount > 0 && (
@@ -49,11 +60,7 @@ export function BalancePanel({ balance, pendingSales }: { balance: DisplayBalanc
       ) : (
         <p className="mt-1 text-sm text-text-secondary">Nada a pagar agora.</p>
       )}
-      {card > 0 && (
-        <p className="mt-3 text-xs text-text-secondary">
-          Atenção: a tela “Visita / acerto” ainda cobra sem descontar o cartão.
-        </p>
-      )}
+      {children}
     </section>
   );
 }

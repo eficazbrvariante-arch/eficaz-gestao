@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { identityPhotoSchema } from "@/lib/identity-photo";
 
 export const saleItemSchema = z.object({
   productId: z.string().trim().min(1),
@@ -98,6 +99,31 @@ export const editSalePaymentsSchema = z.object({
   edits: z.array(editSalePaymentSchema).min(1, "Corrija ao menos uma forma de pagamento"),
 });
 export type EditSalePaymentsInput = z.infer<typeof editSalePaymentsSchema>;
+
+/** Edição no caixa aberto, por quem vende (ver `reviseSale`). */
+export const reviseSaleSchema = z.object({
+  swaps: z
+    .array(
+      z.object({
+        itemId: z.string().trim().min(1),
+        productId: z.string().trim().min(1),
+        variantId: z.string().trim().min(1).nullable(),
+      })
+    )
+    .max(100),
+  payments: z
+    .array(
+      z.object({
+        method: editableSalePaymentMethodSchema,
+        amount: z.number().positive("O valor de cada pagamento precisa ser maior que zero."),
+      })
+    )
+    .min(1, "Informe a forma de pagamento.")
+    .max(10),
+  /** `data:image/jpeg;base64,…` tirada na hora de salvar. */
+  photo: identityPhotoSchema,
+});
+export type ReviseSaleInput = z.infer<typeof reviseSaleSchema>;
 
 export const findSaleByNumberSchema = z.object({
   number: z.coerce.number().int().positive("Informe um número de cupom válido"),

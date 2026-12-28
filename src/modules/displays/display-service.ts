@@ -1,12 +1,13 @@
 import { prisma } from "@/lib/prisma";
 import { currentMonthStartISO, formatBRL, monthRange } from "@/lib/format";
 import type { PaymentMethod } from "@/generated/prisma/enums";
-import type { Prisma } from "@/generated/prisma/client";
+import type { DisplaySettlement, Prisma } from "@/generated/prisma/client";
 import {
   displayItemPriceSchema,
   displayLoadSchema,
   displayReturnSchema,
   displaySettlementSchema,
+  type DisplaySettlementData,
   type DisplaySettlementInput,
 } from "@/lib/validations/display";
 import { recordDisplayCashReceipt } from "./display-cash-service";
@@ -32,8 +33,8 @@ import {
  * passa para o saldo do expositor (`DisplayItem`), o recolhimento devolve, e o
  * acerto junta as vendas feitas no PDV do portal (já baixadas do saldo) com o
  * que faltou na contagem da visita sem venda registrada, e registra o repasse
- * a receber (ver `transfer.ts`: ganho do revendedor = venda − repasse). Recebido em
- * dinheiro, entra no Caixa dos Expositores (`display-cash-service.ts`), nunca no
+ * a receber (ver `transfer.ts`: ganho do revendedor = venda − repasse). O que é
+ * recebido entra no Caixa dos Expositores (`display-cash-service.ts`), nunca no
  * caixa da loja.
  */
 
@@ -350,324 +351,345 @@ export async function settleDisplay(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." } as const;
   }
-  const paymentMethod = parsed.data.paymentMethod || null;
 
-  return run(() =>
-    prisma.$transaction(async (tx) => {
-      const display = await findDisplay(tx, actor.tenantId, displayId);
-      const [items, pendingSales] = await Promise.all([
-        tx.displayItem.findMany({
-          where: { displayId: display.id },
-          include: { product: { select: { name: true } } },
-        }),
-        tx.resellerSale.findMany({
-          where: { displayId: display.id, settlementId: null, status: "COMPLETED" },
-          include: {
-            items: true,
-            movements: { where: { type: "SOLD" }, select: { id: true } },
-          },
-        }),
-      ]);
-      const countByProduct = new Map(parsed.data.counts.map((c) => [c.productId, c.remaining]));
-      const informedByProduct = new Map<string, NonNullable<typeof parsed.data.occurrences>>();
-      for (const o of parsed.data.occurrences ?? []) {
-        informedByProduct.set(o.productId, [...(informedByProduct.get(o.productId) ?? []), o]);
-      }
-      for (const productId of informedByProduct.keys()) {
-        if (!items.some((i) => i.productId === productId)) {
-          throw new DisplayError("Ocorrência de um produto que não está neste expositor.");
-        }
-      }
+  return run(() => prisma.$transaction((tx) => settleInTx(tx, actor, displayId, parsed.data)));
+}
 
-      const missingItems: { item: (typeof items)[number]; quantity: number }[] = [];
-      for (const item of items) {
-        const remaining = countByProduct.get(item.productId) ?? item.quantity;
-        if (remaining > item.quantity) {
-          throw new DisplayError(
-            `${item.product.name}: a contagem (${remaining}) é maior que o saldo do expositor (${item.quantity}). Se levou mais mercadoria, registre uma carga antes.`
-          );
-        }
-        if (remaining < item.quantity) missingItems.push({ item, quantity: item.quantity - remaining });
-        else if ((informedByProduct.get(item.productId) ?? []).some((o) => o.quantity > 0)) {
-          throw new DisplayError(`${item.product.name}: não faltou nada na contagem para explicar.`);
-        }
-      }
+/** O acerto em si, para rodar também dentro do recebimento (`receiveFromDisplay`). */
+async function settleInTx(
+  tx: Tx,
+  actor: Actor,
+  displayId: string,
+  data: DisplaySettlementData
+) {
+  const paymentMethod = data.paymentMethod || null;
+  const display = await findDisplay(tx, actor.tenantId, displayId);
+  const [items, pendingSales] = await Promise.all([
+    tx.displayItem.findMany({
+      where: { displayId: display.id },
+      include: { product: { select: { name: true } } },
+    }),
+    tx.resellerSale.findMany({
+      where: { displayId: display.id, settlementId: null, status: "COMPLETED" },
+      include: {
+        items: true,
+        movements: { where: { type: "SOLD" }, select: { id: true } },
+      },
+    }),
+  ]);
+  const countByProduct = new Map(data.counts.map((c) => [c.productId, c.remaining]));
+  const informedByProduct = new Map<string, NonNullable<typeof data.occurrences>>();
+  for (const o of data.occurrences ?? []) {
+    informedByProduct.set(o.productId, [...(informedByProduct.get(o.productId) ?? []), o]);
+  }
+  for (const productId of informedByProduct.keys()) {
+    if (!items.some((i) => i.productId === productId)) {
+      throw new DisplayError("Ocorrência de um produto que não está neste expositor.");
+    }
+  }
 
-      const transfers = await resolveItemTransfers(
-        tx,
-        actor.tenantId,
-        display.reseller?.id ?? null,
-        missingItems.map((u) => u.item)
+  const missingItems: { item: (typeof items)[number]; quantity: number }[] = [];
+  for (const item of items) {
+    const remaining = countByProduct.get(item.productId) ?? item.quantity;
+    if (remaining > item.quantity) {
+      throw new DisplayError(
+        `${item.product.name}: a contagem (${remaining}) é maior que o saldo do expositor (${item.quantity}). Se levou mais mercadoria, registre uma carga antes.`
       );
-      const productCosts = new Map(
-        (
-          await tx.product.findMany({
-            where: { tenantId: actor.tenantId, id: { in: items.map((i) => i.productId) } },
-            select: { id: true, costPrice: true },
-          })
-        ).map((p) => [p.id, Number(p.costPrice)])
+    }
+    if (remaining < item.quantity) missingItems.push({ item, quantity: item.quantity - remaining });
+    else if ((informedByProduct.get(item.productId) ?? []).some((o) => o.quantity > 0)) {
+      throw new DisplayError(`${item.product.name}: não faltou nada na contagem para explicar.`);
+    }
+  }
+
+  const transfers = await resolveItemTransfers(
+    tx,
+    actor.tenantId,
+    display.reseller?.id ?? null,
+    missingItems.map((u) => u.item)
+  );
+  const productCosts = new Map(
+    (
+      await tx.product.findMany({
+        where: { tenantId: actor.tenantId, id: { in: items.map((i) => i.productId) } },
+        select: { id: true, costPrice: true },
+      })
+    ).map((p) => [p.id, Number(p.costPrice)])
+  );
+
+  // Cada falta repartida entre as ocorrências (o resto = venda não registrada).
+  type Occurrence = {
+    item: (typeof items)[number];
+    type: OccurrenceType;
+    quantity: number;
+    unitPrice: number;
+    transferPrice: number;
+    costPrice: number;
+    chargeReseller: boolean;
+    reason: string | null;
+    responsible: string | null;
+    photos: string[];
+  };
+  const occurrences: Occurrence[] = [];
+  for (const { item, quantity } of missingItems) {
+    const unitPrice = Number(item.unitPrice);
+    const transferPrice = transfers.get(item.productId) ?? unitPrice;
+    const costPrice = productCosts.get(item.productId) ?? 0;
+    const informed = (informedByProduct.get(item.productId) ?? []).map((o) => ({
+      type: o.type,
+      quantity: o.quantity,
+      chargeReseller: isLoss(o.type) ? o.chargeReseller : false,
+      reason: o.reason || null,
+      responsible: o.responsible || null,
+      photos: o.photos,
+    }));
+    const allocation = allocateMissing(quantity, informed, (rest) => ({
+      type: "UNREGISTERED_SALE" as const,
+      quantity: rest,
+      chargeReseller: false,
+      reason: null,
+      responsible: null,
+      photos: [],
+    }));
+    if (!allocation.ok) {
+      throw new DisplayError(
+        `${item.product.name}: faltaram ${quantity} un., mas as ocorrências somam ${allocation.explained}.`
       );
+    }
+    for (const o of allocation.lines) {
+      occurrences.push({ item, unitPrice, transferPrice, costPrice, ...o });
+    }
+  }
+  const occurrenceTotals = summarizeOccurrences(occurrences);
 
-      // Cada falta repartida entre as ocorrências (o resto = venda não registrada).
-      type Occurrence = {
-        item: (typeof items)[number];
-        type: OccurrenceType;
-        quantity: number;
-        unitPrice: number;
-        transferPrice: number;
-        costPrice: number;
-        chargeReseller: boolean;
-        reason: string | null;
-        responsible: string | null;
-        photos: string[];
-      };
-      const occurrences: Occurrence[] = [];
-      for (const { item, quantity } of missingItems) {
-        const unitPrice = Number(item.unitPrice);
-        const transferPrice = transfers.get(item.productId) ?? unitPrice;
-        const costPrice = productCosts.get(item.productId) ?? 0;
-        const informed = (informedByProduct.get(item.productId) ?? []).map((o) => ({
-          type: o.type,
-          quantity: o.quantity,
-          chargeReseller: isLoss(o.type) ? o.chargeReseller : false,
-          reason: o.reason || null,
-          responsible: o.responsible || null,
-          photos: o.photos,
-        }));
-        const allocation = allocateMissing(quantity, informed, (rest) => ({
-          type: "UNREGISTERED_SALE" as const,
-          quantity: rest,
-          chargeReseller: false,
-          reason: null,
-          responsible: null,
-          photos: [],
-        }));
-        if (!allocation.ok) {
-          throw new DisplayError(
-            `${item.product.name}: faltaram ${quantity} un., mas as ocorrências somam ${allocation.explained}.`
-          );
-        }
-        for (const o of allocation.lines) {
-          occurrences.push({ item, unitPrice, transferPrice, costPrice, ...o });
-        }
-      }
-      const occurrenceTotals = summarizeOccurrences(occurrences);
+  // Uma linha por produto: vendas do PDV + vendido sem registro (totais do acerto).
+  type Line = { quantity: number; total: number; transfer: number };
+  const lines = new Map<string, Line>();
+  // Só o que ainda não tem movimento: vendido sem registro e vendas do PDV
+  // gravadas antes de a venda passar a gerar o próprio movimento SOLD.
+  const movementLines = new Map<string, Line>();
+  const add = (
+    target: Map<string, Line>,
+    productId: string,
+    quantity: number,
+    unitPrice: number,
+    transferPrice: number
+  ) => {
+    const line = target.get(productId) ?? { quantity: 0, total: 0, transfer: 0 };
+    line.quantity += quantity;
+    line.total += quantity * unitPrice;
+    line.transfer += quantity * transferPrice;
+    target.set(productId, line);
+  };
+  const saleMovementIds: string[] = [];
+  for (const sale of pendingSales) {
+    const hasMovements = sale.movements.length > 0;
+    saleMovementIds.push(...sale.movements.map((m) => m.id));
+    for (const i of sale.items) {
+      add(lines, i.productId, i.quantity, Number(i.unitPrice), Number(i.transferPrice));
+      if (!hasMovements) add(movementLines, i.productId, i.quantity, Number(i.unitPrice), Number(i.transferPrice));
+    }
+  }
+  // Venda não registrada: a loja recebe o preço de venda (repasse = preço, ganho zero).
+  for (const o of occurrences) {
+    if (o.type !== "UNREGISTERED_SALE") continue;
+    add(lines, o.item.productId, o.quantity, o.unitPrice, o.unitPrice);
+    add(movementLines, o.item.productId, o.quantity, o.unitPrice, o.unitPrice);
+  }
 
-      // Uma linha por produto: vendas do PDV + vendido sem registro (totais do acerto).
-      type Line = { quantity: number; total: number; transfer: number };
-      const lines = new Map<string, Line>();
-      // Só o que ainda não tem movimento: vendido sem registro e vendas do PDV
-      // gravadas antes de a venda passar a gerar o próprio movimento SOLD.
-      const movementLines = new Map<string, Line>();
-      const add = (
-        target: Map<string, Line>,
-        productId: string,
-        quantity: number,
-        unitPrice: number,
-        transferPrice: number
-      ) => {
-        const line = target.get(productId) ?? { quantity: 0, total: 0, transfer: 0 };
-        line.quantity += quantity;
-        line.total += quantity * unitPrice;
-        line.transfer += quantity * transferPrice;
-        target.set(productId, line);
-      };
-      const saleMovementIds: string[] = [];
-      for (const sale of pendingSales) {
-        const hasMovements = sale.movements.length > 0;
-        saleMovementIds.push(...sale.movements.map((m) => m.id));
-        for (const i of sale.items) {
-          add(lines, i.productId, i.quantity, Number(i.unitPrice), Number(i.transferPrice));
-          if (!hasMovements) add(movementLines, i.productId, i.quantity, Number(i.unitPrice), Number(i.transferPrice));
-        }
-      }
-      // Venda não registrada: a loja recebe o preço de venda (repasse = preço, ganho zero).
-      for (const o of occurrences) {
-        if (o.type !== "UNREGISTERED_SALE") continue;
-        add(lines, o.item.productId, o.quantity, o.unitPrice, o.unitPrice);
-        add(movementLines, o.item.productId, o.quantity, o.unitPrice, o.unitPrice);
-      }
+  const summary = summarizeLines(
+    [...lines.values()].map((l) => ({ quantity: 1, unitPrice: l.total, transferPrice: l.transfer }))
+  );
+  const grossAmount = summary.total;
+  // Perdas cobradas entram no que o representante paga (não são venda).
+  const netAmount = round2(summary.transfer + occurrenceTotals.lossesCharged);
+  const commissionAmount = summary.gain;
+  const itemsSold = [...lines.values()].reduce((acc, l) => acc + l.quantity, 0);
+  const unregisteredItems = occurrenceTotals.unregisteredUnits;
 
-      const summary = summarizeLines(
-        [...lines.values()].map((l) => ({ quantity: 1, unitPrice: l.total, transferPrice: l.transfer }))
-      );
-      const grossAmount = summary.total;
-      // Perdas cobradas entram no que o representante paga (não são venda).
-      const netAmount = round2(summary.transfer + occurrenceTotals.lossesCharged);
-      const commissionAmount = summary.gain;
-      const itemsSold = [...lines.values()].reduce((acc, l) => acc + l.quantity, 0);
-      const unregisteredItems = occurrenceTotals.unregisteredUnits;
+  const createdAt = new Date();
+  const settlement = await tx.displaySettlement.create({
+    data: {
+      tenantId: actor.tenantId,
+      displayId: display.id,
+      resellerId: display.reseller?.id ?? null,
+      grossAmount,
+      commissionPercent: 0,
+      commissionAmount,
+      netAmount,
+      itemsSold,
+      unregisteredItems,
+      lossesCharged: occurrenceTotals.lossesCharged,
+      lossesAbsorbed: occurrenceTotals.lossesAbsorbed,
+      returnedItems: occurrenceTotals.returnedUnits,
+      dueDate: dueDateFor(createdAt, display.reseller?.paymentTermDays ?? 7),
+      paidAt: netAmount === 0 ? createdAt : null,
+      createdAt,
+      notes: data.notes || null,
+      userId: actor.id,
+    },
+  });
 
-      const paid = !!paymentMethod || netAmount === 0;
-      const createdAt = new Date();
-      const settlement = await tx.displaySettlement.create({
+  // Débito e crédito das vendas passaram na máquina da Eficaz BR: esse dinheiro
+  // já está com a loja e abate do que o representante paga (deste acerto primeiro).
+  let cardExcess = 0;
+  for (const method of ["DEBIT", "CREDIT"] as const) {
+    const card = round2(
+      pendingSales.filter((sale) => sale.paymentMethod === method).reduce((acc, sale) => acc + Number(sale.total), 0)
+    );
+    if (card <= 0) continue;
+    const { left } = await payOpenSettlements(tx, actor, display.id, {
+      amount: card,
+      method,
+      notes: "Vendas no cartão, já recebidas na máquina da Eficaz BR",
+      first: settlement.id,
+    });
+    cardExcess = round2(cardExcess + left);
+  }
+  if (cardExcess > 0) {
+    const note = `Cartão passou do que ele devia: Eficaz BR devolve ${formatBRL(cardExcess)} ao expositor.`;
+    await tx.displaySettlement.update({
+      where: { id: settlement.id },
+      data: { notes: [data.notes, note].filter(Boolean).join(" · ") },
+    });
+  }
+
+  const afterCard = await tx.displaySettlement.findUniqueOrThrow({ where: { id: settlement.id } });
+  let remaining = afterCard.paidAt ? 0 : round2(netAmount - Number(afterCard.paidAmount));
+  if (paymentMethod && remaining > 0) {
+    await paySettlement(tx, actor, afterCard, { amount: remaining, method: paymentMethod });
+    await recordDisplayCashReceipt(tx, actor, {
+      amount: remaining,
+      paymentMethod,
+      description: `Acerto expositor ${display.code}${display.reseller ? ` — ${display.reseller.name}` : ""}`,
+      settlementId: settlement.id,
+    });
+    remaining = 0;
+  }
+
+  if (pendingSales.length > 0) {
+    // Condicional em `settlementId: null`: dois acertos ao mesmo tempo não pegam a mesma venda.
+    const linked = await tx.resellerSale.updateMany({
+      where: { id: { in: pendingSales.map((s) => s.id) }, settlementId: null, status: "COMPLETED" },
+      data: { settlementId: settlement.id },
+    });
+    if (linked.count !== pendingSales.length) {
+      throw new DisplayError("As vendas do portal mudaram durante o acerto. Tente de novo.");
+    }
+  }
+  for (const u of missingItems) {
+    await tx.displayItem.update({
+      where: { id: u.item.id },
+      data: { quantity: { decrement: u.quantity } },
+    });
+  }
+  // Ocorrências: registro com motivo, fotos e responsável; perdas viram
+  // movimento LOSS; devolução volta ao estoque da loja (movimento RETURN).
+  for (const o of occurrences) {
+    const charge = occurrenceCharge(o);
+    await tx.displayOccurrence.create({
+      data: {
+        tenantId: actor.tenantId,
+        displayId: display.id,
+        settlementId: settlement.id,
+        productId: o.item.productId,
+        type: o.type,
+        quantity: o.quantity,
+        unitPrice: o.unitPrice,
+        transferPrice: o.transferPrice,
+        costPrice: o.costPrice,
+        chargedToReseller: charge.chargedToReseller,
+        chargedAmount: charge.charged,
+        reason: o.reason,
+        responsible: o.responsible,
+        photos: o.photos,
+        userId: actor.id,
+      },
+    });
+    if (isLoss(o.type)) {
+      await tx.displayMovement.create({
         data: {
           tenantId: actor.tenantId,
           displayId: display.id,
-          resellerId: display.reseller?.id ?? null,
-          grossAmount,
-          commissionPercent: 0,
-          commissionAmount,
-          netAmount,
-          itemsSold,
-          unregisteredItems,
-          lossesCharged: occurrenceTotals.lossesCharged,
-          lossesAbsorbed: occurrenceTotals.lossesAbsorbed,
-          returnedItems: occurrenceTotals.returnedUnits,
-          dueDate: dueDateFor(createdAt, display.reseller?.paymentTermDays ?? 7),
-          paidAmount: paid ? netAmount : 0,
-          paymentMethod: netAmount > 0 ? (paymentMethod as PaymentMethod | null) : null,
-          paidAt: paid ? createdAt : null,
-          createdAt,
-          notes: parsed.data.notes || null,
+          productId: o.item.productId,
+          type: "LOSS",
+          quantity: o.quantity,
+          unitPrice: o.unitPrice,
+          transferPrice: o.transferPrice,
+          costPrice: o.costPrice,
+          settlementId: settlement.id,
           userId: actor.id,
         },
       });
-
-      if (paid && netAmount > 0 && paymentMethod) {
-        await tx.settlementPayment.create({
-          data: {
-            tenantId: actor.tenantId,
-            settlementId: settlement.id,
-            amount: netAmount,
-            paymentMethod: paymentMethod as PaymentMethod,
-            paidAt: createdAt,
-            userId: actor.id,
-          },
-        });
-        if (paymentMethod === "CASH") {
-          await recordDisplayCashReceipt(tx, actor, {
-            amount: netAmount,
-            description: `Acerto expositor ${display.code}${display.reseller ? ` — ${display.reseller.name}` : ""}`,
-            settlementId: settlement.id,
-          });
-        }
-      }
-
-      if (pendingSales.length > 0) {
-        // Condicional em `settlementId: null`: dois acertos ao mesmo tempo não pegam a mesma venda.
-        const linked = await tx.resellerSale.updateMany({
-          where: { id: { in: pendingSales.map((s) => s.id) }, settlementId: null, status: "COMPLETED" },
-          data: { settlementId: settlement.id },
-        });
-        if (linked.count !== pendingSales.length) {
-          throw new DisplayError("As vendas do portal mudaram durante o acerto. Tente de novo.");
-        }
-      }
-      for (const u of missingItems) {
-        await tx.displayItem.update({
-          where: { id: u.item.id },
-          data: { quantity: { decrement: u.quantity } },
-        });
-      }
-      // Ocorrências: registro com motivo, fotos e responsável; perdas viram
-      // movimento LOSS; devolução volta ao estoque da loja (movimento RETURN).
-      for (const o of occurrences) {
-        const charge = occurrenceCharge(o);
-        await tx.displayOccurrence.create({
-          data: {
-            tenantId: actor.tenantId,
-            displayId: display.id,
-            settlementId: settlement.id,
-            productId: o.item.productId,
-            type: o.type,
-            quantity: o.quantity,
-            unitPrice: o.unitPrice,
-            transferPrice: o.transferPrice,
-            costPrice: o.costPrice,
-            chargedToReseller: charge.chargedToReseller,
-            chargedAmount: charge.charged,
-            reason: o.reason,
-            responsible: o.responsible,
-            photos: o.photos,
-            userId: actor.id,
-          },
-        });
-        if (isLoss(o.type)) {
-          await tx.displayMovement.create({
-            data: {
-              tenantId: actor.tenantId,
-              displayId: display.id,
-              productId: o.item.productId,
-              type: "LOSS",
-              quantity: o.quantity,
-              unitPrice: o.unitPrice,
-              transferPrice: o.transferPrice,
-              costPrice: o.costPrice,
-              settlementId: settlement.id,
-              userId: actor.id,
-            },
-          });
-        } else if (o.type === "RETURNED") {
-          await tx.product.update({
-            where: { id: o.item.productId },
-            data: { stockQty: { increment: o.quantity } },
-          });
-          await tx.stockMovement.create({
-            data: {
-              tenantId: actor.tenantId,
-              productId: o.item.productId,
-              type: "IN",
-              quantity: o.quantity,
-              reason: `Devolvido na conferência do expositor ${display.code}`,
-              userId: actor.id,
-            },
-          });
-          await tx.displayMovement.create({
-            data: {
-              tenantId: actor.tenantId,
-              displayId: display.id,
-              productId: o.item.productId,
-              type: "RETURN",
-              quantity: o.quantity,
-              unitPrice: o.unitPrice,
-              settlementId: settlement.id,
-              userId: actor.id,
-            },
-          });
-        }
-      }
-      // Vendas do PDV já têm o movimento SOLD desde a hora da venda: só ligam ao acerto.
-      if (saleMovementIds.length > 0) {
-        await tx.displayMovement.updateMany({
-          where: { id: { in: saleMovementIds }, settlementId: null },
-          data: { settlementId: settlement.id },
-        });
-      }
-      const costs = new Map(productCosts);
-      const missingCosts = [...movementLines.keys()].filter((id) => !costs.has(id));
-      if (missingCosts.length > 0) {
-        for (const p of await tx.product.findMany({
-          where: { tenantId: actor.tenantId, id: { in: missingCosts } },
-          select: { id: true, costPrice: true },
-        })) {
-          costs.set(p.id, Number(p.costPrice));
-        }
-      }
-      for (const [productId, line] of movementLines) {
-        await tx.displayMovement.create({
-          data: {
-            tenantId: actor.tenantId,
-            displayId: display.id,
-            productId,
-            type: "SOLD",
-            quantity: line.quantity,
-            unitPrice: round2(line.total / line.quantity),
-            transferPrice: round2(line.transfer / line.quantity),
-            commissionAmount: round2(line.total - line.transfer),
-            costPrice: costs.get(productId) ?? null,
-            settlementId: settlement.id,
-            userId: actor.id,
-          },
-        });
-      }
-
-      return {
+    } else if (o.type === "RETURNED") {
+      await tx.product.update({
+        where: { id: o.item.productId },
+        data: { stockQty: { increment: o.quantity } },
+      });
+      await tx.stockMovement.create({
+        data: {
+          tenantId: actor.tenantId,
+          productId: o.item.productId,
+          type: "IN",
+          quantity: o.quantity,
+          reason: `Devolvido na conferência do expositor ${display.code}`,
+          userId: actor.id,
+        },
+      });
+      await tx.displayMovement.create({
+        data: {
+          tenantId: actor.tenantId,
+          displayId: display.id,
+          productId: o.item.productId,
+          type: "RETURN",
+          quantity: o.quantity,
+          unitPrice: o.unitPrice,
+          settlementId: settlement.id,
+          userId: actor.id,
+        },
+      });
+    }
+  }
+  // Vendas do PDV já têm o movimento SOLD desde a hora da venda: só ligam ao acerto.
+  if (saleMovementIds.length > 0) {
+    await tx.displayMovement.updateMany({
+      where: { id: { in: saleMovementIds }, settlementId: null },
+      data: { settlementId: settlement.id },
+    });
+  }
+  const costs = new Map(productCosts);
+  const missingCosts = [...movementLines.keys()].filter((id) => !costs.has(id));
+  if (missingCosts.length > 0) {
+    for (const p of await tx.product.findMany({
+      where: { tenantId: actor.tenantId, id: { in: missingCosts } },
+      select: { id: true, costPrice: true },
+    })) {
+      costs.set(p.id, Number(p.costPrice));
+    }
+  }
+  for (const [productId, line] of movementLines) {
+    await tx.displayMovement.create({
+      data: {
+        tenantId: actor.tenantId,
+        displayId: display.id,
+        productId,
+        type: "SOLD",
+        quantity: line.quantity,
+        unitPrice: round2(line.total / line.quantity),
+        transferPrice: round2(line.transfer / line.quantity),
+        commissionAmount: round2(line.total - line.transfer),
+        costPrice: costs.get(productId) ?? null,
         settlementId: settlement.id,
-        description: `${display.code}: ${itemsSold} un. vendidas${unregisteredItems ? ` (${unregisteredItems} sem registro)` : ""}, ${formatBRL(grossAmount)} vendido, ${formatBRL(netAmount)} a receber${paid ? "" : " (pendente)"}${describeOccurrences(occurrences)}`,
-      };
-    })
-  );
+        userId: actor.id,
+      },
+    });
+  }
+
+  return {
+    settlementId: settlement.id,
+    cardExcess,
+    description: `${display.code}: ${itemsSold} un. vendidas${unregisteredItems ? ` (${unregisteredItems} sem registro)` : ""}, ${formatBRL(grossAmount)} vendido, ${formatBRL(netAmount)} a receber${remaining > 0 ? ` (${formatBRL(remaining)} pendente)` : ""}${cardExcess > 0 ? `, Eficaz BR devolve ${formatBRL(cardExcess)}` : ""}${describeOccurrences(occurrences)}`,
+  };
 }
 
 /** Repasse por produto nas tabelas (combinado com o revendedor e padrão). */
@@ -765,6 +787,114 @@ export async function getDisplayBalance(
   });
 }
 
+/** Grava uma parcela num acerto e quita quando chega no valor dele. */
+async function paySettlement(
+  tx: Tx,
+  actor: Actor,
+  settlement: Pick<DisplaySettlement, "id" | "netAmount" | "paidAmount">,
+  payment: { amount: number; method: PaymentMethod; notes?: string | null }
+) {
+  const paidAfter = round2(Number(settlement.paidAmount) + payment.amount);
+  const settled = paidAfter >= Number(settlement.netAmount);
+  // Condicional no valor pago lido: dois cliques não recebem duas vezes.
+  const updated = await tx.displaySettlement.updateMany({
+    where: { id: settlement.id, paidAt: null, paidAmount: settlement.paidAmount },
+    data: {
+      paidAmount: paidAfter,
+      ...(settled ? { paidAt: new Date(), paymentMethod: payment.method } : {}),
+    },
+  });
+  if (updated.count === 0) throw new DisplayError("Este acerto mudou agora há pouco. Atualize a tela.");
+  await tx.settlementPayment.create({
+    data: {
+      tenantId: actor.tenantId,
+      settlementId: settlement.id,
+      amount: payment.amount,
+      paymentMethod: payment.method,
+      notes: payment.notes || null,
+      userId: actor.id,
+    },
+  });
+  return { paidAfter, settled };
+}
+
+/** Reparte um valor pelos acertos em aberto do expositor: `first` e depois do mais antigo ao mais novo. */
+async function payOpenSettlements(
+  tx: Tx,
+  actor: Actor,
+  displayId: string,
+  payment: { amount: number; method: PaymentMethod; notes?: string | null; first?: string }
+) {
+  const open = await tx.displaySettlement.findMany({
+    where: { tenantId: actor.tenantId, displayId, paidAt: null },
+    orderBy: { createdAt: "asc" },
+  });
+  open.sort((a, b) => Number(b.id === payment.first) - Number(a.id === payment.first));
+  let left = payment.amount;
+  for (const settlement of open) {
+    const amount = Math.min(left, round2(Number(settlement.netAmount) - Number(settlement.paidAmount)));
+    if (amount <= 0) continue;
+    await paySettlement(tx, actor, settlement, { ...payment, amount });
+    left = round2(left - amount);
+    if (left <= 0) break;
+  }
+  return { left };
+}
+
+/**
+ * Recebe um valor do expositor, de uma vez (pedido do dono, 28/12/2026): as
+ * vendas do portal ainda sem acerto são acertadas na hora, sem contagem, e o
+ * valor abate os acertos em aberto, do mais antigo ao mais novo.
+ */
+export async function receiveFromDisplay(
+  actor: Actor,
+  displayId: string,
+  input: { amount: number; paymentMethod: PaymentMethod }
+) {
+  return run(() =>
+    prisma.$transaction(
+      async (tx) => {
+        // Um recebimento por vez neste expositor.
+        await tx.$queryRaw`SELECT id FROM "displays" WHERE id = ${displayId} AND "tenantId" = ${actor.tenantId} FOR UPDATE`;
+        const display = await tx.display.findFirst({
+          where: { id: displayId, tenantId: actor.tenantId },
+          select: { code: true, reseller: { select: { name: true } } },
+        });
+        if (!display) throw new DisplayError("Expositor não encontrado.");
+        const pending = await tx.resellerSale.count({
+          where: { tenantId: actor.tenantId, displayId, settlementId: null, status: "COMPLETED" },
+        });
+        if (pending > 0) await settleInTx(tx, actor, displayId, { counts: [] });
+
+        const open = await tx.displaySettlement.aggregate({
+          where: { tenantId: actor.tenantId, displayId, paidAt: null },
+          _sum: { netAmount: true, paidAmount: true },
+        });
+        const owed = round2(Number(open._sum.netAmount ?? 0) - Number(open._sum.paidAmount ?? 0));
+        const amount = round2(input.amount);
+        if (owed <= 0) throw new DisplayError("Este expositor não deve nada agora.");
+        if (!(amount > 0)) throw new DisplayError("Informe o valor recebido.");
+        if (amount > owed) throw new DisplayError(`O valor passa do que ele deve (${formatBRL(owed)}).`);
+
+        await payOpenSettlements(tx, actor, displayId, { amount, method: input.paymentMethod });
+        const who = `${display.code}${display.reseller ? ` — ${display.reseller.name}` : ""}`;
+        await recordDisplayCashReceipt(tx, actor, {
+          amount,
+          paymentMethod: input.paymentMethod,
+          description: `Recebido do expositor ${who}`,
+          settlementId: null,
+        });
+        const remaining = round2(owed - amount);
+        return {
+          remaining,
+          description: `${who}: ${formatBRL(amount)} recebido${remaining > 0 ? `, ainda deve ${formatBRL(remaining)}` : ", nada mais em aberto"}`,
+        };
+      },
+      { timeout: 20_000 }
+    )
+  );
+}
+
 /** Recebe um acerto que ficou "a receber". */
 export async function receiveSettlement(
   actor: Actor,
@@ -789,34 +919,17 @@ export async function receiveSettlement(
       if (amount > outstanding) {
         throw new DisplayError(`O valor passa do que falta receber (${formatBRL(outstanding)}).`);
       }
-      const paidAfter = round2(paidBefore + amount);
-      const settled = paidAfter >= netAmount;
-      // Condicional no valor pago lido: dois cliques não recebem duas vezes.
-      const updated = await tx.displaySettlement.updateMany({
-        where: { id: settlement.id, paidAt: null, paidAmount: settlement.paidAmount },
-        data: {
-          paidAmount: paidAfter,
-          ...(settled ? { paidAt: new Date(), paymentMethod } : {}),
-        },
+      const { paidAfter, settled } = await paySettlement(tx, actor, settlement, {
+        amount,
+        method: paymentMethod,
+        notes: options.notes,
       });
-      if (updated.count === 0) throw new DisplayError("Este acerto mudou agora há pouco. Atualize a tela.");
-      await tx.settlementPayment.create({
-        data: {
-          tenantId: actor.tenantId,
-          settlementId: settlement.id,
-          amount,
-          paymentMethod,
-          notes: options.notes || null,
-          userId: actor.id,
-        },
+      await recordDisplayCashReceipt(tx, actor, {
+        amount,
+        paymentMethod,
+        description: `Acerto expositor ${settlement.display.code}${settlement.reseller ? ` — ${settlement.reseller.name}` : ""}`,
+        settlementId: settlement.id,
       });
-      if (paymentMethod === "CASH") {
-        await recordDisplayCashReceipt(tx, actor, {
-          amount,
-          description: `Acerto expositor ${settlement.display.code}${settlement.reseller ? ` — ${settlement.reseller.name}` : ""}`,
-          settlementId: settlement.id,
-        });
-      }
 
       return {
         settled,

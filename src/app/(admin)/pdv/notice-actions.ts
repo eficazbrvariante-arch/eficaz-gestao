@@ -1,6 +1,7 @@
 "use server";
 
 import { after } from "next/server";
+import { decodeIdentityPhoto } from "@/lib/identity-photo";
 import { requireUser } from "@/lib/session";
 import { canSell } from "@/lib/permissions";
 import { pdvNoticeSchema, type PdvNoticeInput } from "@/lib/validations/pdv-notice";
@@ -20,7 +21,8 @@ export async function sendPdvNoticeAction(
   const result = await createPdvNotice(
     user.tenantId,
     { id: user.id, name: user.name ?? user.email ?? "Usuário" },
-    parsed.data
+    parsed.data,
+    parsed.data.photo ? decodeIdentityPhoto(parsed.data.photo) : null
   );
   if (!result.ok) return { error: result.error };
   after(() => notifyNewPdvNotice(user.tenantId, result.notice));

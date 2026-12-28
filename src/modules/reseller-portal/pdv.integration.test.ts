@@ -222,7 +222,8 @@ describe("PDV do Portal do Representante", () => {
     expect(await qty(cabo)).toBe(2);
 
     let overview = await getResellerAdminOverview(tenantId, resellerId);
-    expect(overview.pending).toMatchObject({ unsettledTransfer: 0, settledUnpaid: 110, total: 110 });
+    // R$ 60,00 das vendas foram no cartão, na máquina da loja: já estão pagos.
+    expect(overview.pending).toMatchObject({ unsettledTransfer: 0, settledUnpaid: 50, total: 50 });
 
     // Vendas acertadas não entram de novo no próximo acerto.
     const second = await settleDisplay(actor, displayId, { counts: [] });

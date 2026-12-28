@@ -3,8 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { canCancelSale, canEditSale } from "@/lib/permissions";
+import { canCancelSale, canEditSale, canReviseSale } from "@/lib/permissions";
 import { cancelSale, editSaleItems, editSalePaymentMethods, reportSaleItemDefect } from "@/modules/sales/sale-service";
+import { decodeIdentityPhoto } from "@/lib/identity-photo";
+import { reviseSale } from "@/modules/sales/sale-revision-service";
 import { recordAudit } from "@/modules/audit/audit-service";
 import { formatBRL } from "@/lib/format";
 import {
@@ -13,11 +15,13 @@ import {
   editSalePaymentsSchema,
   findSaleByNumberSchema,
   reportSaleItemDefectSchema,
+  reviseSaleSchema,
   type CancelSaleInput,
   type EditSaleInput,
   type EditSalePaymentsInput,
   type FindSaleByNumberInput,
   type ReportSaleItemDefectInput,
+  type ReviseSaleInput,
 } from "@/lib/validations/sale";
 
 export async function cancelSaleAction(saleId: string, input: CancelSaleInput) {
@@ -161,6 +165,45 @@ export async function editSalePaymentMethodAction(saleId: string, input: EditSal
   revalidatePath("/caixa");
 
   return { success: "Forma de pagamento corrigida." };
+}
+
+export async function reviseSaleAction(
+  saleId: string,
+  input: ReviseSaleInput
+): Promise<{ error: string } | { success: string }> {
+  const user = await requireUser();
+  if (!canReviseSale(user.role)) return { error: "Seu perfil não tem permissão para editar vendas." };
+
+  const parsed = reviseSaleSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+
+  const photo = parsed.data.photo ? decodeIdentityPhoto(parsed.data.photo) : null;
+  // Só o Administrador edita sem foto (pedido do dono, 28/12/2026).
+  if (!photo && user.role !== "ADMIN") return { error: "A foto é obrigatória para salvar a edição." };
+
+  const result = await reviseSale(user, saleId, parsed.data, photo);
+  if (!result.ok) return { error: result.error };
+
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name ?? user.email ?? "Usuário",
+    action: "sale.revise",
+    entity: "Sale",
+    entityId: saleId,
+    description: `Editou a venda #${result.number}. ${result.summary.replaceAll("\n", ". ")}`,
+  });
+
+  revalidatePath("/vendas");
+  revalidatePath(`/vendas/${saleId}`);
+  revalidatePath("/caixa");
+  revalidatePath("/dashboard");
+  if (result.productsChanged) {
+    revalidatePath("/produtos");
+    revalidatePath("/estoque");
+    revalidatePath("/clientes");
+  }
+  return { success: `Venda #${result.number} editada.` };
 }
 
 export async function reportSaleItemDefectAction(saleId: string, input: ReportSaleItemDefectInput) {

@@ -141,12 +141,18 @@ export const displaySettlementSchema = z.object({
   notes: optionalText,
 });
 export type DisplaySettlementInput = z.input<typeof displaySettlementSchema>;
+export type DisplaySettlementData = z.output<typeof displaySettlementSchema>;
 
 export const settlementPaymentSchema = z.object({
   paymentMethod: z.enum(SETTLEMENT_PAYMENT_METHODS),
   /** Valor desta parcela. Vazio = o que falta para quitar. */
   amount: z.coerce.number().positive("Informe o valor").max(10_000_000).optional(),
   notes: z.string().trim().max(200).optional().or(z.literal("")),
+});
+
+export const receiveFromDisplaySchema = z.object({
+  paymentMethod: z.enum(SETTLEMENT_PAYMENT_METHODS, "Escolha a forma de pagamento."),
+  amount: z.number("Informe o valor recebido.").min(0.01, "Informe o valor recebido.").max(9_999_999, "Valor muito alto."),
 });
 
 export const portalAccessSchema = z.object({

@@ -1,10 +1,11 @@
-import { ArrowDownLeft, ArrowUpRight, History, PencilLine, Wallet } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, CreditCard, History, PencilLine, Wallet } from "lucide-react";
 import { requireUser } from "@/lib/session";
 import { currentMonthStartISO, formatBRL, formatDateTime, monthRange } from "@/lib/format";
 import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { getDisplayCashOverview, hasDisplayCashAccess } from "@/modules/displays/display-cash-service";
 import { SectionTitle, StatTile } from "../../dashboard/dashboard-ui";
+import { PAYMENT_LABELS } from "../labels";
 import { BackLink } from "../section-ui";
 import { DisplayCashEntryForm } from "./entry-form";
 
@@ -17,7 +18,7 @@ export default async function CaixaExpositoresPage() {
       </Card>
     );
   }
-  const { balance, monthIn, monthOut, entries } = await getDisplayCashOverview(
+  const { balance, monthIn, monthOut, monthOther, entries } = await getDisplayCashOverview(
     user.tenantId,
     monthRange(currentMonthStartISO())
   );
@@ -26,16 +27,15 @@ export default async function CaixaExpositoresPage() {
     <div className="space-y-4">
       <PageHeader
         title="Caixa dos Expositores"
-        description="Só o dinheiro em espécie recebido dos expositores. Separado do caixa da loja e sempre aberto."
+        description="Tudo o que você recebe dos expositores. Separado do caixa da loja e sempre aberto."
         actions={<BackLink />}
       />
 
-      <section aria-label="Resumo do caixa" className="grid grid-cols-2 gap-3 md:grid-cols-3">
-        <div className="col-span-2 grid md:col-span-1">
-          <StatTile label="Dinheiro no caixa agora" value={formatBRL(balance)} tone="green" icon={Wallet} />
-        </div>
-        <StatTile label="Entrou no mês" value={formatBRL(monthIn)} tone="blue" icon={ArrowDownLeft} />
-        <StatTile label="Saiu no mês" value={formatBRL(monthOut)} tone="amber" icon={ArrowUpRight} />
+      <section aria-label="Resumo do caixa" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile label="Dinheiro no caixa agora" value={formatBRL(balance)} tone="green" icon={Wallet} />
+        <StatTile label="Dinheiro que entrou no mês" value={formatBRL(monthIn)} tone="blue" icon={ArrowDownLeft} />
+        <StatTile label="Dinheiro que saiu no mês" value={formatBRL(monthOut)} tone="amber" icon={ArrowUpRight} />
+        <StatTile label="Pix e cartão no mês" value={formatBRL(monthOther)} tone="violet" icon={CreditCard} />
       </section>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -48,7 +48,7 @@ export default async function CaixaExpositoresPage() {
           <SectionTitle icon={History}>Histórico</SectionTitle>
           {entries.length === 0 ? (
             <p className="text-sm text-text-secondary">
-              Nada ainda. Quando você receber um acerto em dinheiro, ele aparece aqui.
+              Nada ainda. Quando você receber de um expositor, aparece aqui.
             </p>
           ) : (
             <ul className="divide-y divide-border">
@@ -57,7 +57,7 @@ export default async function CaixaExpositoresPage() {
                   <div className="min-w-0">
                     <p className="break-words font-medium text-foreground">{entry.description}</p>
                     <p className="text-xs text-text-secondary">
-                      {entry.type === "IN" ? "Entrada" : "Retirada"} · {formatDateTime(entry.createdAt)} ·{" "}
+                      {entry.type === "IN" ? "Entrada" : "Retirada"} · {PAYMENT_LABELS[entry.paymentMethod] ?? entry.paymentMethod} · {formatDateTime(entry.createdAt)} ·{" "}
                       {entry.userName}
                     </p>
                   </div>

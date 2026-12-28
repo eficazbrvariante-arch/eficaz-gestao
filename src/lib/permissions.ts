@@ -69,6 +69,15 @@ export function canEditSale(role: UserRole) {
 }
 
 /**
+ * Editar uma venda do caixa aberto: forma de pagamento e substituição de
+ * produto, sempre com foto de quem edita (ver `reviseSale`). Vendedor também
+ * pode (pedido do dono, 28/12/2026); preço e desconto continuam em `canEditSale`.
+ */
+export function canReviseSale(role: UserRole) {
+  return canSell(role);
+}
+
+/**
  * Ver a listagem geral de vendas (histórico completo, qualquer data).
  * Vendedor não tem esse acesso — pra achar uma venda antiga (ex.: pra
  * trocar um produto) ele usa a busca por número do cupom em /vendas/buscar.

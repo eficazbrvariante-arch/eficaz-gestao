@@ -14,6 +14,7 @@ import {
   resellerFinanceSchema,
   resellerPriceSchema,
   resellerSchema,
+  receiveFromDisplaySchema,
   settlementPaymentSchema,
   type ResellerFinanceInput,
   type DisplayInput,
@@ -26,6 +27,7 @@ import { setCashClosingReviewed } from "@/modules/reseller-portal/closing-review
 import { formatBRL } from "@/lib/format";
 import {
   loadDisplay,
+  receiveFromDisplay,
   receiveSettlement,
   returnFromDisplay,
   setDefaultResellerPrice,
@@ -438,6 +440,32 @@ export async function settleDisplayAction(
   revalidateDisplays(displayId);
   revalidatePath("/expositores/caixa");
   return { success: "Acerto registrado." };
+}
+
+/** Recebe um valor do expositor pelo topo da ficha (ver `receiveFromDisplay`). */
+export async function receiveFromDisplayAction(
+  displayId: string,
+  input: { paymentMethod: string; amount: number }
+): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user) return NO_PERMISSION;
+  const parsed = receiveFromDisplaySchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  const result = await receiveFromDisplay(user, displayId, parsed.data);
+  if (!result.ok) return { error: result.error };
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name,
+    action: "display.settlement_paid",
+    entity: "display",
+    entityId: displayId,
+    description: result.data.description,
+  });
+  revalidateDisplays(displayId);
+  revalidatePath("/expositores/caixa");
+  revalidatePath("/expositores/revendedores/[id]", "page");
+  return { success: `${formatBRL(parsed.data.amount)} no Caixa dos Expositores.` };
 }
 
 export async function receiveSettlementAction(

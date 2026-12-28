@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { formatBRL, formatDateTime, formatISODate, periodRange, todayISO } from "@/lib/format";
-import { canCancelSale, canManageRepairOrders, canSell, canViewAllSales } from "@/lib/permissions";
+import { canCancelSale, canManageRepairOrders, canReviseSale, canSell, canViewAllSales } from "@/lib/permissions";
 import { PeriodPicker } from "../relatorios/report-nav";
 
 const STATUS_FILTERS = [
@@ -23,7 +23,7 @@ function resolveSalesPeriod(searchParams: { de?: string; ate?: string }) {
 }
 
 /** Quantas vendas do caixa aberto o colaborador (não Admin/Gerente) consegue ver. */
-const SELLER_RECENT_LIMIT = 10;
+const SELLER_RECENT_LIMIT = 30;
 
 export default async function VendasPage({
   searchParams,
@@ -88,8 +88,7 @@ export default async function VendasPage({
   const showOsRows = canManageRepairOrders(user.role) && status !== "CANCELLED";
 
   // Colaborador (quem não é Admin/Gerente) só enxerga as últimas
-  // `SELLER_RECENT_LIMIT` vendas do caixa aberto — 30 de manhã + 30 à tarde
-  // continuam sendo só as 10 mais recentes. Admin/Gerente seguem com até 100.
+  // `SELLER_RECENT_LIMIT` vendas do caixa aberto. Admin/Gerente seguem com até 100.
   const rowLimit = seeAll ? 100 : SELLER_RECENT_LIMIT;
 
   const [sales, viewedRegister, repairOrderPayments] = await Promise.all([
@@ -104,6 +103,7 @@ export default async function VendasPage({
         customer: { select: { name: true } },
         seller: { select: { name: true } },
         payments: true,
+        cashRegister: { select: { status: true } },
         _count: { select: { items: true } },
       },
       orderBy: { number: "desc" },
@@ -153,6 +153,8 @@ export default async function VendasPage({
     statusLabel: string;
     statusClassName: string;
     comprovanteHref: string;
+    editHref: string | null;
+    edited: boolean;
     cancelHref: string | null;
   };
 
@@ -172,6 +174,11 @@ export default async function VendasPage({
         ? "rounded bg-red-50 px-2 py-0.5 text-xs text-red-700"
         : "rounded bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700",
     comprovanteHref: `/vendas/${sale.id}`,
+    editHref:
+      sale.status === "COMPLETED" && sale.cashRegister.status === "OPEN" && canReviseSale(user.role)
+        ? `/vendas/${sale.id}/editar`
+        : null,
+    edited: sale.editedAt !== null,
     cancelHref:
       sale.status === "COMPLETED" && canCancelSale(user.role) ? `/vendas/${sale.id}?cancelar=1` : null,
   }));
@@ -189,6 +196,8 @@ export default async function VendasPage({
     statusLabel: "Recebido",
     statusClassName: "rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-700",
     comprovanteHref: `/assistencia-tecnica/${payment.repairOrder.id}/cupom`,
+    editHref: null,
+    edited: false,
     cancelHref: null,
   }));
 
@@ -296,7 +305,19 @@ export default async function VendasPage({
                     </span>
                   </td>
                 )}
-                <td className="px-4 py-3 font-medium text-slate-900">{row.displayNumber}</td>
+                <td className="px-4 py-3 font-medium text-slate-900">
+                  {row.displayNumber}
+                  {/* Junto do número, e não no fim da linha: no celular o fim fica fora da tela. */}
+                  {row.editHref && (
+                    <Link
+                      href={row.editHref}
+                      aria-label={`Editar a venda ${row.displayNumber}`}
+                      className="mt-1 flex min-h-9 w-fit items-center rounded-md border border-slate-300 px-3 text-sm font-semibold text-slate-900 hover:bg-slate-50"
+                    >
+                      Editar
+                    </Link>
+                  )}
+                </td>
                 <td className="px-4 py-3 text-slate-500">{formatDateTime(row.createdAt)}</td>
                 <td className="px-4 py-3 text-slate-500">{row.customerName}</td>
                 <td className="px-4 py-3 text-slate-500">{row.sellerName}</td>
@@ -309,6 +330,7 @@ export default async function VendasPage({
                 </td>
                 <td className="px-4 py-3">
                   <span className={row.statusClassName}>{row.statusLabel}</span>
+                  {row.edited && <span className="mt-1 block text-xs text-slate-600">Editada</span>}
                 </td>
                 <td className="px-4 py-3 text-right">
                   <div className="flex justify-end gap-3">

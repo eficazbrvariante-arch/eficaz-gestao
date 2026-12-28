@@ -58,6 +58,7 @@ import {
 } from "./stock-forms";
 import { SalesPanel } from "./sales-panel";
 import { BalancePanel } from "./balance-panel";
+import { ReceiveForm } from "./receive-form";
 import { LoadForm, type LoadPrefill } from "./load-form";
 
 /** Dias inteiros desde a data (fora do render, para o componente continuar puro). */
@@ -222,7 +223,7 @@ export default async function ExpositorPage({
   const week = salesPeriods[salesPeriods.length - 1];
   const lastSettlement = display.settlements[0] ?? null;
   const sections = [
-    { href: "#vendas", label: "Vendas e saldo", icon: TrendingUp },
+    { href: "#vendas", label: "Vendas", icon: TrendingUp },
     { href: "#produtos", label: "Produtos", icon: Package },
     ...(retired
       ? []
@@ -256,6 +257,10 @@ export default async function ExpositorPage({
             </>
           }
         />
+
+        <BalancePanel balance={balance} pendingSales={pendingPdv.count}>
+          <ReceiveForm displayId={display.id} owed={balance.balance} pendingSales={pendingPdv.count} />
+        </BalancePanel>
 
         <section aria-label="Resumo do expositor" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           <StatTile label="Mercadoria (preço de venda)" value={formatBRL(value)} tone="green" icon={Package}>
@@ -310,7 +315,6 @@ export default async function ExpositorPage({
           <div className="min-w-0 space-y-4 xl:col-span-3">
             <Card id="vendas" className="scroll-mt-20">
               <SectionTitle icon={TrendingUp}>Quanto vendeu e como pagaram</SectionTitle>
-              <BalancePanel balance={balance} pendingSales={pendingPdv.count} />
               <SalesPanel periods={salesPeriods} />
             </Card>
           </div>

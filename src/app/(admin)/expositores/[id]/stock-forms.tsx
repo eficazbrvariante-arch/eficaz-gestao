@@ -51,7 +51,7 @@ export type DisplayItemRow = {
   transferPrice: number;
 };
 
-export type PendingPdvSummary = { count: number; units: number; total: number; transfer: number; gain: number };
+export type PendingPdvSummary = { count: number; units: number; total: number; transfer: number; gain: number; card: number };
 
 /**
  * Visita / acerto (conferência). Entra no acerto:
@@ -71,7 +71,6 @@ export function SettlementForm({
 }) {
   const router = useRouter();
   const [counts, setCounts] = useState<Record<string, string>>({});
-  const [paymentMethod, setPaymentMethod] = useState("");
   const [notes, setNotes] = useState("");
   const [explain, setExplain] = useState<Record<string, Explanation>>({});
   const [feedback, setFeedback] = useState<Feedback>({});
@@ -111,6 +110,7 @@ export function SettlementForm({
   const gross = round2(pendingPdv.total + unregistered.total);
   const transfer = round2(pendingPdv.transfer + unregistered.total + lossesCharged);
   const gain = round2(pendingPdv.total - pendingPdv.transfer);
+  const toReceive = round2(transfer - pendingPdv.card);
   const hasInvalid = rows.some((r) => r.invalid || r.overExplained || r.needsReason);
   const missingUnits = rows.reduce((acc, r) => acc + r.missing, 0);
   const nothing = pendingPdv.count === 0 && missingUnits === 0;
@@ -139,14 +139,12 @@ export function SettlementForm({
                 photos: LOSS_TYPES.includes(e.type) ? r.ex.photos : [],
               }))
           ),
-        paymentMethod: paymentMethod as "" | "CASH" | "PIX" | "DEBIT" | "CREDIT",
         notes,
       });
       setFeedback(result);
       if (result.success) {
         setCounts({});
         setExplain({});
-        setPaymentMethod("");
         setNotes("");
         router.refresh();
       }
@@ -249,31 +247,21 @@ export function SettlementForm({
             <span className="text-foreground">+ {formatBRL(lossesCharged)}</span>
           </div>
         )}
+        {pendingPdv.card > 0 && (
+          <div className="flex justify-between gap-3">
+            <span className="text-text-secondary">Cartão que já caiu na máquina da Eficaz BR</span>
+            <span className="shrink-0 text-foreground">− {formatBRL(pendingPdv.card)}</span>
+          </div>
+        )}
         <div className="mt-1 flex justify-between border-t border-border pt-1 font-semibold">
-          <span className="text-foreground">Total a receber</span>
-          <span className="text-success">{formatBRL(transfer)}</span>
+          <span className="text-foreground">{toReceive < 0 ? "Sobra a favor do expositor" : "Total a receber"}</span>
+          <span className="text-success">{formatBRL(Math.abs(toReceive))}</span>
         </div>
       </div>
 
-      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <Label htmlFor="settle-method">Recebimento</Label>
-          <Select id="settle-method" value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
-            <option value="">Receber depois (fica pendente)</option>
-            {Object.entries(PAYMENT_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>
-                Recebido agora — {label}
-              </option>
-            ))}
-          </Select>
-          {paymentMethod === "CASH" && (
-            <p className="mt-1 text-xs text-text-secondary">Entra no Caixa dos Expositores, não no caixa da loja.</p>
-          )}
-        </div>
-        <div>
-          <Label htmlFor="settle-notes">Observação</Label>
-          <Input id="settle-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
-        </div>
+      <div className="mb-3">
+        <Label htmlFor="settle-notes">Observação</Label>
+        <Input id="settle-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
       </div>
 
       <Button type="button" variant="brand" onClick={submit} disabled={isPending || hasInvalid || nothing}>
@@ -282,7 +270,7 @@ export function SettlementForm({
       <p className="mt-2 text-xs text-text-secondary">
         {nothing
           ? "Nada para acertar: nenhuma venda no PDV e a contagem bate com o sistema."
-          : "Deixe em branco o que bate com o sistema. Para repor, registre o acerto e depois faça uma nova carga."}
+          : "Deixe em branco o que bate com o sistema. O valor é recebido no topo da página. Para repor, registre o acerto e depois faça uma nova carga."}
       </p>
     </div>
   );
@@ -563,9 +551,7 @@ export function ReceiveSettlementForm({
       <Button type="button" variant="secondary" fullWidth={false} onClick={submit} disabled={isPending} className="py-1">
         {isPending ? "..." : "Receber"}
       </Button>
-      {method === "CASH" && (
-        <p className="w-full text-right text-xs text-text-secondary">Entra no Caixa dos Expositores.</p>
-      )}
+      <p className="w-full text-right text-xs text-text-secondary">Entra no Caixa dos Expositores.</p>
       {error && <p className="w-full text-right text-xs text-danger">{error}</p>}
     </div>
   );

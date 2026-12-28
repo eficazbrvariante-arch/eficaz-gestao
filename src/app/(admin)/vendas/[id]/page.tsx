@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { formatBRL, formatDate, formatDateTime, formatISODate, nameInitials } from "@/lib/format";
-import { canCancelSale, canEditSale, canViewAllSales } from "@/lib/permissions";
+import { canCancelSale, canEditSale, canReviseSale, canViewAllSales } from "@/lib/permissions";
 import { storeDisplayHost, storeOrigin } from "@/modules/catalog/tenant-resolver";
 import { warrantyEndISO } from "@/modules/sales/exchange-origin";
 import { getCustomerExchangeOrigins } from "@/modules/sales/exchange-origin-service";
@@ -72,6 +72,23 @@ export default async function ComprovantePage({
 
   if (!sale) notFound();
 
+  // Histórico das edições, com a foto de quem editou: só o Administrador vê.
+  const [edits, editPhotos] =
+    user.role === "ADMIN"
+      ? await Promise.all([
+          prisma.saleEdit.findMany({
+            where: { saleId: sale.id, tenantId: user.tenantId },
+            select: { id: true, userName: true, summary: true, createdAt: true },
+            orderBy: { createdAt: "desc" },
+          }),
+          prisma.saleEdit.findMany({
+            where: { saleId: sale.id, tenantId: user.tenantId, photo: { not: null } },
+            select: { id: true },
+          }),
+        ])
+      : [[], []];
+  const editsWithPhoto = new Set(editPhotos.map((edit) => edit.id));
+
   // Troca por defeito: a garantia conta da primeira compra. Se a venda inteira
   // repõe produtos de uma mesma compra, a nota impressa sai com a data dela; a
   // data real da troca continua aparecendo na tela.
@@ -135,6 +152,7 @@ export default async function ComprovantePage({
           existingCustomer={sale.customer ? { id: sale.customer.id, name: sale.customer.name } : null}
           canCancel={canCancelSale(user.role)}
           canEdit={canEdit}
+          canRevise={canReviseSale(user.role) && !isCancelled && sale.cashRegister.status === "OPEN"}
           canViewAllSales={canViewAllSales(user.role)}
           isAdmin={user.role === "ADMIN"}
           isCancelled={isCancelled}
@@ -144,6 +162,35 @@ export default async function ComprovantePage({
           editablePayments={editablePayments}
         />
       </div>
+
+      {edits.length > 0 && (
+        <section className="mb-4 max-w-2xl rounded-xl border border-border bg-surface p-4 shadow-sm print:hidden">
+          <h2 className="mb-1 text-base font-semibold text-foreground">Edições desta venda</h2>
+          <ul className="divide-y divide-border">
+            {edits.map((edit) => (
+              <li key={edit.id} className="flex gap-4 py-3">
+                {editsWithPhoto.has(edit.id) ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- rota protegida, só o Administrador vê
+                  <img
+                    src={`/api/vendas/edicoes/${edit.id}/foto`}
+                    alt={`Foto de ${edit.userName} ao salvar a edição`}
+                    className="h-28 w-28 shrink-0 rounded-md object-cover"
+                  />
+                ) : (
+                  <span className="grid h-28 w-28 shrink-0 place-items-center rounded-md border border-border text-xs text-text-secondary">
+                    Sem foto
+                  </span>
+                )}
+                <div className="min-w-0 text-sm">
+                  <p className="font-medium text-foreground">{edit.userName}</p>
+                  <p className="text-text-secondary">{formatDateTime(edit.createdAt)}</p>
+                  <p className="mt-1 whitespace-pre-line text-foreground">{edit.summary}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Comprovante */}
       <div

@@ -35,7 +35,7 @@ beforeAll(async () => {
   });
   a = await make("Ponto A");
   b = await make("Ponto B");
-  await createPdvNotice(tenantId, { id: user.id, name: user.name }, { authorId: user.id, message: "da loja" });
+  await createPdvNotice(tenantId, { id: user.id, name: user.name }, { authorId: user.id, message: "da loja" }, new Uint8Array([0xff, 0xd8, 1]));
   await createResellerPdvNotice(a, "do ponto A");
   await createResellerPdvNotice(b, "do ponto B");
 }, 60_000);

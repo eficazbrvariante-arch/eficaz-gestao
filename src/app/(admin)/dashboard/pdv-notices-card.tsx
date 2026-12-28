@@ -2,11 +2,12 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { Check, CircleCheck, ClipboardList, Clock, LayoutGrid, Reply, Store, Wrench, X } from "lucide-react";
+import { CameraOff, Check, CircleCheck, ClipboardList, Clock, LayoutGrid, Reply, Store, Wrench, X } from "lucide-react";
 import { clsx } from "@/lib/clsx";
 import { PdvNoticeReply } from "@/components/admin/pdv-notice-reply";
 import { Button } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/ui/card";
+import { Dialog } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PDV_NOTICE_MAX_LENGTH } from "@/lib/validations/pdv-notice";
@@ -47,13 +48,30 @@ function NoticeTags({ notice }: { notice: PdvNoticeView }) {
         <StateIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         {notice.reply ? "Respondida" : pending ? "Falta responder" : "Vista, sem resposta"}
       </span>
+      {notice.cameraFailed && (
+        <span className={clsx(TAG, "border-border bg-surface text-warning")}>
+          <CameraOff aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+          Sem foto: a câmera não abriu
+        </span>
+      )}
     </p>
   );
 }
 
-function Notice({ notice }: { notice: PdvNoticeView }) {
+function Notice({ notice, onPhoto }: { notice: PdvNoticeView; onPhoto: () => void }) {
   return (
-    <div className="min-w-0 flex-1">
+    <div className="flow-root min-w-0 flex-1">
+      {notice.hasPhoto && (
+        <button
+          type="button"
+          onClick={onPhoto}
+          aria-label={`Ampliar a foto de quem mandou: ${notice.authorName}`}
+          className="float-right mb-1 ml-3 overflow-hidden rounded-lg border border-border hover:border-border-active"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element -- rota protegida, só o Administrador vê */}
+          <img src={`/api/pdv/avisos/${notice.id}/foto`} alt="" loading="lazy" className="h-16 w-16 object-cover" />
+        </button>
+      )}
       <NoticeTags notice={notice} />
       <p className="whitespace-pre-wrap break-words text-sm text-foreground">{notice.message}</p>
       <p className="mt-0.5 text-xs text-text-secondary">
@@ -134,6 +152,7 @@ function ServiceNotice({ service }: { service: RepairNoticeView }) {
 export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOverview; className?: string }) {
   const { data, offline, setData } = useAutoRefresh(initial, loadOverview);
   const [feedback, setFeedback] = useState<{ origin: PdvNoticeView["origin"]; ok: boolean; text: string } | null>(null);
+  const [photoOf, setPhotoOf] = useState<PdvNoticeView | null>(null);
   const [replyingId, setReplyingId] = useState<string | null>(null);
   // Fica aqui, e não no campo, para a atualização automática não apagar o que está sendo escrito.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -326,7 +345,7 @@ export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOver
                     row.notice.read ? "border-border" : "border-sky-500/40 bg-sky-500/10"
                   )}
                 >
-                  <Notice notice={row.notice} />
+                  <Notice notice={row.notice} onPhoto={() => setPhotoOf(row.notice)} />
                   {actions(row.notice)}
                 </li>
               )
@@ -341,6 +360,26 @@ export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOver
     <div className={clsx("flex min-w-0 flex-col gap-4", className)}>
       {panel("STORE")}
       {panel("DISPLAY")}
+      <Dialog
+        open={photoOf !== null}
+        onClose={() => setPhotoOf(null)}
+        title={`Mandou como: ${photoOf?.authorName ?? ""}`}
+        description={photoOf?.createdAt}
+        footer={
+          <Button type="button" variant="secondary" fullWidth={false} className="min-h-11 px-5" onClick={() => setPhotoOf(null)}>
+            Fechar
+          </Button>
+        }
+      >
+        {photoOf && (
+          // eslint-disable-next-line @next/next/no-img-element -- rota protegida, só o Administrador vê
+          <img
+            src={`/api/pdv/avisos/${photoOf.id}/foto`}
+            alt={`Foto de quem mandou o aviso como ${photoOf.authorName}`}
+            className="aspect-square w-full rounded-lg object-cover"
+          />
+        )}
+      </Dialog>
     </div>
   );
 }

@@ -91,6 +91,7 @@ export function SaleActions({
   existingCustomer,
   canCancel,
   canEdit,
+  canRevise,
   canViewAllSales,
   isAdmin,
   isCancelled,
@@ -111,6 +112,8 @@ export function SaleActions({
   canCancel: boolean;
   /** Só ADMIN, venda não cancelada e caixa ainda aberto — ver `canEditSale`. */
   canEdit: boolean;
+  /** Trocar produto ou pagamento, na tela `/editar` — ver `canReviseSale`. */
+  canRevise: boolean;
   canViewAllSales: boolean;
   /** Só ADMIN pode cancelar sem gerar crédito de loja (`skipCredit`). */
   isAdmin: boolean;
@@ -390,13 +393,21 @@ export function SaleActions({
             Buscar outra venda
           </Link>
         )}
+        {canRevise && (
+          <Link
+            href={`/vendas/${saleId}/editar`}
+            className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-slate-50"
+          >
+            Editar produto ou pagamento
+          </Link>
+        )}
         {canEdit && (
           <button
             type="button"
             onClick={() => (showEdit ? setShowEdit(false) : openEdit())}
             className="rounded-md border border-amber-300 bg-white px-4 py-2 text-sm font-medium text-amber-700 hover:bg-amber-50"
           >
-            Editar venda
+            Corrigir preço ou desconto
           </button>
         )}
         {canCancel && !isCancelled && (

@@ -25,6 +25,9 @@ export type PdvNoticeView = {
   /** Para misturar com as OS na ordem certa. */
   createdAtMs: number;
   read: boolean;
+  /** Foto de quem mandou, em `/api/pdv/avisos/[id]/foto` (só o Administrador abre). */
+  hasPhoto: boolean;
+  cameraFailed: boolean;
   reply: { text: string; byName: string; at: string } | null;
 };
 
@@ -52,7 +55,12 @@ type NoticeRow = {
   reply: string | null;
   repliedAt: Date | null;
   repliedByName: string | null;
+  cameraFailed: boolean;
+  photo: { noticeId: string } | null;
 };
+
+/** Só se tem foto, nunca a imagem. */
+const WITH_PHOTO_FLAG = { photo: { select: { noticeId: true } } } as const;
 
 const toView = (row: NoticeRow): PdvNoticeView => ({
   id: row.id,
@@ -63,6 +71,8 @@ const toView = (row: NoticeRow): PdvNoticeView => ({
   createdAt: formatDateTime(row.createdAt),
   createdAtMs: row.createdAt.getTime(),
   read: row.readAt !== null,
+  hasPhoto: row.photo !== null,
+  cameraFailed: row.cameraFailed,
   reply:
     row.reply && row.repliedAt
       ? { text: row.reply, byName: row.repliedByName ?? "Administrador", at: formatDateTime(row.repliedAt) }
@@ -73,11 +83,13 @@ const toView = (row: NoticeRow): PdvNoticeView => ({
 export async function listRecentPdvNotices(tenantId: string, now = new Date()): Promise<PdvNoticeView[]> {
   const [latest, replied] = await Promise.all([
     prisma.pdvNotice.findMany({
+      include: WITH_PHOTO_FLAG,
       where: { tenantId, resellerId: null },
       orderBy: { createdAt: "desc" },
       take: PDV_LIST_LIMIT,
     }),
     prisma.pdvNotice.findMany({
+      include: WITH_PHOTO_FLAG,
       where: { tenantId, resellerId: null, repliedAt: { gte: new Date(now.getTime() - RECENT_REPLY_MS) } },
       orderBy: { repliedAt: "desc" },
       take: PDV_LIST_LIMIT,
@@ -92,7 +104,8 @@ export async function listRecentPdvNotices(tenantId: string, now = new Date()): 
 export async function createPdvNotice(
   tenantId: string,
   sentBy: { id: string; name: string },
-  input: PdvNoticeInput
+  input: Pick<PdvNoticeInput, "authorId" | "message">,
+  photo: Uint8Array<ArrayBuffer> | null = null
 ): Promise<{ ok: true; notice: { id: string; authorName: string; message: string } } | { ok: false; error: string }> {
   const author = await prisma.user.findFirst({
     where: { id: input.authorId, tenantId, active: true },
@@ -108,6 +121,8 @@ export async function createPdvNotice(
       authorName: author.name,
       sentById: sentBy.id,
       sentByName: sentBy.name,
+      cameraFailed: photo === null,
+      ...(photo && { photo: { create: { photo } } }),
     },
     select: { id: true, authorName: true, message: true },
   });
@@ -117,6 +132,7 @@ export async function createPdvNotice(
 /** Conversa de um único PDV de expositor. */
 export async function listResellerPdvNotices(tenantId: string, resellerId: string): Promise<PdvNoticeView[]> {
   const rows = await prisma.pdvNotice.findMany({
+    include: WITH_PHOTO_FLAG,
     where: { tenantId, resellerId },
     orderBy: { createdAt: "desc" },
     take: RESELLER_LIST_LIMIT,
@@ -150,11 +166,13 @@ export async function getPdvNoticesOverview(tenantId: string, now = new Date()):
     const [count, unread, read] = await Promise.all([
       prisma.pdvNotice.count({ where: { tenantId, resellerId, readAt: null } }),
       prisma.pdvNotice.findMany({
+        include: WITH_PHOTO_FLAG,
         where: { tenantId, resellerId, readAt: null },
         orderBy: { createdAt: "desc" },
         take: UNREAD_LIMIT,
       }),
       prisma.pdvNotice.findMany({
+        include: WITH_PHOTO_FLAG,
         where: { tenantId, resellerId, readAt: { not: null } },
         orderBy: { createdAt: "desc" },
         take: READ_LIMIT,

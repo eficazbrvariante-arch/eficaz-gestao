@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 export type AuditAction =
   | "sale.cancel"
   | "sale.edit"
+  | "sale.revise"
   | "sale.payment_method_edit"
   | "sale.item_defect"
   | "product.initial_price"
@@ -98,6 +99,7 @@ export type AuditAction =
 
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "sale.cancel": "Venda cancelada",
+  "sale.revise": "Venda editada no caixa aberto (pagamento ou produto)",
   "sale.edit": "Preço/desconto (e, se for o caso, total e pagamento) corrigido em venda concluída",
   "sale.payment_method_edit": "Forma de pagamento corrigida em venda concluída",
   "sale.item_defect": "Troca por defeito registrada",

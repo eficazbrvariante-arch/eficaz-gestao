@@ -147,6 +147,7 @@ model Tenant {
   cashRegisters                  CashRegister[]
   cashMovements                  CashMovement[]
   displayCashEntries             DisplayCashEntry[]
+  saleEdits                      SaleEdit[]
   sales                          Sale[]
   saleItemDefects                SaleItemDefect[]
   orders                         Order[]
@@ -1333,10 +1334,32 @@ model Sale {
   convenioRedemption  ConvenioRedemption?
   creditoEficazUsages CreditoEficazUsage[]
   commissionPayment   CommissionPaymentSale?
+  edits               SaleEdit[]
 
   @@unique([tenantId, number])
   @@index([tenantId, createdAt])
   @@map("sales")
+}
+
+/// Cada edição feita no caixa aberto (`reviseSale`): quem, o que mudou e a foto
+/// de quem editou. A foto fica no banco, e não no Blob, por ser pequena (~15 KB)
+/// e só poder ser vista pelo Administrador. Usuário sem FK de propósito.
+model SaleEdit {
+  id        String   @id @default(cuid())
+  tenantId  String
+  saleId    String
+  userId    String
+  userName  String
+  summary   String
+  /// JPEG. Nulo quando quem editou foi o Administrador.
+  photo     Bytes?
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sale   Sale   @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@index([saleId, createdAt])
+  @@map("sale_edits")
 }
 
 model SaleItem {
@@ -3156,8 +3179,9 @@ enum DisplayCashEntryType {
   OUT
 }
 
-/// Caixa dos Expositores: dinheiro recebido dos expositores, separado do caixa
-/// da loja (`CashRegister`). Saldo = entradas − saídas. Usuário e acerto sem FK
+/// Caixa dos Expositores: o que foi recebido dos expositores, separado do caixa
+/// da loja (`CashRegister`). Dinheiro na mão = entradas − saídas em `CASH`; Pix e
+/// cartão ficam registrados à parte. Usuário e acerto sem FK
 /// de propósito: o lançamento guarda o nome e continua valendo sem eles.
 model DisplayCashEntry {
   id           String               @id @default(cuid())
@@ -3165,7 +3189,8 @@ model DisplayCashEntry {
   type         DisplayCashEntryType
   amount       Decimal              @db.Decimal(12, 2)
   description  String
-  /// Acerto recebido em dinheiro. Nulo = lançamento feito à mão.
+  paymentMethod PaymentMethod        @default(CASH)
+  /// Acerto recebido. Nulo = lançamento feito à mão ou recebimento de vários acertos.
   settlementId String?
   userId       String
   userName     String
@@ -3512,11 +3537,25 @@ model PdvNotice {
   reply         String?
   repliedAt     DateTime?
   repliedByName String?
+  /// Aviso da loja mandado sem foto porque a câmera não abriu.
+  cameraFailed  Boolean   @default(false)
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  photo  PdvNoticePhoto?
 
   @@index([tenantId, createdAt])
   @@index([tenantId, readAt, createdAt])
   @@index([tenantId, resellerId, createdAt])
   @@map("pdv_notices")
+}
+
+/// Foto de quem mandou o aviso (JPEG, ~10 KB). Em tabela própria para as listas
+/// de avisos, que se atualizam sozinhas, nunca carregarem as imagens.
+model PdvNoticePhoto {
+  noticeId String @id
+  photo    Bytes
+
+  notice PdvNotice @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+
+  @@map("pdv_notice_photos")
 }
