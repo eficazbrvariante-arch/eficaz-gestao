@@ -78,8 +78,8 @@ export type NavItem = {
   available: boolean;
   /** Se ausente, o item é visível para todos os papéis. */
   visibleTo?: (role: UserRole) => boolean;
-  /** Botão amarelo, à vista mesmo com o grupo fechado. Só para um item: destacar vários não destaca nenhum. */
-  pinned?: true;
+  /** Botão de cor fixa (azul e amarelo da bandeira). Só para estes dois: destacar vários não destaca nenhum. */
+  tone?: "blue" | "yellow";
 };
 
 export const NAV_ITEMS: NavItem[] = [
@@ -95,6 +95,20 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Estoque", href: "/estoque", available: true, group: "principal", icon: Boxes, visibleTo: canManageStock },
   { label: "Ponto", href: "/ponto", available: true, group: "principal", icon: Clock },
   {
+    label: "Assistência Técnica",
+    href: "/assistencia-tecnica",
+    available: true, group: "principal", icon: Wrench,
+    visibleTo: canManageRepairOrders,
+    tone: "blue",
+  },
+  {
+    label: "Expositores",
+    href: "/expositores",
+    available: true, group: "principal", icon: Store,
+    visibleTo: canManageDisplays,
+    tone: "yellow",
+  },
+  {
     label: "Painel de Ponto",
     href: "/ponto/painel",
     available: true, group: "equipe", icon: CalendarClock,
@@ -102,13 +116,6 @@ export const NAV_ITEMS: NavItem[] = [
   },
   { label: "Clientes", href: "/clientes", available: true, group: "atendimento", icon: Users },
   { label: "Fornecedores", href: "/fornecedores", available: true, group: "produtos", icon: Truck, visibleTo: canManageProducts },
-  { label: "Expositores", href: "/expositores", available: true, group: "produtos", icon: Store, visibleTo: canManageDisplays, pinned: true },
-  {
-    label: "Assistência Técnica",
-    href: "/assistencia-tecnica",
-    available: true, group: "atendimento", icon: Wrench,
-    visibleTo: canManageRepairOrders,
-  },
   {
     label: "Ranking de Comissão",
     href: "/colaboradores/ranking-comissao",

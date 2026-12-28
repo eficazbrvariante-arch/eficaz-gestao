@@ -10,6 +10,12 @@ import { activeNavHref, navGroupsForRole, type NavGroupId, type NavItem } from "
 import { useMobileSidebar } from "./mobile-sidebar-context";
 import type { UserRole } from "@/generated/prisma/enums";
 
+/** Azul e amarelo da bandeira. O azul é escuro como o fundo do menu, por isso tem contorno. */
+const TONES: Record<NonNullable<NavItem["tone"]>, string> = {
+  blue: "bg-[#002776] text-white ring-1 ring-inset ring-[#5b84d6] hover:bg-[#0a3a9c]",
+  yellow: "bg-[#ffdf00] text-[#0a0f0d] hover:bg-[#ffe940]",
+};
+
 function NavLink({ item, isActive }: { item: NavItem; isActive: boolean }) {
   const Icon = item.icon;
   if (!item.available) {
@@ -27,10 +33,11 @@ function NavLink({ item, isActive }: { item: NavItem; isActive: boolean }) {
       aria-current={isActive ? "page" : undefined}
       className={clsx(
         "flex min-h-10 items-center gap-3 rounded-xl px-4 py-2 text-[15px] transition-colors duration-150",
-        // Amarelo da bandeira. A página aberta ganha o contorno, já que a cor é fixa.
-        item.pinned && "bg-[#ffdf00] font-semibold text-[#0a0f0d] shadow hover:bg-[#ffe940]",
-        item.pinned && isActive && "ring-2 ring-white",
-        !item.pinned &&
+        item.tone && "font-semibold shadow",
+        item.tone && TONES[item.tone],
+        // Com a cor fixa, a página aberta ganha o contorno branco.
+        item.tone && isActive && "outline-2 -outline-offset-2 outline-white",
+        !item.tone &&
           (isActive ? "bg-brand font-semibold text-brand-contrast shadow" : "text-foreground hover:bg-surface-hover")
       )}
     >
@@ -137,7 +144,6 @@ export function Sidebar({ role }: { role: UserRole }) {
 
             const hasActive = group.items.some((item) => item.href === activeHref);
             const expanded = toggled[group.id] ?? hasActive;
-            const shown = expanded ? group.items : group.items.filter((item) => item.pinned);
             const panelId = `menu-${group.id}`;
             return (
               <div key={group.id} className="border-t border-border pt-1">
@@ -157,8 +163,8 @@ export function Sidebar({ role }: { role: UserRole }) {
                     className={clsx("h-4 w-4 shrink-0 text-text-secondary", expanded && "rotate-180")}
                   />
                 </button>
-                <div id={panelId} hidden={shown.length === 0} className="space-y-1 pb-1">
-                  {renderLinks(shown)}
+                <div id={panelId} hidden={!expanded} className="space-y-1 pb-1">
+                  {renderLinks(group.items)}
                 </div>
               </div>
             );

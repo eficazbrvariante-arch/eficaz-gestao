@@ -23,6 +23,15 @@ describe("navGroupsForRole", () => {
     expect([...grouped].sort()).toEqual(navItemsForRole(role).map((i) => i.href).sort());
   });
 
+  it("Assistência e Expositores ficam fixos no fim da parte sempre à vista, nesta ordem", () => {
+    const principal = navGroupsForRole("ADMIN").groups[0];
+    expect(principal.id).toBe("principal");
+    expect(principal.items.slice(-2).map((i) => [i.href, i.tone])).toEqual([
+      ["/assistencia-tecnica", "blue"],
+      ["/expositores", "yellow"],
+    ]);
+  });
+
   it("menu curto fica todo aberto; o do Administrador usa grupos", () => {
     expect(navGroupsForRole("SELLER").flat).toBe(true);
     expect(navGroupsForRole("STOCKIST").flat).toBe(true);
