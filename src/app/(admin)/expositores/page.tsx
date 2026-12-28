@@ -42,6 +42,7 @@ import {
   getDisplaysOverview,
   getFinancialAlerts,
 } from "@/modules/displays/display-service";
+import { hasDisplayCashAccess } from "@/modules/displays/display-cash-service";
 import { summarizeSalesPeriods } from "@/modules/displays/sales-periods";
 import { listStoreCashClosings } from "@/modules/reseller-portal/closing-review";
 import { prisma } from "@/lib/prisma";
@@ -80,7 +81,7 @@ export default async function ExpositoresPage() {
   const showCost = canViewProductCost(user.role);
   const month = monthRange(currentMonthStartISO());
 
-  const [{ displays, totals, resellerCounts }, openRequests, financialAlerts, newClosings, indicators, salesByDisplay] =
+  const [{ displays, totals, resellerCounts }, openRequests, financialAlerts, newClosings, indicators, salesByDisplay, hasCash] =
     await Promise.all([
       getDisplaysOverview(user.tenantId),
       prisma.restockRequest.count({ where: { tenantId: user.tenantId, status: { in: ["OPEN", "PARTIAL"] } } }),
@@ -88,6 +89,7 @@ export default async function ExpositoresPage() {
       listStoreCashClosings(user.tenantId, { onlyPending: true, take: 200 }),
       isAdmin ? getDisplayIndicators(user.tenantId, month.start, month.end) : null,
       getDisplaySalesPeriods(user.tenantId),
+      hasDisplayCashAccess(user),
     ]);
   const noSales = summarizeSalesPeriods([]);
 
@@ -218,6 +220,7 @@ export default async function ExpositoresPage() {
 
   const shortcuts: { label: string; hint: string; href: string; icon: LucideIcon; primary?: boolean }[] = [
     { label: "Novo expositor", hint: "Cadastrar", href: "/expositores/novo", icon: Plus, primary: true },
+    ...(hasCash ? [{ label: "Caixa", hint: "Dos expositores", href: "/expositores/caixa", icon: Wallet }] : []),
     { label: "Mapa", hint: "Ver os pontos", href: "/expositores/mapa", icon: MapIcon },
     ...(isAdmin
       ? [{ label: "Indicadores", hint: "Lucro e retorno", href: "/expositores/indicadores", icon: ChartColumn }]

@@ -16,6 +16,7 @@ import {
   changeUserRoleAction,
   toggleUserActiveAction,
   resetUserPasswordAction,
+  setUserCanAccessDisplayCashAction,
   setUserCanEnterProductCostAction,
 } from "./actions";
 import { Input } from "@/components/ui/input";
@@ -137,6 +138,7 @@ export function UserRowActions({
   active,
   isSelf,
   canEnterProductCost,
+  canAccessDisplayCash,
 }: {
   userId: string;
   userName: string;
@@ -145,6 +147,8 @@ export function UserRowActions({
   isSelf: boolean;
   /** Só aparece pra Gerente — ver `User.canEnterProductCost`. */
   canEnterProductCost: boolean;
+  /** Só aparece pra Gerente — ver `User.canAccessDisplayCash`. */
+  canAccessDisplayCash: boolean;
 }) {
   const [feedback, setFeedback] = useState<Feedback>();
   const [showReset, setShowReset] = useState(false);
@@ -170,6 +174,14 @@ export function UserRowActions({
     setFeedback(undefined);
     startTransition(async () => {
       const result = await setUserCanEnterProductCostAction(userId, enabled);
+      if (result?.error) setFeedback({ type: "error", message: result.error });
+    });
+  }
+
+  function toggleDisplayCash(enabled: boolean) {
+    setFeedback(undefined);
+    startTransition(async () => {
+      const result = await setUserCanAccessDisplayCashAction(userId, enabled);
       if (result?.error) setFeedback({ type: "error", message: result.error });
     });
   }
@@ -224,6 +236,18 @@ export function UserRowActions({
             onChange={(e) => toggleProductCost(e.target.checked)}
           />
           Pode lançar custo no cadastro de produto
+        </label>
+      )}
+
+      {role === "MANAGER" && (
+        <label className="flex items-center justify-end gap-2 text-xs text-slate-600">
+          <input
+            type="checkbox"
+            checked={canAccessDisplayCash}
+            disabled={isPending}
+            onChange={(e) => toggleDisplayCash(e.target.checked)}
+          />
+          Pode acessar o Caixa dos Expositores
         </label>
       )}
 

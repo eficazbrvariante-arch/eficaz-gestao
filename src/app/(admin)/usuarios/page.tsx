@@ -22,6 +22,7 @@ export default async function UsuariosPage() {
       active: true,
       lastLoginAt: true,
       canEnterProductCost: true,
+      canAccessDisplayCash: true,
     },
   });
 
@@ -105,6 +106,7 @@ export default async function UsuariosPage() {
                       active={row.active}
                       isSelf={row.id === user.id}
                       canEnterProductCost={row.canEnterProductCost}
+                      canAccessDisplayCash={row.canAccessDisplayCash}
                     />
                   </td>
                 </tr>

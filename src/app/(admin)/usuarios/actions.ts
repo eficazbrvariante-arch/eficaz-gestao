@@ -244,3 +244,33 @@ export async function setUserCanEnterProductCostAction(userId: string, enabled: 
   revalidatePath("/usuarios");
   return { success: `${target.name}: permissão de custo ${enabled ? "liberada" : "bloqueada"}.` };
 }
+
+/** Liga/desliga, por Gerente, o acesso ao Caixa dos Expositores (`User.canAccessDisplayCash`). */
+export async function setUserCanAccessDisplayCashAction(userId: string, enabled: boolean) {
+  const actor = await requireUser();
+  if (!canManageSettings(actor.role)) {
+    return { error: "Seu perfil não tem permissão para gerenciar usuários." };
+  }
+
+  const target = await prisma.user.findFirst({
+    where: { id: userId, tenantId: actor.tenantId },
+    select: { id: true, name: true, role: true },
+  });
+  if (!target) return { error: "Usuário não encontrado." };
+  if (target.role !== "MANAGER") return { error: "Essa opção só vale para Gerente." };
+
+  await prisma.user.update({ where: { id: target.id }, data: { canAccessDisplayCash: enabled } });
+
+  await recordAudit({
+    tenantId: actor.tenantId,
+    userId: actor.id,
+    userName: actor.name ?? actor.email ?? "Usuário",
+    action: "user.display_cash_permission_change",
+    entity: "User",
+    entityId: target.id,
+    description: `${enabled ? "Liberou" : "Bloqueou"} ${target.name} no Caixa dos Expositores.`,
+  });
+
+  revalidatePath("/usuarios");
+  return { success: `${target.name}: Caixa dos Expositores ${enabled ? "liberado" : "bloqueado"}.` };
+}

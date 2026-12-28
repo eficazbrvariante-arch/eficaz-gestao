@@ -9,6 +9,7 @@ import {
   displaySettlementSchema,
   type DisplaySettlementInput,
 } from "@/lib/validations/display";
+import { recordDisplayCashReceipt } from "./display-cash-service";
 import { resolveTransferPrice, round2, summarizeLines } from "./transfer";
 import { computeDisplayBalance, computeFinancialPosition, dueDateFor, restockBlockReason, settlementOutstanding } from "./financial";
 import { RESTOCK_WINDOW_DAYS, restockStatusFor, suggestRestock } from "./restock";
@@ -32,8 +33,8 @@ import {
  * acerto junta as vendas feitas no PDV do portal (já baixadas do saldo) com o
  * que faltou na contagem da visita sem venda registrada, e registra o repasse
  * a receber (ver `transfer.ts`: ganho do revendedor = venda − repasse). Recebido em
- * dinheiro, vira um suprimento no caixa aberto — entra na conferência da gaveta
- * como qualquer outro dinheiro que chega no balcão.
+ * dinheiro, entra no Caixa dos Expositores (`display-cash-service.ts`), nunca no
+ * caixa da loja.
  */
 
 type Actor = { id: string; name: string; tenantId: string };
@@ -71,38 +72,6 @@ async function findDisplay(tx: Tx, tenantId: string, displayId: string) {
   if (!display) throw new DisplayError("Expositor não encontrado.");
   if (display.status === "RETIRED") throw new DisplayError("Este expositor está aposentado.");
   return display;
-}
-
-/** Lança o dinheiro recebido num acerto no caixa aberto, como suprimento. */
-async function recordCashReceipt(
-  tx: Tx,
-  actor: Actor,
-  amount: number,
-  description: string
-): Promise<string> {
-  const register = await tx.cashRegister.findFirst({
-    where: { tenantId: actor.tenantId, status: "OPEN" },
-    orderBy: { openedAt: "desc" },
-    select: { id: true },
-  });
-  if (!register) {
-    throw new DisplayError(
-      "Abra o caixa para receber em dinheiro — ou escolha Pix/cartão, ou deixe a receber."
-    );
-  }
-  const movement = await tx.cashMovement.create({
-    data: {
-      tenantId: actor.tenantId,
-      cashRegisterId: register.id,
-      type: "SUPPLY",
-      amount,
-      description,
-      performedById: actor.id,
-      userId: actor.id,
-    },
-    select: { id: true },
-  });
-  return movement.id;
 }
 
 async function run<T>(fn: () => Promise<T>): Promise<ServiceResult<T>> {
@@ -531,16 +500,6 @@ export async function settleDisplay(
 
       const paid = !!paymentMethod || netAmount === 0;
       const createdAt = new Date();
-      const cashMovementId =
-        paymentMethod === "CASH" && netAmount > 0
-          ? await recordCashReceipt(
-              tx,
-              actor,
-              netAmount,
-              `Acerto expositor ${display.code}${display.reseller ? ` — ${display.reseller.name}` : ""}`
-            )
-          : null;
-
       const settlement = await tx.displaySettlement.create({
         data: {
           tenantId: actor.tenantId,
@@ -559,7 +518,6 @@ export async function settleDisplay(
           paidAmount: paid ? netAmount : 0,
           paymentMethod: netAmount > 0 ? (paymentMethod as PaymentMethod | null) : null,
           paidAt: paid ? createdAt : null,
-          cashMovementId,
           createdAt,
           notes: parsed.data.notes || null,
           userId: actor.id,
@@ -574,10 +532,16 @@ export async function settleDisplay(
             amount: netAmount,
             paymentMethod: paymentMethod as PaymentMethod,
             paidAt: createdAt,
-            cashMovementId,
             userId: actor.id,
           },
         });
+        if (paymentMethod === "CASH") {
+          await recordDisplayCashReceipt(tx, actor, {
+            amount: netAmount,
+            description: `Acerto expositor ${display.code}${display.reseller ? ` — ${display.reseller.name}` : ""}`,
+            settlementId: settlement.id,
+          });
+        }
       }
 
       if (pendingSales.length > 0) {
@@ -825,16 +789,6 @@ export async function receiveSettlement(
       if (amount > outstanding) {
         throw new DisplayError(`O valor passa do que falta receber (${formatBRL(outstanding)}).`);
       }
-      const cashMovementId =
-        paymentMethod === "CASH"
-          ? await recordCashReceipt(
-              tx,
-              actor,
-              amount,
-              `Acerto expositor ${settlement.display.code}${settlement.reseller ? ` — ${settlement.reseller.name}` : ""}`
-            )
-          : null;
-
       const paidAfter = round2(paidBefore + amount);
       const settled = paidAfter >= netAmount;
       // Condicional no valor pago lido: dois cliques não recebem duas vezes.
@@ -843,8 +797,6 @@ export async function receiveSettlement(
         data: {
           paidAmount: paidAfter,
           ...(settled ? { paidAt: new Date(), paymentMethod } : {}),
-          // O suprimento do caixa fica em cada pagamento; no acerto só o da quitação, se em dinheiro.
-          ...(settled && cashMovementId ? { cashMovementId } : {}),
         },
       });
       if (updated.count === 0) throw new DisplayError("Este acerto mudou agora há pouco. Atualize a tela.");
@@ -854,11 +806,17 @@ export async function receiveSettlement(
           settlementId: settlement.id,
           amount,
           paymentMethod,
-          cashMovementId,
           notes: options.notes || null,
           userId: actor.id,
         },
       });
+      if (paymentMethod === "CASH") {
+        await recordDisplayCashReceipt(tx, actor, {
+          amount,
+          description: `Acerto expositor ${settlement.display.code}${settlement.reseller ? ` — ${settlement.reseller.name}` : ""}`,
+          settlementId: settlement.id,
+        });
+      }
 
       return {
         settled,

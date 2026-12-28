@@ -267,7 +267,7 @@ export function SettlementForm({
             ))}
           </Select>
           {paymentMethod === "CASH" && (
-            <p className="mt-1 text-xs text-text-secondary">Entra como suprimento no caixa aberto.</p>
+            <p className="mt-1 text-xs text-text-secondary">Entra no Caixa dos Expositores, não no caixa da loja.</p>
           )}
         </div>
         <div>
@@ -563,6 +563,9 @@ export function ReceiveSettlementForm({
       <Button type="button" variant="secondary" fullWidth={false} onClick={submit} disabled={isPending} className="py-1">
         {isPending ? "..." : "Receber"}
       </Button>
+      {method === "CASH" && (
+        <p className="w-full text-right text-xs text-text-secondary">Entra no Caixa dos Expositores.</p>
+      )}
       {error && <p className="w-full text-right text-xs text-danger">{error}</p>}
     </div>
   );

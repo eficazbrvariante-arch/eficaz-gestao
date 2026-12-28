@@ -436,7 +436,7 @@ export async function settleDisplayAction(
     description: result.data.description,
   });
   revalidateDisplays(displayId);
-  revalidatePath("/caixa");
+  revalidatePath("/expositores/caixa");
   return { success: "Acerto registrado." };
 }
 
@@ -464,7 +464,7 @@ export async function receiveSettlementAction(
   });
   revalidateDisplays();
   revalidatePath("/expositores/[id]", "page");
-  revalidatePath("/caixa");
+  revalidatePath("/expositores/caixa");
   revalidatePath("/expositores/revendedores/[id]", "page");
   return { success: result.data.settled ? "Acerto quitado." : "Parcela registrada." };
 }

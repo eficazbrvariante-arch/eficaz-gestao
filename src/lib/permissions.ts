@@ -175,6 +175,14 @@ export function canEnterProductCostOnCreate(role: UserRole, userCanEnterProductC
 }
 
 /**
+ * Caixa dos Expositores, separado do caixa da loja. Gerente só quando o Admin
+ * liga `User.canAccessDisplayCash` pra aquela pessoa (pedido do dono, 28/12/2026).
+ */
+export function canAccessDisplayCash(role: UserRole, userCanAccessDisplayCash: boolean) {
+  return role === "ADMIN" || (role === "MANAGER" && userCanAccessDisplayCash);
+}
+
+/**
  * Ver faturamento: Relatórios, Analytics, números financeiros do dashboard e
  * total consolidado do caixa. Só ADMIN — Gerente saiu por decisão do dono
  * (11/09/2026); abre e fecha caixa como o vendedor, sem ver o faturamento.

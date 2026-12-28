@@ -30,6 +30,7 @@ export type AuditAction =
   | "user.activate"
   | "user.password_reset"
   | "user.product_cost_permission_change"
+  | "user.display_cash_permission_change"
   | "settings.company"
   | "settings.catalog"
   | "settings.delivery"
@@ -85,6 +86,7 @@ export type AuditAction =
   | "display.min_quantity"
   | "display.settlement"
   | "display.settlement_paid"
+  | "display_cash.entry"
   | "reseller.portal_access"
   | "restock.handle"
   | "cash_closing.review"
@@ -116,6 +118,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "user.activate": "Usuário reativado",
   "user.password_reset": "Senha redefinida",
   "user.product_cost_permission_change": "Permissão de lançar custo de produto alterada",
+  "user.display_cash_permission_change": "Permissão do Caixa dos Expositores",
   "settings.company": "Dados da empresa alterados",
   "settings.catalog": "Catálogo configurado",
   "settings.delivery": "Entrega configurada",
@@ -171,6 +174,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "display.min_quantity": "Estoque mínimo do expositor alterado",
   "display.settlement": "Acerto de expositor registrado",
   "display.settlement_paid": "Acerto de expositor recebido",
+  "display_cash.entry": "Movimentação no Caixa dos Expositores",
   "reseller.portal_access": "Acesso ao Portal do Representante alterado",
   "restock.handle": "Pedido de reposição de representante tratado",
   "cash_closing.review": "Fechamento de caixa de representante conferido",

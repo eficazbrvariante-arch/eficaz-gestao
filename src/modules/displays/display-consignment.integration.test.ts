@@ -1,12 +1,14 @@
 /**
  * Expositores em consignação: carga (sai do estoque da loja), recolhimento
  * (volta), acerto (vendido = saldo − contagem, cobrado pelo repasse) e
- * recebimento — em dinheiro, entra como suprimento no caixa aberto. Banco
+ * recebimento — em dinheiro, entra no Caixa dos Expositores, não no da loja. Banco
  * `dev-local`, fixture própria (mesmo padrão dos demais testes de integração).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { getCashSummary } from "@/modules/cash/cash-service";
+import { currentMonthStartISO, monthRange } from "@/lib/format";
+import { createDisplayCashEntry, getDisplayCashOverview, hasDisplayCashAccess } from "./display-cash-service";
 import {
   getDisplaysOverview,
   listPricedProducts,
@@ -121,9 +123,13 @@ describe("Expositores em consignação", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("5) receber em dinheiro exige caixa aberto e entra na gaveta como suprimento; não recebe duas vezes", async () => {
+  it("5) receber em dinheiro dispensa o caixa da loja e entra no dos expositores; não recebe duas vezes", async () => {
     const pending = await prisma.displaySettlement.findFirstOrThrow({ where: { tenantId, paidAt: null } });
-    expect((await receiveSettlement(actor, pending.id, "CASH")).ok).toBe(false);
+    const cash = () => getDisplayCashOverview(tenantId, monthRange(currentMonthStartISO()));
+
+    // Parcela com a loja fechada.
+    expect((await receiveSettlement(actor, pending.id, "CASH", { amount: 20 })).ok).toBe(true);
+    expect((await cash()).balance).toBe(20);
 
     const registerId = (
       await prisma.cashRegister.create({ data: { tenantId, openedById: actor.id, openingAmount: 50 } })
@@ -131,11 +137,33 @@ describe("Expositores em consignação", () => {
     const before = await getCashSummary(tenantId, registerId);
     expect((await receiveSettlement(actor, pending.id, "CASH")).ok).toBe(true);
     const after = await getCashSummary(tenantId, registerId);
-    expect(after.expectedInDrawer).toBeCloseTo(before.expectedInDrawer + 59.7, 2);
+    expect(after.expectedInDrawer).toBeCloseTo(before.expectedInDrawer, 2); // caixa da loja intacto
+    expect((await cash()).balance).toBeCloseTo(59.7, 2);
 
     expect((await receiveSettlement(actor, pending.id, "PIX")).ok).toBe(false);
     const { totals } = await getDisplaysOverview(tenantId);
     expect(totals.pendingAmount).toBe(0);
+  });
+
+  it("5b) retirada não passa do saldo, nem com duas ao mesmo tempo", async () => {
+    const out = (amount: number) => createDisplayCashEntry(actor, { type: "OUT", amount, description: "banco" });
+    expect((await out(60)).ok).toBe(false);
+    const both = await Promise.all([out(40), out(40)]);
+    expect(both.filter((r) => r.ok)).toHaveLength(1);
+    const { balance, monthIn, monthOut } = await getDisplayCashOverview(tenantId, monthRange(currentMonthStartISO()));
+    expect([balance, monthIn, monthOut]).toEqual([19.7, 59.7, 40]);
+  });
+
+  it("5c) só o Administrador entra; Gerente depende da autorização", async () => {
+    const manager = await prisma.user.create({
+      data: { tenantId, name: "Gerente QA", email: `g@${SUBDOMAIN}.qa.test`, passwordHash: "qa", role: "MANAGER" },
+    });
+    expect(await hasDisplayCashAccess({ id: actor.id, role: "ADMIN" })).toBe(true);
+    expect(await hasDisplayCashAccess(manager)).toBe(false);
+    await prisma.user.update({ where: { id: manager.id }, data: { canAccessDisplayCash: true } });
+    expect(await hasDisplayCashAccess(manager)).toBe(true);
+    // Rebaixado: a autorização antiga não vale mais.
+    expect(await hasDisplayCashAccess({ id: manager.id, role: "SELLER" })).toBe(false);
   });
 
   it("6) acerto já recebido em Pix não toca no caixa", async () => {
