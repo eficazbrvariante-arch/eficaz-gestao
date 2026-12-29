@@ -1,9 +1,10 @@
 import Link from "next/link";
 import type { Viewport } from "next";
 import { requireTenant } from "@/lib/session";
+import { buildWhatsappLink } from "@/lib/whatsapp";
 import { canApplyDiscount, canDiscountFreely, canManageFiado, canRecordCashMovement, canReviewPdvNotices, canSell, canSetInitialPriceAtPdv } from "@/lib/permissions";
 import { getOpenCashRegister } from "@/modules/cash/cash-service";
-import { getBirthdayAlerts } from "@/modules/customers/birthday-service";
+import { getBirthdayAlerts, type BirthdayAlert } from "@/modules/customers/birthday-service";
 import { countPendingConvenioMembers } from "@/modules/convenios/convenio-member-review-service";
 import { formatDateTime, todayISO, periodRange, currentMonthStartISO } from "@/lib/format";
 import { getCommissionRanking } from "@/modules/employees/commission-service";
@@ -24,6 +25,40 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
 };
+
+/**
+ * O nome do aniversariante abre a conversa no WhatsApp (pedido do dono,
+ * 29/12/2026). No dia, a mensagem já vem escrita, mas só vai se a pessoa
+ * enviar. Sem telefone no cadastro, abre o cadastro para completar.
+ */
+function BirthdayContact({ alert, storeName }: { alert: BirthdayAlert; storeName: string }) {
+  const className = "inline-flex min-h-6 items-center font-semibold underline underline-offset-2 hover:no-underline";
+  if (!alert.whatsapp) {
+    return (
+      <>
+        <Link href={`/clientes/${alert.id}`} className={className}>
+          {alert.name}
+        </Link>{" "}
+        (sem WhatsApp no cadastro)
+      </>
+    );
+  }
+  const greeting = `Olá, ${alert.name.trim().split(/\s+/)[0]}!`;
+  return (
+    <a
+      href={buildWhatsappLink(
+        alert.whatsapp,
+        alert.when === "today" ? `${greeting} A equipe da ${storeName} deseja a você um feliz aniversário! 🎉` : `${greeting} `
+      )}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={className}
+    >
+      {alert.name}
+      <span className="sr-only"> (abre a conversa no WhatsApp)</span>
+    </a>
+  );
+}
 
 export default async function PdvPage() {
   const { user, tenant } = await requireTenant();
@@ -143,9 +178,9 @@ export default async function PdvPage() {
         <div className="mb-3 rounded-lg border border-warning/25 bg-warning/10 px-3 py-2 text-sm text-warning">
           {birthdayAlerts.map((alert) => (
             <p key={alert.id}>
-              {alert.when === "today"
-                ? `Hoje é aniversário de ${alert.name}!`
-                : `Amanhã é aniversário de ${alert.name}.`}
+              {alert.when === "today" ? "Hoje" : "Amanhã"} é aniversário de{" "}
+              <BirthdayContact alert={alert} storeName={tenant.tradeName || tenant.name} />
+              {alert.when === "today" ? "!" : "."}
             </p>
           ))}
         </div>

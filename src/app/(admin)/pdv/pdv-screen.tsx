@@ -12,8 +12,6 @@ import {
   HandCoins,
   ShieldCheck,
   ClipboardList,
-  RefreshCw,
-  Receipt,
 } from "lucide-react";
 import { formatBRL, formatDate } from "@/lib/format";
 import { clsx } from "@/lib/clsx";
@@ -41,17 +39,13 @@ import { SellerPickerModal } from "./seller-picker-modal";
 import { InitialPriceModal } from "./initial-price-modal";
 import { ConvenioModal } from "./convenio-modal";
 import { ConvenioSignupsModal } from "./convenio-signups-modal";
-import { ProtecaoEficazRedemptionModal } from "./protecao-eficaz-redemption-modal";
 import { CashMovementModal } from "./cash-movement-modal";
-import { EmployeeLedgerModal } from "./employee-ledger-modal";
-import type { ActiveEmployeeOption } from "../ponto/actions";
 import {
   buildCreditoEficazInstallments,
   computeCreditoEficazSurcharge,
   formatSurchargePercent,
 } from "@/modules/credito-eficaz/credito-eficaz-surcharge";
 import type { ConvenioCredential } from "@/modules/convenios/convenio-redemption-service";
-import type { ProtecaoEficazRedemptionCredential } from "@/modules/protecao-eficaz/protecao-eficaz-service";
 import {
   allocateSellerDiscountBudget,
   comboAutoDiscount,
@@ -96,7 +90,7 @@ const CHIP_TONE_CLASSES: Record<PdvChipTone, { icon: string; activeBorder: strin
 
 /**
  * Card compacto de contexto da venda — Cliente, Vendedor, Caixa, Convênio,
- * Proteção, Troca. Substitui os painéis de ~120px de altura que empilhavam
+ * Proteção. Substitui os painéis de ~120px de altura que empilhavam
  * mais de 1200px na lateral do PDV.
  *
  * Duas linhas fixas: o rótulo (o que é) e o estado (como está agora — "Não
@@ -212,7 +206,6 @@ export function PdvScreen({
   autoPrintReceipt,
   creditoEficazSurchargePercent,
   pendingConvenioSignups,
-  ledgerEmployees,
 }: {
   /** Gerente/Admin definem o primeiro preço de produto sem preço (R$ 0,00) — ver `canSetInitialPriceAtPdv`. */
   canSetInitialPrice: boolean;
@@ -231,8 +224,6 @@ export function PdvScreen({
   creditoEficazSurchargePercent: number
   /** Cadastros de convênio aguardando aprovação (todos os convênios) — ver `ConvenioSignupsModal`. */
   pendingConvenioSignups: number;
-  /** Colaboradores ativos pro Lançamento (mercadoria/adiantamento com selfie) — ver `EmployeeLedgerModal`. */
-  ledgerEmployees: ActiveEmployeeOption[];
 }) {
   const router = useRouter();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -281,7 +272,6 @@ export function PdvScreen({
   const [sellerName, setSellerName] = useState<string | null>(null);
   const [sellerModalOpen, setSellerModalOpen] = useState(false);
   const [cashMovementModalOpen, setCashMovementModalOpen] = useState(false);
-  const [employeeLedgerModalOpen, setEmployeeLedgerModalOpen] = useState(false);
 
   // Benefício de Convênio Corporativo — nunca escolhido/digitado como valor
   // pelo vendedor, só o resultado já validado do QR (ver `ConvenioModal`).
@@ -303,15 +293,6 @@ export function PdvScreen({
   // + película juntas), e é revalidada de novo no servidor (nunca aceita só
   // porque veio marcada daqui).
   const [protecaoEficazOptedIn, setProtecaoEficazOptedIn] = useState(false);
-
-  // Troca gratuita de uma Proteção Eficaz já aprovada — validada no
-  // `ProtecaoEficazRedemptionModal` (número da venda original), some do
-  // carrinho se o vendedor remover. Só some efeito de fato com exatamente 1
-  // película no carrinho (ver `protecaoEficazRedemptionReady` abaixo);
-  // revalidada de novo no servidor ao fechar (`resolveProtecaoEficazRedemption`).
-  const [protecaoEficazRedemption, setProtecaoEficazRedemption] =
-    useState<ProtecaoEficazRedemptionCredential | null>(null);
-  const [protecaoEficazRedemptionModalOpen, setProtecaoEficazRedemptionModalOpen] = useState(false);
 
   // Aviso de sucesso depois de finalizar uma venda — o PDV fica pronto pra
   // próxima venda na hora, sem navegar pra página do comprovante; este
@@ -428,38 +409,12 @@ export function PdvScreen({
   );
   const protecaoEficazEligible = capinhaUnits > 0 && peliculaUnits > 0;
 
-  // Troca gratuita da Proteção Eficaz: só tem efeito com exatamente 1
-  // película no carrinho (nenhuma ambiguidade sobre qual linha fica grátis
-  // — mesma trava do servidor). `line.discount` já foi somado em `discount`
-  // acima, então só falta o que resta daquela linha pra zerá-la de vez.
-  const protecaoEficazPeliculaLine = protecaoEficazRedemption
-    ? cart.find((line) => isPeliculaCategory(line.categoryName))
-    : undefined;
-  const protecaoEficazRedemptionReady = Boolean(protecaoEficazRedemption) && peliculaUnits === 1;
-  const protecaoEficazRedemptionAmount =
-    protecaoEficazRedemptionReady && protecaoEficazPeliculaLine
-      ? round2(
-          Math.max(
-            0,
-            protecaoEficazPeliculaLine.unitPrice * protecaoEficazPeliculaLine.quantity -
-              protecaoEficazPeliculaLine.discount
-          )
-        )
-      : 0;
-
-  const total = round2(
-    Math.max(0, subtotal - discount - convenioBenefit - protecaoEficazRedemptionAmount)
-  );
+  const total = round2(Math.max(0, subtotal - discount - convenioBenefit));
 
   // Se o carrinho deixar de ser elegível (removeu a capinha ou a película),
   // a marcação não fica presa escondida — desmarca sozinha.
   if (!protecaoEficazEligible && protecaoEficazOptedIn) {
     setProtecaoEficazOptedIn(false);
-  }
-  // Sem nenhuma película no carrinho não há mais o que trocar — limpa a
-  // validação pra não ficar presa "confirmada" sem sentido nenhum.
-  if (protecaoEficazRedemption && peliculaUnits === 0) {
-    setProtecaoEficazRedemption(null);
   }
 
   function maxLineDiscount(line: CartLine) {
@@ -527,8 +482,7 @@ export function PdvScreen({
     convenioMember ||
       (customer && customer.creditBalance > 0) ||
       (customer && customer.creditoEficazAvailableAmount > 0 && !customer.creditoEficazBlocked) ||
-      customer?.creditoEficazBlocked ||
-      (protecaoEficazRedemption && !protecaoEficazRedemptionReady)
+      customer?.creditoEficazBlocked
   );
 
   const paid = round2(PAYMENT_SLOTS.reduce((sum, slot) => sum + (amounts[slot.key] || 0), 0));
@@ -875,14 +829,6 @@ export function PdvScreen({
       );
       return;
     }
-    if (protecaoEficazRedemption && !protecaoEficazRedemptionReady) {
-      setError(
-        peliculaUnits === 0
-          ? "Adicione a película ao carrinho pra aplicar a troca da Proteção Eficaz."
-          : "A troca da Proteção Eficaz exige exatamente 1 película no carrinho — remova as demais."
-      );
-      return;
-    }
 
     startTransition(async () => {
       const result = await createSaleAction({
@@ -904,7 +850,6 @@ export function PdvScreen({
         creditoEficazSurchargePercent: creditoEficazPortion > 0 ? effectiveSurchargePercent : undefined,
         convenioMemberId: convenioMember?.member.id ?? "",
         protecaoEficazOptedIn,
-        protecaoEficazRedemptionSaleNumber: protecaoEficazRedemption?.saleNumber,
       });
 
       if ("error" in result && result.error) {
@@ -935,7 +880,6 @@ export function PdvScreen({
         setSellerId(null);
         setSellerName(null);
         setProtecaoEficazOptedIn(false);
-        setProtecaoEficazRedemption(null);
         setSelectedProducts(new Map());
 
         searchRef.current?.focus();
@@ -1372,18 +1316,6 @@ export function PdvScreen({
             )}
 
             <PdvChip
-              tone="credit"
-              icon={Receipt}
-              label="Lançamento"
-              value="Mercadoria / adiantamento"
-              // Sem `active`, como o Caixa: é uma ação sempre disponível, não um
-              // estado da venda. Aberto a todo perfil que vende — o colaborador
-              // lança por conta própria, com selfie (ver `EmployeeLedgerModal`).
-              title="Lançar mercadoria ou adiantamento que você pegou da loja, com selfie"
-              onClick={() => setEmployeeLedgerModalOpen(true)}
-            />
-
-            <PdvChip
               tone="benefits"
               icon={HandCoins}
               label="Convênio"
@@ -1437,29 +1369,6 @@ export function PdvScreen({
                 onClick={() => setProtecaoEficazOptedIn((current) => !current)}
               />
             )}
-
-            <PdvChip
-              tone="protection"
-              icon={RefreshCw}
-              label="Troca"
-              value={
-                protecaoEficazRedemption
-                  ? `Venda #${protecaoEficazRedemption.saleNumber}`
-                  : "Nenhuma"
-              }
-              active={!!protecaoEficazRedemption}
-              pending={Boolean(protecaoEficazRedemption) && !protecaoEficazRedemptionReady}
-              title={
-                protecaoEficazRedemption
-                  ? `Troca de película de ${protecaoEficazRedemption.customerName}`
-                  : "Validar uma troca gratuita de película da Proteção Eficaz"
-              }
-              onClick={() => setProtecaoEficazRedemptionModalOpen(true)}
-              onClear={
-                protecaoEficazRedemption ? () => setProtecaoEficazRedemption(null) : undefined
-              }
-              clearLabel="Remover troca da Proteção Eficaz"
-            />
           </div>
 
           {/* Faixa de avisos: só aparece quando há algo de fato a dizer, em vez
@@ -1488,13 +1397,6 @@ export function PdvScreen({
               {customer?.creditoEficazBlocked && (
                 <p className="font-medium text-danger">Crédito Eficaz bloqueado</p>
               )}
-              {protecaoEficazRedemption && !protecaoEficazRedemptionReady && (
-                <p className="font-medium text-warning">
-                  {peliculaUnits === 0
-                    ? "Troca da Proteção Eficaz: adicione a película ao carrinho pra aplicar."
-                    : "Troca da Proteção Eficaz: exige exatamente 1 película no carrinho — remova as demais."}
-                </p>
-              )}
             </div>
           )}
 
@@ -1517,12 +1419,6 @@ export function PdvScreen({
                 <div className="flex justify-between font-medium text-text-secondary">
                   <span>Benefício convênio</span>
                   <span className="font-bold text-foreground">-{formatBRL(convenioBenefit)}</span>
-                </div>
-              )}
-              {protecaoEficazRedemptionAmount > 0 && (
-                <div className="flex justify-between font-medium text-text-secondary">
-                  <span>Troca Proteção Eficaz</span>
-                  <span className="font-bold text-foreground">-{formatBRL(protecaoEficazRedemptionAmount)}</span>
                 </div>
               )}
               {creditoEficazSurcharge > 0 && (
@@ -1724,27 +1620,12 @@ export function PdvScreen({
         }}
       />
 
-      <ProtecaoEficazRedemptionModal
-        open={protecaoEficazRedemptionModalOpen}
-        onClose={() => setProtecaoEficazRedemptionModalOpen(false)}
-        onConfirm={(credential) => {
-          setProtecaoEficazRedemption(credential);
-          setProtecaoEficazRedemptionModalOpen(false);
-        }}
-      />
-
       {canMoveCash && (
         <CashMovementModal
           open={cashMovementModalOpen}
           onClose={() => setCashMovementModalOpen(false)}
         />
       )}
-
-      <EmployeeLedgerModal
-        open={employeeLedgerModalOpen}
-        onClose={() => setEmployeeLedgerModalOpen(false)}
-        employees={ledgerEmployees}
-      />
 
       </div>
     </div>
