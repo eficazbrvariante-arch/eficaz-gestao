@@ -10,10 +10,11 @@ import { activeNavHref, navGroupsForRole, type NavGroupId, type NavItem } from "
 import { useMobileSidebar } from "./mobile-sidebar-context";
 import type { UserRole } from "@/generated/prisma/enums";
 
-/** Azul e amarelo da bandeira. O azul é escuro como o fundo do menu, por isso tem contorno. */
+/** Azul, amarelo e verde da bandeira. O azul é escuro como o fundo do menu, por isso tem contorno. */
 const TONES: Record<NonNullable<NavItem["tone"]>, string> = {
   blue: "bg-[#002776] text-white ring-1 ring-inset ring-[#5b84d6] hover:bg-[#0a3a9c]",
   yellow: "bg-[#ffdf00] text-[#0a0f0d] hover:bg-[#ffe940]",
+  green: "bg-brand text-brand-contrast hover:bg-brand-hover",
 };
 
 function NavLink({ item, isActive }: { item: NavItem; isActive: boolean }) {

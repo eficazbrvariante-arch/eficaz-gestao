@@ -80,8 +80,8 @@ export type NavItem = {
   available: boolean;
   /** Se ausente, o item é visível para todos os papéis. */
   visibleTo?: (role: UserRole) => boolean;
-  /** Botão de cor fixa (azul e amarelo da bandeira). Só para estes dois: destacar vários não destaca nenhum. */
-  tone?: "blue" | "yellow";
+  /** Botão de cor fixa (azul, amarelo e verde da bandeira). Só para estes três: destacar vários não destaca nenhum. */
+  tone?: "blue" | "yellow" | "green";
 };
 
 export const NAV_ITEMS: NavItem[] = [
@@ -115,6 +115,7 @@ export const NAV_ITEMS: NavItem[] = [
     href: "/br-mobile",
     available: true, group: "principal", icon: MotoboyIcon,
     visibleTo: canManageBrMobile,
+    tone: "green",
   },
   {
     label: "Painel de Ponto",

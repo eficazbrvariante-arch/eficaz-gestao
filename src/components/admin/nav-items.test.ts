@@ -23,13 +23,13 @@ describe("navGroupsForRole", () => {
     expect([...grouped].sort()).toEqual(navItemsForRole(role).map((i) => i.href).sort());
   });
 
-  it("Assistência, Expositores e BR Mobile ficam fixos no fim da parte sempre à vista, nesta ordem", () => {
+  it("Assistência, Expositores e Motoboys ficam fixos no fim da parte sempre à vista, nesta ordem", () => {
     const principal = navGroupsForRole("ADMIN").groups[0];
     expect(principal.id).toBe("principal");
     expect(principal.items.slice(-3).map((i) => [i.href, i.tone])).toEqual([
       ["/assistencia-tecnica", "blue"],
       ["/expositores", "yellow"],
-      ["/br-mobile", undefined],
+      ["/br-mobile", "green"],
     ]);
   });
 
