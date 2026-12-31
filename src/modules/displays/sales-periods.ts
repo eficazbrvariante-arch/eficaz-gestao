@@ -41,25 +41,30 @@ export function salesPeriodsStart(now = new Date()) {
 
 export function summarizeSalesPeriods(sales: SaleForPeriods[], now = new Date()): PeriodSales[] {
   const to = todayISO(now);
-  return SALES_PERIODS.map(({ days, label }) => {
-    const from = addDaysISO(to, 1 - days);
-    const { start, end } = periodRange(from, to);
-    const inPeriod = sales.filter((s) => s.createdAt >= start && s.createdAt < end);
-    // As quatro formas aparecem sempre, mesmo zeradas; outra qualquer entra no
-    // fim, para a soma das formas nunca ficar diferente do total.
-    const methods = new Set<string>([...PORTAL_PAYMENT_METHODS, ...inPeriod.map((s) => s.paymentMethod)]);
-    return {
-      days,
-      label,
-      from,
-      to,
-      total: round2(inPeriod.reduce((acc, s) => acc + s.total, 0)),
-      sales: inPeriod.length,
-      items: inPeriod.reduce((acc, s) => acc + s.itemsCount, 0),
-      payments: [...methods].map((method) => {
-        const paid = inPeriod.filter((s) => s.paymentMethod === method);
-        return { method, total: round2(paid.reduce((acc, s) => acc + s.total, 0)), sales: paid.length };
-      }),
-    };
-  });
+  return SALES_PERIODS.map(({ days, label }) => summarizeSales(sales, { days, label, from: addDaysISO(to, 1 - days), to }));
+}
+
+/** Resumo de um período qualquer; `from` e `to` são inclusivos. */
+export function summarizeSales(
+  sales: SaleForPeriods[],
+  { days, label, from, to }: Pick<PeriodSales, "days" | "label" | "from" | "to">
+): PeriodSales {
+  const { start, end } = periodRange(from, to);
+  const inPeriod = sales.filter((s) => s.createdAt >= start && s.createdAt < end);
+  // As quatro formas aparecem sempre, mesmo zeradas; outra qualquer entra no
+  // fim, para a soma das formas nunca ficar diferente do total.
+  const methods = new Set<string>([...PORTAL_PAYMENT_METHODS, ...inPeriod.map((s) => s.paymentMethod)]);
+  return {
+    days,
+    label,
+    from,
+    to,
+    total: round2(inPeriod.reduce((acc, s) => acc + s.total, 0)),
+    sales: inPeriod.length,
+    items: inPeriod.reduce((acc, s) => acc + s.itemsCount, 0),
+    payments: [...methods].map((method) => {
+      const paid = inPeriod.filter((s) => s.paymentMethod === method);
+      return { method, total: round2(paid.reduce((acc, s) => acc + s.total, 0)), sales: paid.length };
+    }),
+  };
 }

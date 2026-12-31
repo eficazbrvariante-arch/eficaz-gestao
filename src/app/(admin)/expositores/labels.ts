@@ -33,6 +33,10 @@ export const PAYMENT_LABELS: Record<string, string> = {
   CREDIT: "Crédito",
 };
 
+/** Como um acerto foi pago; inclui o saldo que ele já tinha, que não é forma de receber. */
+export const paidWithLabel = (method: string) =>
+  method === "STORE_CREDIT" ? "Saldo que ele tinha" : (PAYMENT_LABELS[method] ?? method);
+
 export const MOVEMENT_LABELS = {
   LOAD: "Carga",
   RETURN: "Recolhido",

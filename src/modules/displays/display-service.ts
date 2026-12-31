@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { currentMonthStartISO, formatBRL, monthRange } from "@/lib/format";
+import { currentMonthStartISO, formatBRL, monthRange, periodRange } from "@/lib/format";
 import type { PaymentMethod } from "@/generated/prisma/enums";
 import type { DisplaySettlement, Prisma } from "@/generated/prisma/client";
 import {
@@ -10,13 +10,13 @@ import {
   type DisplaySettlementData,
   type DisplaySettlementInput,
 } from "@/lib/validations/display";
-import { recordDisplayCashReceipt } from "./display-cash-service";
+import { recordDisplayCashPayout, recordDisplayCashReceipt } from "./display-cash-service";
 import { resolveTransferPrice, round2, summarizeLines } from "./transfer";
-import { computeDisplayBalance, computeFinancialPosition, dueDateFor, restockBlockReason, settlementOutstanding } from "./financial";
+import { computeDisplayBalance, computeFinancialPosition, dueDateFor, restockBlockReason, settlementCredit, settlementOutstanding } from "./financial";
 import { RESTOCK_WINDOW_DAYS, restockStatusFor, suggestRestock } from "./restock";
 import { computeIndicators } from "./indicators";
 import { pinColor } from "./network-map";
-import { salesPeriodsStart, summarizeSalesPeriods } from "./sales-periods";
+import { salesPeriodsStart, summarizeSales, summarizeSalesPeriods } from "./sales-periods";
 import {
   allocateMissing,
   isLoss,
@@ -25,6 +25,7 @@ import {
   summarizeOccurrences,
   type OccurrenceType,
 } from "./occurrences";
+import { CARD_PAYMENT_NOTE, CREDIT_PAYMENT_NOTE } from "./display-undo";
 
 /**
  * Expositores em consignação.
@@ -542,13 +543,13 @@ async function settleInTx(
       pendingSales.filter((sale) => sale.paymentMethod === method).reduce((acc, sale) => acc + Number(sale.total), 0)
     );
     if (card <= 0) continue;
-    const { left } = await payOpenSettlements(tx, actor, display.id, {
+    const { excess } = await payOpenSettlements(tx, actor, display.id, {
       amount: card,
       method,
-      notes: "Vendas no cartão, já recebidas na máquina da Eficaz BR",
+      notes: CARD_PAYMENT_NOTE,
       first: settlement.id,
     });
-    cardExcess = round2(cardExcess + left);
+    cardExcess = round2(cardExcess + excess);
   }
   if (cardExcess > 0) {
     const note = `Cartão passou do que ele devia: Eficaz BR devolve ${formatBRL(cardExcess)} ao expositor.`;
@@ -557,6 +558,8 @@ async function settleInTx(
       data: { notes: [data.notes, note].filter(Boolean).join(" · ") },
     });
   }
+
+  await applyCredit(tx, actor, display.id, settlement.id);
 
   const afterCard = await tx.displaySettlement.findUniqueOrThrow({ where: { id: settlement.id } });
   let remaining = afterCard.paidAt ? 0 : round2(netAmount - Number(afterCard.paidAmount));
@@ -769,14 +772,49 @@ export async function getPendingPdvSales(tenantId: string, displayId: string) {
   return { count: sales.length, card, ...summary };
 }
 
+/** Vendas do portal sem acerto, por expositor: parte da Eficaz BR e o cartão que já caiu na loja. */
+async function getOpenSalesByDisplay(tenantId: string) {
+  const rows = await prisma.resellerSale.groupBy({
+    by: ["displayId", "paymentMethod"],
+    where: { tenantId, display: { channel: "DISPLAY" }, settlementId: null, status: "COMPLETED" },
+    _sum: { transferTotal: true, total: true },
+    _count: true,
+  });
+  const open = new Map<string, { transfer: number; card: number; sales: number }>();
+  for (const row of rows) {
+    const current = open.get(row.displayId) ?? { transfer: 0, card: 0, sales: 0 };
+    const isCard = row.paymentMethod === "DEBIT" || row.paymentMethod === "CREDIT";
+    open.set(row.displayId, {
+      transfer: round2(current.transfer + Number(row._sum.transferTotal ?? 0)),
+      card: round2(current.card + (isCard ? Number(row._sum.total ?? 0) : 0)),
+      sales: current.sales + row._count,
+    });
+  }
+  return open;
+}
+
 /** Saldo do expositor com a Eficaz BR agora (ver `computeDisplayBalance`). */
 export async function getDisplayBalance(
   tenantId: string,
   displayId: string,
   pending: { transfer: number; card: number }
 ) {
-  const settlements = await prisma.displaySettlement.findMany({
-    where: { tenantId, displayId, paidAt: null },
+  return balanceIn(prisma, tenantId, displayId, pending);
+}
+
+/** Acertos que ainda contam no saldo: em aberto ou pagos a mais. */
+const countsInBalance = (): Prisma.DisplaySettlementWhereInput => ({
+  OR: [{ paidAt: null }, { paidAmount: { gt: prisma.displaySettlement.fields.netAmount } }],
+});
+
+async function balanceIn(
+  db: Tx | typeof prisma,
+  tenantId: string,
+  displayId: string,
+  pending: { transfer: number; card: number }
+) {
+  const settlements = await db.displaySettlement.findMany({
+    where: { tenantId, displayId, ...countsInBalance() },
     select: { netAmount: true, paidAmount: true, dueDate: true, paidAt: true },
   });
   return computeDisplayBalance({
@@ -791,21 +829,25 @@ export async function getDisplayBalance(
   });
 }
 
-/** Grava uma parcela num acerto e quita quando chega no valor dele. */
+/**
+ * Grava uma parcela num acerto e quita quando chega no valor dele. O que passar
+ * fica no próprio acerto como saldo a favor do expositor; parcela negativa usa
+ * esse saldo (próximo acerto ou comissão paga).
+ */
 async function paySettlement(
   tx: Tx,
   actor: Actor,
-  settlement: Pick<DisplaySettlement, "id" | "netAmount" | "paidAmount">,
+  settlement: Pick<DisplaySettlement, "id" | "netAmount" | "paidAmount" | "paidAt">,
   payment: { amount: number; method: PaymentMethod; notes?: string | null }
 ) {
   const paidAfter = round2(Number(settlement.paidAmount) + payment.amount);
   const settled = paidAfter >= Number(settlement.netAmount);
   // Condicional no valor pago lido: dois cliques não recebem duas vezes.
   const updated = await tx.displaySettlement.updateMany({
-    where: { id: settlement.id, paidAt: null, paidAmount: settlement.paidAmount },
+    where: { id: settlement.id, paidAt: settlement.paidAt ? { not: null } : null, paidAmount: settlement.paidAmount },
     data: {
       paidAmount: paidAfter,
-      ...(settled ? { paidAt: new Date(), paymentMethod: payment.method } : {}),
+      ...(settled && !settlement.paidAt ? { paidAt: new Date(), paymentMethod: payment.method } : {}),
     },
   });
   if (updated.count === 0) throw new DisplayError("Este acerto mudou agora há pouco. Atualize a tela.");
@@ -817,12 +859,16 @@ async function paySettlement(
       paymentMethod: payment.method,
       notes: payment.notes || null,
       userId: actor.id,
+      createdAt: new Date(),
     },
   });
   return { paidAfter, settled };
 }
 
-/** Reparte um valor pelos acertos em aberto do expositor: `first` e depois do mais antigo ao mais novo. */
+/**
+ * Reparte um valor pelos acertos em aberto do expositor: `first` e depois do mais
+ * antigo ao mais novo. O que sobrar (`excess`) fica como saldo a favor dele.
+ */
 async function payOpenSettlements(
   tx: Tx,
   actor: Actor,
@@ -835,53 +881,106 @@ async function payOpenSettlements(
   });
   open.sort((a, b) => Number(b.id === payment.first) - Number(a.id === payment.first));
   let left = payment.amount;
+  const slices: { settlement: DisplaySettlement; amount: number }[] = [];
   for (const settlement of open) {
     const amount = Math.min(left, round2(Number(settlement.netAmount) - Number(settlement.paidAmount)));
     if (amount <= 0) continue;
-    await paySettlement(tx, actor, settlement, { ...payment, amount });
+    slices.push({ settlement, amount });
     left = round2(left - amount);
     if (left <= 0) break;
   }
-  return { left };
+  const last = slices[slices.length - 1];
+  if (left > 0 && last) {
+    last.amount = round2(last.amount + left);
+  } else if (left > 0) {
+    const settlement = await tx.displaySettlement.findFirst({
+      where: { tenantId: actor.tenantId, displayId, ...(payment.first ? { id: payment.first } : {}) },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!settlement) throw new DisplayError("Este expositor não deve nada agora.");
+    slices.push({ settlement, amount: left });
+  }
+  for (const { settlement, amount } of slices) await paySettlement(tx, actor, settlement, { ...payment, amount });
+  return { excess: left };
 }
+
+/** Acertos com saldo a favor do expositor, do mais antigo ao mais novo. */
+async function listCredits(tx: Tx, tenantId: string, displayId: string) {
+  const rows = await tx.displaySettlement.findMany({
+    where: { tenantId, displayId, paidAmount: { gt: prisma.displaySettlement.fields.netAmount } },
+    orderBy: { createdAt: "asc" },
+  });
+  return rows.map((settlement) => ({
+    settlement,
+    credit: settlementCredit({ netAmount: Number(settlement.netAmount), paidAmount: Number(settlement.paidAmount) }),
+  }));
+}
+
+/** Usa o saldo a favor dele, de acertos anteriores, no acerto que acabou de ser feito. */
+async function applyCredit(tx: Tx, actor: Actor, displayId: string, settlementId: string) {
+  const target = await tx.displaySettlement.findUniqueOrThrow({ where: { id: settlementId } });
+  let left = target.paidAt ? 0 : round2(Number(target.netAmount) - Number(target.paidAmount));
+  let used = 0;
+  const payment = { method: "STORE_CREDIT" as const, notes: CREDIT_PAYMENT_NOTE };
+  for (const { settlement, credit } of left > 0 ? await listCredits(tx, actor.tenantId, displayId) : []) {
+    const amount = Math.min(left, credit);
+    if (amount <= 0) break;
+    await paySettlement(tx, actor, settlement, { ...payment, amount: -amount });
+    left = round2(left - amount);
+    used = round2(used + amount);
+  }
+  if (used > 0) await paySettlement(tx, actor, target, { ...payment, amount: used });
+}
+
+/** Trava o expositor e acerta as vendas pendentes, para mexer no saldo com tudo contado. */
+async function lockAndSettle(tx: Tx, actor: Actor, displayId: string) {
+  // Um recebimento ou pagamento por vez neste expositor.
+  await tx.$queryRaw`SELECT id FROM "displays" WHERE id = ${displayId} AND "tenantId" = ${actor.tenantId} FOR UPDATE`;
+  // Motoboy tem outra conta (o Pix cai na loja): só expositor passa por aqui.
+  const display = await tx.display.findFirst({
+    where: { id: displayId, tenantId: actor.tenantId, channel: "DISPLAY" },
+    select: { code: true, reseller: { select: { name: true } } },
+  });
+  if (!display) throw new DisplayError("Expositor não encontrado.");
+  const pending = await tx.resellerSale.count({
+    where: { tenantId: actor.tenantId, displayId, settlementId: null, status: "COMPLETED" },
+  });
+  if (pending > 0) await settleInTx(tx, actor, displayId, { counts: [] });
+  const { balance } = await balanceIn(tx, actor.tenantId, displayId, { transfer: 0, card: 0 });
+  return { who: `${display.code}${display.reseller ? ` — ${display.reseller.name}` : ""}`, balance };
+}
+
+const BALANCE_CHANGED = "A conta deste expositor mudou agora há pouco. Atualize a tela e confira o valor.";
 
 /**
  * Recebe um valor do expositor, de uma vez (pedido do dono, 28/12/2026): as
  * vendas do portal ainda sem acerto são acertadas na hora, sem contagem, e o
- * valor abate os acertos em aberto, do mais antigo ao mais novo.
+ * valor abate os acertos em aberto, do mais antigo ao mais novo. Pode passar da
+ * dívida (pedido do dono, 31/12/2026: ele entrega todo o dinheiro e recebe a
+ * comissão depois), desde que `confirmedBalance` seja o saldo que a tela mostrou:
+ * assim clique repetido não registra duas vezes.
  */
 export async function receiveFromDisplay(
   actor: Actor,
   displayId: string,
-  input: { amount: number; paymentMethod: PaymentMethod }
+  input: { amount: number; paymentMethod: PaymentMethod; confirmedBalance?: number }
 ) {
   return run(() =>
     prisma.$transaction(
       async (tx) => {
-        // Um recebimento por vez neste expositor.
-        await tx.$queryRaw`SELECT id FROM "displays" WHERE id = ${displayId} AND "tenantId" = ${actor.tenantId} FOR UPDATE`;
-        const display = await tx.display.findFirst({
-          where: { id: displayId, tenantId: actor.tenantId },
-          select: { code: true, reseller: { select: { name: true } } },
-        });
-        if (!display) throw new DisplayError("Expositor não encontrado.");
-        const pending = await tx.resellerSale.count({
-          where: { tenantId: actor.tenantId, displayId, settlementId: null, status: "COMPLETED" },
-        });
-        if (pending > 0) await settleInTx(tx, actor, displayId, { counts: [] });
-
-        const open = await tx.displaySettlement.aggregate({
-          where: { tenantId: actor.tenantId, displayId, paidAt: null },
-          _sum: { netAmount: true, paidAmount: true },
-        });
-        const owed = round2(Number(open._sum.netAmount ?? 0) - Number(open._sum.paidAmount ?? 0));
+        const { who, balance: owed } = await lockAndSettle(tx, actor, displayId);
         const amount = round2(input.amount);
-        if (owed <= 0) throw new DisplayError("Este expositor não deve nada agora.");
         if (!(amount > 0)) throw new DisplayError("Informe o valor recebido.");
-        if (amount > owed) throw new DisplayError(`O valor passa do que ele deve (${formatBRL(owed)}).`);
+        if (amount > owed && input.confirmedBalance === undefined) {
+          throw new DisplayError(
+            owed > 0 ? `O valor passa do que ele deve (${formatBRL(owed)}).` : "Este expositor não deve nada agora."
+          );
+        }
+        if (input.confirmedBalance !== undefined && round2(input.confirmedBalance) !== owed) {
+          throw new DisplayError(BALANCE_CHANGED);
+        }
 
         await payOpenSettlements(tx, actor, displayId, { amount, method: input.paymentMethod });
-        const who = `${display.code}${display.reseller ? ` — ${display.reseller.name}` : ""}`;
         await recordDisplayCashReceipt(tx, actor, {
           amount,
           paymentMethod: input.paymentMethod,
@@ -891,8 +990,46 @@ export async function receiveFromDisplay(
         const remaining = round2(owed - amount);
         return {
           remaining,
-          description: `${who}: ${formatBRL(amount)} recebido${remaining > 0 ? `, ainda deve ${formatBRL(remaining)}` : ", nada mais em aberto"}`,
+          description: `${who}: ${formatBRL(amount)} recebido${remaining > 0 ? `, ainda deve ${formatBRL(remaining)}` : remaining < 0 ? `, Eficaz BR fica devendo ${formatBRL(-remaining)}` : ", nada mais em aberto"}`,
         };
+      },
+      { timeout: 20_000 }
+    )
+  );
+}
+
+/**
+ * Paga ao expositor o que a Eficaz BR deve a ele (comissão), por inteiro, e o
+ * valor sai do Caixa dos Expositores. `amount` é o que a tela mostrou.
+ */
+export async function payDisplayCommission(
+  actor: Actor,
+  displayId: string,
+  input: { amount: number; paymentMethod: PaymentMethod }
+) {
+  return run(() =>
+    prisma.$transaction(
+      async (tx) => {
+        const { who, balance } = await lockAndSettle(tx, actor, displayId);
+        const amount = round2(-balance);
+        if (amount <= 0) throw new DisplayError("A Eficaz BR não deve nada a este expositor agora.");
+        if (round2(input.amount) !== amount) throw new DisplayError(BALANCE_CHANGED);
+
+        let left = amount;
+        for (const { settlement, credit } of await listCredits(tx, actor.tenantId, displayId)) {
+          const slice = Math.min(left, credit);
+          if (slice <= 0) break;
+          await paySettlement(tx, actor, settlement, { amount: -slice, method: input.paymentMethod });
+          left = round2(left - slice);
+        }
+        if (left > 0) throw new DisplayError(BALANCE_CHANGED);
+        const error = await recordDisplayCashPayout(tx, actor, {
+          amount,
+          paymentMethod: input.paymentMethod,
+          description: `Comissão paga ao expositor ${who}`,
+        });
+        if (error) throw new DisplayError(error);
+        return { description: `${who}: comissão de ${formatBRL(amount)} paga` };
       },
       { timeout: 20_000 }
     )
@@ -972,11 +1109,24 @@ export async function getDisplaySalesPeriods(tenantId: string, displayId?: strin
   );
 }
 
+/** Vendas de um expositor entre duas datas (inclusivas), escolhidas na ficha. */
+export async function getDisplaySalesBetween(tenantId: string, displayId: string, period: { from: string; to: string }) {
+  const { start, end } = periodRange(period.from, period.to);
+  const sales = await prisma.resellerSale.findMany({
+    where: { tenantId, displayId, status: "COMPLETED", createdAt: { gte: start, lt: end } },
+    select: { createdAt: true, total: true, itemsCount: true, paymentMethod: true },
+  });
+  return summarizeSales(
+    sales.map((s) => ({ ...s, total: Number(s.total) })),
+    { days: 0, label: "Selecionar período", ...period }
+  );
+}
+
 export async function getDisplaysOverview(tenantId: string) {
   // Dia 1 do mês no fuso da loja — nunca no relógio do servidor (UTC na Vercel).
   const monthStart = monthRange(currentMonthStartISO()).start;
 
-  const [displays, pending, monthSales, resellerCounts, unsettledPdv] = await Promise.all([
+  const [displays, pending, monthSales, resellerCounts, unsettledPdv, credits] = await Promise.all([
     prisma.display.findMany({
       where: { tenantId, channel: "DISPLAY" },
       include: {
@@ -1000,12 +1150,18 @@ export async function getDisplaysOverview(tenantId: string) {
       _sum: { grossAmount: true, netAmount: true, itemsSold: true },
     }),
     prisma.reseller.groupBy({ by: ["status"], where: { tenantId, channel: "DISPLAY" }, _count: true }),
-    prisma.resellerSale.aggregate({
-      where: { tenantId, display: { channel: "DISPLAY" }, settlementId: null, status: "COMPLETED" },
-      _sum: { transferTotal: true, total: true },
-      _count: true,
+    getOpenSalesByDisplay(tenantId),
+    prisma.displaySettlement.findMany({
+      where: { tenantId, display: { channel: "DISPLAY" }, paidAmount: { gt: prisma.displaySettlement.fields.netAmount } },
+      select: { displayId: true, netAmount: true, paidAmount: true },
     }),
   ]);
+  const unsettled = [...unsettledPdv].map(([displayId, open]) => ({
+    ...open,
+    credit: credits
+      .filter((s) => s.displayId === displayId)
+      .reduce((acc, s) => acc + Number(s.paidAmount) - Number(s.netAmount), 0),
+  }));
 
   const now = Date.now();
   const rows = displays.map((d) => {
@@ -1043,9 +1199,9 @@ export async function getDisplaysOverview(tenantId: string) {
       // Pendente = valor dos acertos em aberto menos as parcelas já pagas.
       pendingAmount: round2(Number(pending._sum.netAmount ?? 0) - Number(pending._sum.paidAmount ?? 0)),
       pendingCount: pending._count,
-      /** Repasse das vendas do PDV do portal que ainda não entraram em acerto. */
-      unsettledPdvTransfer: Number(unsettledPdv._sum.transferTotal ?? 0),
-      unsettledPdvSales: unsettledPdv._count,
+      /** O que falta receber das vendas do portal sem acerto, já sem o cartão que caiu na loja e o saldo a favor dele. */
+      unsettledPdvTransfer: round2(unsettled.reduce((acc, o) => acc + Math.max(0, o.transfer - o.card - o.credit), 0)),
+      unsettledPdvSales: unsettled.reduce((acc, o) => acc + o.sales, 0),
       monthGross: Number(monthSales._sum.grossAmount ?? 0),
       monthNet: Number(monthSales._sum.netAmount ?? 0),
       monthItems: monthSales._sum.itemsSold ?? 0,
@@ -1277,7 +1433,8 @@ export async function getResellerFinancialPosition(
 /** Pagamentos (parcelas) dos acertos de um revendedor, mais recentes primeiro. */
 export async function listSettlementPayments(tenantId: string, resellerId: string, take = 50) {
   const payments = await prisma.settlementPayment.findMany({
-    where: { tenantId, settlement: { resellerId } },
+    // Saldo que passou de um acerto para outro aparece uma vez só, no que ele quitou.
+    where: { tenantId, settlement: { resellerId }, NOT: { notes: CREDIT_PAYMENT_NOTE, amount: { lt: 0 } } },
     orderBy: { paidAt: "desc" },
     take,
     include: {
@@ -1449,13 +1606,10 @@ export async function getDisplayIndicators(tenantId: string, start: Date, end: D
       where: { tenantId, settlement: { display: { channel: "DISPLAY" } }, paidAt: { gte: start, lt: end } },
       _sum: { amount: true },
     }),
-    prisma.resellerSale.aggregate({
-      where: { tenantId, display: { channel: "DISPLAY" }, status: "COMPLETED", settlementId: null },
-      _sum: { transferTotal: true },
-    }),
+    getOpenSalesByDisplay(tenantId),
     prisma.displaySettlement.findMany({
-      where: { tenantId, display: { channel: "DISPLAY" }, paidAt: null },
-      select: { netAmount: true, paidAmount: true, paidAt: true },
+      where: { tenantId, display: { channel: "DISPLAY" }, ...countsInBalance() },
+      select: { displayId: true, netAmount: true, paidAmount: true, dueDate: true, paidAt: true },
     }),
     prisma.displayItem.findMany({
       where: { tenantId, quantity: { gt: 0 }, display: { channel: "DISPLAY", status: { not: "RETIRED" } } },
@@ -1468,13 +1622,19 @@ export async function getDisplayIndicators(tenantId: string, start: Date, end: D
   ]);
 
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
-  const receivable =
-    Number(openSales._sum.transferTotal ?? 0) +
-    pendingSettlements.reduce(
-      (acc, s) =>
-        acc + settlementOutstanding({ netAmount: Number(s.netAmount), paidAmount: Number(s.paidAmount), paidAt: s.paidAt }),
-      0
-    );
+  // Mesma conta da ficha de cada expositor; quem tem a receber da loja não abate a dívida dos outros.
+  const owing = new Set([...openSales.keys(), ...pendingSettlements.map((s) => s.displayId)]);
+  const receivable = [...owing].reduce((acc, displayId) => {
+    const open = openSales.get(displayId);
+    const { balance } = computeDisplayBalance({
+      openTransfer: open?.transfer ?? 0,
+      card: open?.card ?? 0,
+      settlements: pendingSettlements
+        .filter((s) => s.displayId === displayId)
+        .map((s) => ({ ...s, netAmount: Number(s.netAmount), paidAmount: Number(s.paidAmount) })),
+    });
+    return acc + Math.max(0, balance);
+  }, 0);
   const periodDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)));
 
   return computeIndicators({

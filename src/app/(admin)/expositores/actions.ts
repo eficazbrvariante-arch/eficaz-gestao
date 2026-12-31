@@ -1,5 +1,6 @@
 "use server";
 
+import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/session";
@@ -14,6 +15,7 @@ import {
   resellerFinanceSchema,
   resellerPriceSchema,
   resellerSchema,
+  payCommissionSchema,
   receiveFromDisplaySchema,
   settlementPaymentSchema,
   type ResellerFinanceInput,
@@ -23,10 +25,13 @@ import {
   type ResellerInput,
 } from "@/lib/validations/display";
 import { recordAudit } from "@/modules/audit/audit-service";
+import { hasDisplayCashAccess } from "@/modules/displays/display-cash-service";
+import { undoDisplayActivity, type UndoTarget } from "@/modules/displays/display-undo";
 import { setCashClosingReviewed } from "@/modules/reseller-portal/closing-review";
 import { formatBRL } from "@/lib/format";
 import {
   loadDisplay,
+  payDisplayCommission,
   receiveFromDisplay,
   receiveSettlement,
   returnFromDisplay,
@@ -445,7 +450,7 @@ export async function settleDisplayAction(
 /** Recebe um valor do expositor pelo topo da ficha (ver `receiveFromDisplay`). */
 export async function receiveFromDisplayAction(
   displayId: string,
-  input: { paymentMethod: string; amount: number }
+  input: { paymentMethod: string; amount: number; confirmedBalance?: number }
 ): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
@@ -466,6 +471,32 @@ export async function receiveFromDisplayAction(
   revalidatePath("/expositores/caixa");
   revalidatePath("/expositores/revendedores/[id]", "page");
   return { success: `${formatBRL(parsed.data.amount)} no Caixa dos Expositores.` };
+}
+
+/** Paga a comissão que a Eficaz BR deve ao expositor. Tira dinheiro do caixa: exige o acesso a ele. */
+export async function payDisplayCommissionAction(
+  displayId: string,
+  input: { paymentMethod: string; amount: number }
+): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (!user || !(await hasDisplayCashAccess(user))) return NO_PERMISSION;
+  const parsed = payCommissionSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  const result = await payDisplayCommission(user, displayId, parsed.data);
+  if (!result.ok) return { error: result.error };
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name,
+    action: "display.commission_paid",
+    entity: "display",
+    entityId: displayId,
+    description: result.data.description,
+  });
+  revalidateDisplays(displayId);
+  revalidatePath("/expositores/caixa");
+  revalidatePath("/expositores/revendedores/[id]", "page");
+  return { success: `Comissão de ${formatBRL(parsed.data.amount)} paga. Saiu do Caixa dos Expositores.` };
 }
 
 export async function receiveSettlementAction(
@@ -495,6 +526,23 @@ export async function receiveSettlementAction(
   revalidatePath("/expositores/caixa");
   revalidatePath("/expositores/revendedores/[id]", "page");
   return { success: result.data.settled ? "Acerto quitado." : "Parcela registrada." };
+}
+
+const undoSchema = z.object({ kind: z.enum(["SETTLEMENT", "RECEIPT", "MOVEMENT"]), id: z.string().min(1).max(40) });
+
+/** Desfaz um acerto, recebimento, carga ou recolhimento. Só Admin. A auditoria é gravada junto, no serviço. */
+export async function undoDisplayActivityAction(displayId: string, target: UndoTarget): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (user?.role !== "ADMIN") return NO_PERMISSION;
+  const parsed = undoSchema.safeParse(target);
+  if (!parsed.success) return { error: "Dados inválidos." };
+  const result = await undoDisplayActivity(user, displayId, parsed.data);
+  if (!result.ok) return { error: result.error };
+  revalidateDisplays(displayId);
+  revalidatePath("/expositores/caixa");
+  revalidatePath("/expositores/revendedores/[id]", "page");
+  revalidatePath("/estoque");
+  return { success: "Desfeito. Ficou anotado no histórico." };
 }
 
 // ---------------------------------------------------------------- Tabelas de preço

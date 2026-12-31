@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
-import { currentMonthStartISO, monthRange } from "@/lib/format";
+import { PERIOD_LIST_LIMIT, periodWhere, type CustomPeriod } from "@/lib/custom-period";
+import { currentMonthStartISO, monthRange, periodRange } from "@/lib/format";
 
 /**
  * Painel de controle do fiado (pedido do dono: "igual ao Crédito Eficaz" —
@@ -57,8 +58,12 @@ export type FiadoOverview = {
   recent: FiadoRecentEntry[];
 };
 
-export async function getFiadoOverview(tenantId: string, now = new Date()): Promise<FiadoOverview> {
-  const month = monthRange(currentMonthStartISO(now));
+/** `period` muda o vendido, o recebido e os lançamentos; quem deve é sempre a situação de agora. */
+export async function getFiadoOverview(
+  tenantId: string,
+  { now = new Date(), period = null }: { now?: Date; period?: CustomPeriod | null } = {}
+): Promise<FiadoOverview> {
+  const month = period ? periodRange(period.from, period.to) : monthRange(currentMonthStartISO(now));
 
   const [entries, recentRows] = await Promise.all([
     prisma.fiadoEntry.findMany({
@@ -75,9 +80,9 @@ export async function getFiadoOverview(tenantId: string, now = new Date()): Prom
       },
     }),
     prisma.fiadoEntry.findMany({
-      where: { tenantId },
+      where: { tenantId, createdAt: periodWhere(period) },
       orderBy: { createdAt: "desc" },
-      take: 50,
+      take: period ? PERIOD_LIST_LIMIT : 50,
       select: {
         id: true,
         customerId: true,

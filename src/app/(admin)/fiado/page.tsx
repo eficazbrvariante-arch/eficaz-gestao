@@ -2,8 +2,10 @@ import Link from "next/link";
 import { requireTenant } from "@/lib/session";
 import { canManageFiado } from "@/lib/permissions";
 import { StatCard } from "@/components/admin/stat-card";
-import { formatBRL, formatDate, formatDateTime } from "@/lib/format";
+import { formatBRL, formatDate, formatDateTime, todayISO } from "@/lib/format";
 import { buildWhatsappLink } from "@/lib/whatsapp";
+import { parseCustomPeriod } from "@/lib/custom-period";
+import { PeriodFilter } from "@/components/admin/period-filter";
 import { getFiadoOverview, type FiadoCustomerRow } from "@/modules/fiado/fiado-overview-service";
 
 const FILTERS = [
@@ -36,7 +38,7 @@ function applyFilter(rows: FiadoCustomerRow[], filter: FilterKey) {
 export default async function FiadoPage({
   searchParams,
 }: {
-  searchParams: Promise<{ filtro?: string }>;
+  searchParams: Promise<{ filtro?: string; de?: string; ate?: string }>;
 }) {
   const { user, tenant } = await requireTenant();
   if (!canManageFiado(user.role)) {
@@ -47,9 +49,11 @@ export default async function FiadoPage({
     );
   }
 
-  const { filtro } = await searchParams;
+  const { filtro, de, ate } = await searchParams;
+  const period = parseCustomPeriod(de, ate);
+  const when = period ? "no período" : "no mês";
   const filter: FilterKey = FILTERS.some((f) => f.key === filtro) ? (filtro as FilterKey) : "devendo";
-  const overview = await getFiadoOverview(user.tenantId);
+  const overview = await getFiadoOverview(user.tenantId, { period });
   const rows = applyFilter(overview.customers, filter);
   const storeName = tenant.tradeName || tenant.name;
 
@@ -69,6 +73,9 @@ export default async function FiadoPage({
         </div>
       )}
 
+      <div className="mb-4">
+        <PeriodFilter period={period} today={todayISO()} count={overview.recent.length} />
+      </div>
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <StatCard label="Em aberto" value={formatBRL(overview.totalOpen)} />
         <StatCard
@@ -77,15 +84,15 @@ export default async function FiadoPage({
           tone={overview.totalOverdue > 0 ? "negative" : "default"}
         />
         <StatCard label="Clientes devendo" value={String(overview.customersOwing)} />
-        <StatCard label="Vendido fiado no mês" value={formatBRL(overview.soldThisMonth)} />
-        <StatCard label="Recebido no mês" value={formatBRL(overview.receivedThisMonth)} tone="positive" />
+        <StatCard label={`Vendido fiado ${when}`} value={formatBRL(overview.soldThisMonth)} />
+        <StatCard label={`Recebido ${when}`} value={formatBRL(overview.receivedThisMonth)} tone="positive" />
       </div>
 
       <div className="mb-3 flex flex-wrap gap-2">
         {FILTERS.map((f) => (
           <Link
             key={f.key}
-            href={`/fiado?filtro=${f.key}`}
+            href={{ pathname: "/fiado", query: { filtro: f.key, ...(period && { de: period.from, ate: period.to }) } }}
             className={
               f.key === filter
                 ? "rounded-full bg-slate-900 px-3 py-1.5 text-xs text-white"
@@ -178,7 +185,7 @@ export default async function FiadoPage({
         </table>
       </div>
 
-      <h2 className="mb-3 text-sm font-semibold text-foreground">Últimos lançamentos</h2>
+      <h2 className="mb-3 text-sm font-semibold text-foreground">{period ? "Lançamentos do período" : "Últimos lançamentos"}</h2>
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
         <table className="w-full text-sm">
           <thead className="border-b border-slate-200 bg-slate-50 text-left text-slate-500">

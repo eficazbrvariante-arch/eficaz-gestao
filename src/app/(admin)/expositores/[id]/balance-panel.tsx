@@ -19,16 +19,21 @@ function Row({ label, value, className }: { label: ReactNode; value: string; cla
 export function BalancePanel({
   balance,
   pendingSales,
+  sold,
+  commission,
   children,
 }: {
   balance: DisplayBalance;
   pendingSales: number;
+  /** Total vendido e comissão das vendas sem acerto. */
+  sold: number;
+  commission: number;
   /** Formulário de recebimento. */
   children?: ReactNode;
 }) {
-  const { balance: total, openTransfer, card, pendingSettlements, overdueAmount } = balance;
+  const { balance: total, openTransfer, card, credit, pendingSettlements, overdueAmount } = balance;
   const owes = total > 0;
-  const hasDetail = openTransfer > 0 || card > 0 || pendingSettlements > 0;
+  const hasDetail = openTransfer > 0 || card > 0 || pendingSettlements > 0 || credit > 0;
   return (
     <section
       aria-label="Saldo com a Eficaz BR"
@@ -44,15 +49,19 @@ export function BalancePanel({
       {hasDetail ? (
         <dl className="mt-3 space-y-1 border-t border-border pt-3 text-sm">
           {pendingSales > 0 && (
-            <Row
-              label={`Parte da Eficaz BR em ${pendingSales} ${pendingSales === 1 ? "venda" : "vendas"} sem acerto`}
-              value={formatBRL(openTransfer)}
-            />
+            <>
+              <Row label={`Vendido em ${pendingSales} ${pendingSales === 1 ? "venda" : "vendas"} sem acerto`} value={formatBRL(sold)} />
+              <Row label="Comissão dele" value={`− ${formatBRL(commission)}`} />
+              <Row label="Parte da Eficaz BR" value={formatBRL(openTransfer)} className="border-t border-border pt-1 font-medium text-foreground" />
+            </>
           )}
           {pendingSettlements > 0 && (
             <Row label="Acertos feitos e ainda não pagos" value={`${pendingSales > 0 ? "+ " : ""}${formatBRL(pendingSettlements)}`} />
           )}
           {card > 0 && <Row label="Cartão que já caiu na máquina da Eficaz BR" value={`− ${formatBRL(card)}`} />}
+          {credit > 0 && (
+            <Row label="Ele já entregou a mais (comissão a pagar)" value={`− ${formatBRL(credit)}`} />
+          )}
           {overdueAmount > 0 && (
             <Row label="Dos acertos, já venceu" value={formatBRL(overdueAmount)} className="font-medium text-danger" />
           )}

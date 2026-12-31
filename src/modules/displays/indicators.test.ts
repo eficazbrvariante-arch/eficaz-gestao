@@ -35,6 +35,15 @@ describe("indicadores da rede", () => {
     expect(r).toMatchObject({ transfer: 30, cogs: 14, grossProfit: 16, estimatedUnits: 2 });
   });
 
+  it("custo zero na hora da venda usa o custo preenchido depois (Power Bank do Robson)", () => {
+    const r = computeIndicators({
+      ...empty,
+      movements: [move({ unitPrice: 120, transferPrice: 105, costPrice: 0, currentCost: 58 })],
+      occurrences: [],
+    });
+    expect(r).toMatchObject({ transfer: 105, cogs: 58, grossProfit: 47, estimatedUnits: 1 });
+  });
+
   it("lucro líquido: perdas cobradas somam o resultado, absorvidas e expositores do período subtraem", () => {
     const r = computeIndicators({
       ...empty,

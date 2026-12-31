@@ -99,4 +99,10 @@ describe("computeDisplayBalance", () => {
     });
     expect(result).toMatchObject({ pendingSettlements: 100, overdueAmount: 60, balance: 169.9 });
   });
+
+  it("o que ele entregou a mais abate das próximas vendas", () => {
+    const paid = { netAmount: 188, paidAmount: 200, dueDate: null, paidAt: new Date() };
+    expect(computeDisplayBalance({ openTransfer: 0, card: 0, settlements: [paid] })).toMatchObject({ credit: 12, balance: -12 });
+    expect(computeDisplayBalance({ openTransfer: 50, card: 0, settlements: [paid] }).balance).toBe(38);
+  });
 });

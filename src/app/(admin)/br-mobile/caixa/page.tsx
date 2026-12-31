@@ -18,7 +18,7 @@ export default async function MobileCashPage() {
   const user = await requireUser();
   if (!canManageBrMobileMoney(user.role)) return <NoBrMobilePermission />;
   const month = monthRange(currentMonthStartISO());
-  const [cash, machine] = await Promise.all([getDisplayCashOverview(user.tenantId, month, "MOBILE"), getMachineTotals(user.tenantId, month)]);
+  const [cash, machine] = await Promise.all([getDisplayCashOverview(user.tenantId, month, { channel: "MOBILE" }), getMachineTotals(user.tenantId, month)]);
 
   return (
     <div className="space-y-4">

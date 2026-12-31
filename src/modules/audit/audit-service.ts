@@ -89,6 +89,8 @@ export type AuditAction =
   | "display.min_quantity"
   | "display.settlement"
   | "display.settlement_paid"
+  | "display.commission_paid"
+  | "display.undo"
   | "display_cash.entry"
   | "reseller.portal_access"
   | "restock.handle"
@@ -206,6 +208,8 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "display.min_quantity": "Estoque mínimo do expositor alterado",
   "display.settlement": "Acerto de expositor registrado",
   "display.settlement_paid": "Acerto de expositor recebido",
+  "display.commission_paid": "Comissão paga ao expositor",
+  "display.undo": "Ação desfeita no expositor",
   "display_cash.entry": "Movimentação no Caixa dos Expositores",
   "reseller.portal_access": "Acesso ao Portal do Representante alterado",
   "restock.handle": "Pedido de reposição de representante tratado",
@@ -247,9 +251,9 @@ export async function recordAudit(entry: AuditEntry) {
   }
 }
 
-export async function listAuditLogs(tenantId: string, take = 200) {
+export async function listAuditLogs(tenantId: string, take = 200, createdAt?: { gte: Date; lt: Date }) {
   return prisma.auditLog.findMany({
-    where: { tenantId },
+    where: { tenantId, createdAt },
     orderBy: { createdAt: "desc" },
     take,
   });

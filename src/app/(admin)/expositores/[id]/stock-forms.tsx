@@ -64,10 +64,13 @@ export function SettlementForm({
   displayId,
   items,
   pendingPdv,
+  credit,
 }: {
   displayId: string;
   items: DisplayItemRow[];
   pendingPdv: PendingPdvSummary;
+  /** Saldo a favor dele, que abate deste acerto. */
+  credit: number;
 }) {
   const router = useRouter();
   const [counts, setCounts] = useState<Record<string, string>>({});
@@ -110,7 +113,7 @@ export function SettlementForm({
   const gross = round2(pendingPdv.total + unregistered.total);
   const transfer = round2(pendingPdv.transfer + unregistered.total + lossesCharged);
   const gain = round2(pendingPdv.total - pendingPdv.transfer);
-  const toReceive = round2(transfer - pendingPdv.card);
+  const toReceive = round2(transfer - pendingPdv.card - credit);
   const hasInvalid = rows.some((r) => r.invalid || r.overExplained || r.needsReason);
   const missingUnits = rows.reduce((acc, r) => acc + r.missing, 0);
   const nothing = pendingPdv.count === 0 && missingUnits === 0;
@@ -120,6 +123,9 @@ export function SettlementForm({
   }
 
   function submit() {
+    const missing = missingUnits > 0 ? ` Faltaram ${missingUnits} un. na contagem.` : "";
+    const question = `Registrar o acerto? ${pendingPdv.count} ${pendingPdv.count === 1 ? "venda" : "vendas"} do portal, ${formatBRL(gross)} vendido, parte da Eficaz BR ${formatBRL(transfer)}.${missing}`;
+    if (!window.confirm(question)) return;
     setFeedback({});
     startTransition(async () => {
       const result = await settleDisplayAction(displayId, {
@@ -251,6 +257,12 @@ export function SettlementForm({
           <div className="flex justify-between gap-3">
             <span className="text-text-secondary">Cartão que já caiu na máquina da Eficaz BR</span>
             <span className="shrink-0 text-foreground">− {formatBRL(pendingPdv.card)}</span>
+          </div>
+        )}
+        {credit > 0 && (
+          <div className="flex justify-between gap-3">
+            <span className="text-text-secondary">Ele já entregou a mais</span>
+            <span className="shrink-0 text-foreground">− {formatBRL(credit)}</span>
           </div>
         )}
         <div className="mt-1 flex justify-between border-t border-border pt-1 font-semibold">

@@ -72,7 +72,7 @@ export default async function IndicadoresExpositoresPage({
         <Kpi tone="blue" icon={TrendingUp} label="Faturamento nos pontos" value={money(r.revenue)} hint={`${r.units} unidade(s) vendidas`} />
         <Kpi tone="teal" icon={HandCoins} label="Repasse gerado (receita Eficaz BR)" value={money(r.transfer)} />
         <Kpi tone="green" icon={Banknote} label="Repasse recebido no período" value={money(r.received)} />
-        <Kpi tone="amber" icon={Clock} label="A receber hoje" value={money(r.receivable)} hint="acertos pendentes + vendas sem acerto" />
+        <Kpi tone="amber" icon={Clock} label="A receber hoje" value={money(r.receivable)} hint="acertos pendentes + vendas sem acerto, já sem o cartão" />
         <Kpi
           icon={Wallet}
           label="Lucro bruto"
@@ -101,8 +101,8 @@ export default async function IndicadoresExpositoresPage({
 
       {r.estimatedUnits > 0 && (
         <p className="rounded-xl border border-warning/50 bg-warning/10 px-4 py-3 text-sm text-warning">
-          {r.estimatedUnits} unidade(s) são de vendas antigas sem custo gravado: o lucro usa o custo atual do produto
-          (estimado).
+          {r.estimatedUnits} unidade(s) foram vendidas antes de o custo estar preenchido: o lucro usa o custo de hoje do
+          produto.
         </p>
       )}
 

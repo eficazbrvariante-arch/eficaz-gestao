@@ -5,6 +5,7 @@ import { getResellerAdminOverview } from "@/modules/reseller-portal/pdv-service"
 import { getResellerFinancialPosition } from "@/modules/displays/display-service";
 import { PortalCard, PortalPageTitle, PortalStat } from "../../portal-shell";
 import { adminGate } from "./admin-gate";
+import { pendingHint } from "./pending-hint";
 
 function ValueBox({ label, value, gain }: { label: string; value: string; gain?: boolean }) {
   return (
@@ -82,11 +83,7 @@ export default async function RepresentanteAdminPage() {
           icon={<Handshake className="h-6 w-6" />}
           label="A repassar à Eficaz BR"
           value={formatBRL(data.pending.total)}
-          hint={
-            data.pending.settledUnpaid > 0
-              ? `${formatBRL(data.pending.unsettledTransfer)} de vendas + ${formatBRL(data.pending.settledUnpaid)} de acertos em aberto`
-              : `${data.pending.unsettledSales} venda(s) ainda sem acerto`
-          }
+          hint={pendingHint(data.pending)}
           tone={data.pending.total > 0 ? "warn" : "default"}
         />
       </div>

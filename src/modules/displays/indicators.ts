@@ -114,7 +114,8 @@ export function computeIndicators(input: IndicatorInput) {
   for (const m of input.movements) {
     const sign = m.type === "SALE_CANCEL" ? -1 : 1;
     const qty = sign * m.quantity;
-    const unitCost = m.costPrice ?? m.currentCost;
+    // Custo zero na hora da venda = produto sem custo preenchido: usa o de hoje (estimado).
+    const unitCost = m.costPrice || m.currentCost;
     const lineRevenue = qty * m.unitPrice;
     const lineTransfer = qty * movementTransfer(m);
     const lineCost = qty * unitCost;
@@ -122,7 +123,7 @@ export function computeIndicators(input: IndicatorInput) {
     transfer += lineTransfer;
     cogs += lineCost;
     units += qty;
-    if (m.costPrice === null) estimatedUnits += qty;
+    if (!m.costPrice) estimatedUnits += qty;
 
     const d = byDisplay.get(m.displayId) ?? {
       displayId: m.displayId,
@@ -157,7 +158,7 @@ export function computeIndicators(input: IndicatorInput) {
   let unregisteredUnits = 0;
   let unregisteredValue = 0;
   for (const o of input.occurrences) {
-    const unitCost = o.costPrice ?? o.currentCost;
+    const unitCost = o.costPrice || o.currentCost;
     const row = lossesByType.get(o.type) ?? { quantity: 0, atPrice: 0, charged: 0, absorbedCost: 0 };
     row.quantity += o.quantity;
     row.atPrice += o.quantity * o.unitPrice;

@@ -133,7 +133,7 @@ export default async function ExpositoresPage() {
     {
       label: "Repasse ainda sem acerto",
       value: formatBRL(totals.unsettledPdvTransfer),
-      hint: `${plural(totals.unsettledPdvSales, "venda", "vendas")} do portal`,
+      hint: `${plural(totals.unsettledPdvSales, "venda", "vendas")} do portal, já sem o cartão`,
       tone: "violet",
       icon: Clock,
     },
@@ -147,7 +147,7 @@ export default async function ExpositoresPage() {
     {
       label: "Líquido do mês para a loja",
       value: formatBRL(totals.monthNet),
-      hint: "Já sem a comissão",
+      hint: "Já sem a comissão. Falta tirar o custo",
       tone: "teal",
       icon: PiggyBank,
     },

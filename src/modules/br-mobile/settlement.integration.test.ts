@@ -34,7 +34,7 @@ const settle = (expectedDue: number, amount: number, paymentMethod = "CASH", id 
 const lose = (chargeReseller: boolean, quantity = 1, id = a) =>
   registerMobileLoss(actor, id, { productId: cable, type: "DAMAGED", quantity, chargeReseller, reason: "caiu na rua" });
 const due = async (id = a) => (await getOpenBalance(tenantId, id)).due;
-const box = (channel: "MOBILE" | "DISPLAY" = "MOBILE") => getDisplayCashOverview(tenantId, month, channel);
+const box = (channel: "MOBILE" | "DISPLAY" = "MOBILE") => getDisplayCashOverview(tenantId, month, { channel });
 const units = async (id = a) => (await getBackpack(tenantId, id)).reduce((acc, i) => acc + i.quantity, 0);
 
 beforeAll(async () => {

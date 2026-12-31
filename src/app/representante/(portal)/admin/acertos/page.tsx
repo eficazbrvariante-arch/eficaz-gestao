@@ -2,8 +2,9 @@ import { formatBRL, formatDate } from "@/lib/format";
 import { getResellerAdminOverview } from "@/modules/reseller-portal/pdv-service";
 import { PortalCard, PortalPageTitle, PortalStat } from "../../../portal-shell";
 import { adminGate } from "../admin-gate";
+import { pendingHint } from "../pending-hint";
 
-const PAYMENT: Record<string, string> = { CASH: "Dinheiro", PIX: "Pix", DEBIT: "Débito", CREDIT: "Crédito" };
+const PAYMENT: Record<string, string> = { CASH: "Dinheiro", PIX: "Pix", DEBIT: "Débito", CREDIT: "Crédito", STORE_CREDIT: "Saldo que você tinha" };
 
 export default async function RepresentanteAcertosPage() {
   const { session, gate } = await adminGate();
@@ -27,6 +28,7 @@ export default async function RepresentanteAcertosPage() {
         <PortalStat
           label="Total a repassar"
           value={formatBRL(data.pending.total)}
+          hint={pendingHint(data.pending)}
           tone={data.pending.total > 0 ? "warn" : "default"}
         />
       </div>
@@ -93,8 +95,8 @@ export default async function RepresentanteAcertosPage() {
           </div>
         )}
         <p className="mt-4 text-xs text-neutral-500">
-          “Sem registro”: produto que faltou na contagem do expositor sem venda lançada no PDV — entra no acerto pelo
-          valor de repasse.
+          “Sem registro”: produto que faltou na contagem do expositor sem venda lançada no PDV — entra no acerto pelo preço
+          de venda inteiro.
         </p>
       </PortalCard>
     </div>

@@ -1,3 +1,4 @@
+import type { CustomPeriod } from "@/lib/custom-period";
 import { prisma } from "@/lib/prisma";
 import { bucketSalesByHour, dashboardWindows, type HourBucket } from "./dashboard-metrics";
 
@@ -14,6 +15,7 @@ export type DashboardTotals = {
 
 export type DashboardSales = {
   periodLabel: string;
+  days: number;
   current: DashboardTotals;
   previous: DashboardTotals;
   itemsSold: number;
@@ -47,10 +49,10 @@ function toTotals(revenueRaw: unknown, costRaw: unknown, salesCount: number): Da
  */
 export async function getDashboardSales(
   tenantId: string,
-  days: number,
+  period: number | CustomPeriod,
   now = new Date()
 ): Promise<DashboardSales> {
-  const { current, previous, label } = dashboardWindows(days, now);
+  const { current, previous, days, label } = dashboardWindows(period, now);
   const inPeriod = { gte: current.start, lt: current.end };
   const saleWhere = { tenantId, status: "COMPLETED" as const, createdAt: inPeriod };
 
@@ -118,6 +120,7 @@ export async function getDashboardSales(
 
   return {
     periodLabel: label,
+    days,
     current: toTotals(revenue, cost, sales.length),
     previous: toTotals(previousAgg._sum.total, previousAgg._sum.costTotal, previousAgg._count),
     itemsSold: itemsAgg._sum.quantity ?? 0,

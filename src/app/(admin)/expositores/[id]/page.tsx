@@ -6,6 +6,7 @@ import {
   CalendarCheck,
   ClipboardCheck,
   Globe,
+  History,
   Package,
   PiggyBank,
   RefreshCw,
@@ -22,6 +23,7 @@ import { prisma } from "@/lib/prisma";
 import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
 import {
   getDisplayBalance,
+  getDisplaySalesBetween,
   getDisplaySalesPeriods,
   getPendingPdvSales,
   getRestockSuggestions,
@@ -29,6 +31,7 @@ import {
   resolveItemTransfers,
 } from "@/modules/displays/display-service";
 import { summarizeSalesPeriods } from "@/modules/displays/sales-periods";
+import { parseCustomPeriod } from "@/lib/custom-period";
 import { unitGain } from "@/modules/displays/transfer";
 import { formatBRL, formatDate, formatDateTime } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
@@ -46,6 +49,7 @@ import {
   DISPLAY_STATUS_LABELS,
   MOVEMENT_LABELS,
   PAYMENT_LABELS,
+  paidWithLabel,
 } from "../labels";
 import { OCCURRENCE_LABELS } from "@/modules/displays/occurrences";
 import {
@@ -56,8 +60,12 @@ import {
   ReturnItemButton,
   SettlementForm,
 } from "./stock-forms";
+import { getDisplayHistory } from "@/modules/displays/display-undo";
 import { SalesPanel } from "./sales-panel";
+import { UndoButton } from "./undo-button";
 import { BalancePanel } from "./balance-panel";
+import { hasDisplayCashAccess } from "@/modules/displays/display-cash-service";
+import { PayCommissionForm } from "./pay-commission-form";
 import { ReceiveForm } from "./receive-form";
 import { LoadForm, type LoadPrefill } from "./load-form";
 
@@ -81,7 +89,7 @@ export default async function ExpositorPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ pedido?: string; sugestao?: string }>;
+  searchParams: Promise<{ pedido?: string; sugestao?: string; de?: string; ate?: string }>;
 }) {
   const { id } = await params;
   const query = await searchParams;
@@ -160,7 +168,16 @@ export default async function ExpositorPage({
         })
       : Promise.resolve(null),
   ]);
-  const balance = await getDisplayBalance(user.tenantId, display.id, pendingPdv);
+  const customPeriod = parseCustomPeriod(query.de, query.ate);
+  const [balance, history, customSales, canPayCommission] = await Promise.all([
+    getDisplayBalance(user.tenantId, display.id, pendingPdv),
+    getDisplayHistory(user.tenantId, display.id),
+    customPeriod ? getDisplaySalesBetween(user.tenantId, display.id, customPeriod) : null,
+    hasDisplayCashAccess(user),
+  ]);
+  // O dinheiro e o Pix que ainda estão com ele: a dívida mais a comissão do que está em aberto.
+  const openCommission = display.settlements.reduce((acc, s) => acc + (s.paidAt ? 0 : Number(s.commissionAmount)), pendingPdv.gain);
+  const maxReceivable = Math.max(0, Math.round((balance.balance + openCommission) * 100) / 100);
   const prefill: LoadPrefill | undefined = restockRequest
     ? {
         label: `Carga do pedido de reposição de ${formatDate(restockRequest.createdAt)}`,
@@ -231,6 +248,7 @@ export default async function ExpositorPage({
           { href: "#acerto", label: "Visita / acerto", icon: ClipboardCheck },
           { href: "#carga", label: "Fazer carga", icon: Truck },
         ]),
+    { href: "#historico", label: "Histórico / desfazer", icon: History },
   ];
 
   return (
@@ -258,8 +276,16 @@ export default async function ExpositorPage({
           }
         />
 
-        <BalancePanel balance={balance} pendingSales={pendingPdv.count}>
-          <ReceiveForm displayId={display.id} owed={balance.balance} pendingSales={pendingPdv.count} />
+        <BalancePanel balance={balance} pendingSales={pendingPdv.count} sold={pendingPdv.total} commission={pendingPdv.gain}>
+          <ReceiveForm
+            displayId={display.id}
+            owed={balance.balance}
+            pendingSales={pendingPdv.count}
+            maxAmount={maxReceivable}
+          />
+          {canPayCommission && (
+            <PayCommissionForm displayId={display.id} amount={Math.max(0, -balance.balance)} pendingSales={pendingPdv.count} />
+          )}
         </BalancePanel>
 
         <section aria-label="Resumo do expositor" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -298,7 +324,7 @@ export default async function ExpositorPage({
           </StatTile>
         </section>
 
-        <nav aria-label="Partes desta página" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <nav aria-label="Partes desta página" className="grid grid-cols-2 gap-2 lg:grid-cols-5">
           {sections.map(({ href, label, icon: Icon }) => (
             <a
               key={href}
@@ -315,7 +341,7 @@ export default async function ExpositorPage({
           <div className="min-w-0 space-y-4 xl:col-span-3">
             <Card id="vendas" className="scroll-mt-20">
               <SectionTitle icon={TrendingUp}>Quanto vendeu e como pagaram</SectionTitle>
-              <SalesPanel periods={salesPeriods} />
+              <SalesPanel periods={salesPeriods} custom={customSales} />
             </Card>
           </div>
 
@@ -511,7 +537,7 @@ export default async function ExpositorPage({
             {!retired && (
               <Card id="acerto" className="scroll-mt-20">
                 <SectionTitle icon={ClipboardCheck}>Visita / acerto</SectionTitle>
-                <SettlementForm displayId={display.id} items={items} pendingPdv={pendingPdv} />
+                <SettlementForm displayId={display.id} items={items} pendingPdv={pendingPdv} credit={balance.credit} />
               </Card>
             )}
 
@@ -601,7 +627,7 @@ export default async function ExpositorPage({
                           <td className="py-2 text-right">
                             {s.paidAt ? (
                               <Badge variant="success">
-                                {s.paymentMethod ? PAYMENT_LABELS[s.paymentMethod] : "Sem valor"} ·{" "}
+                                {s.paymentMethod ? paidWithLabel(s.paymentMethod) : "Sem valor"} ·{" "}
                                 {formatDate(s.paidAt)}
                               </Badge>
                             ) : (
@@ -724,6 +750,38 @@ export default async function ExpositorPage({
                 />
               </Card>
             )}
+
+            <Card id="historico" className="scroll-mt-20">
+              <SectionTitle icon={History}>Histórico do que foi feito</SectionTitle>
+              {user.role === "ADMIN" && history.some((h) => h.undo) && (
+                <p className="mb-3 text-sm text-text-secondary">
+                  Errou? Toque em “Desfazer”. Acertos e recebimentos voltam do mais novo para o mais antigo.
+                </p>
+              )}
+              {history.length === 0 ? (
+                <p className="text-sm text-text-secondary">Nada feito ainda.</p>
+              ) : (
+                <CollapsibleList
+                  items={history.map((h) => (
+                    <li key={h.key} className="py-3">
+                      <p className={h.undone ? "font-semibold text-warning" : "font-semibold text-foreground"}>{h.title}</p>
+                      <p className="break-words text-foreground">{h.detail}</p>
+                      <p className="text-xs text-text-secondary">
+                        {formatDateTime(h.at)} · {h.who}
+                      </p>
+                      {h.undo && !retired && user.role === "ADMIN" && (
+                        <UndoButton
+                          displayId={display.id}
+                          target={{ kind: h.undo.kind, id: h.undo.id }}
+                          confirm={h.undo.confirm}
+                          label={`${h.title}, ${h.detail}`}
+                        />
+                      )}
+                    </li>
+                  ))}
+                />
+              )}
+            </Card>
 
             <Card>
               <SectionTitle icon={ArrowLeftRight}>Movimentações</SectionTitle>

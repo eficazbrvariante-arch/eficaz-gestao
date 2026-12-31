@@ -3,6 +3,9 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/session";
 import { canManageStock, canResetStockCheckQueue } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { formatDateTime, todayISO } from "@/lib/format";
+import { parseCustomPeriod, PERIOD_LIST_LIMIT, periodWhere } from "@/lib/custom-period";
+import { PeriodFilter } from "@/components/admin/period-filter";
 import { needsRestock, stockStatusLabel } from "@/modules/products/stock-status";
 import { ResetStockCheckButton } from "./reset-stock-check-button";
 
@@ -16,10 +19,12 @@ const TYPE_LABELS: Record<string, string> = {
   ORDER_RETURN: "Devolução de pedido",
 };
 
-export default async function EstoquePage() {
+export default async function EstoquePage({ searchParams }: { searchParams: Promise<{ de?: string; ate?: string }> }) {
   const user = await requireUser();
   if (!canManageStock(user.role)) redirect("/dashboard");
   const canResetQueue = canResetStockCheckQueue(user.role);
+  const { de, ate } = await searchParams;
+  const period = parseCustomPeriod(de, ate);
 
   const [lowStockProducts, movements, pendingStockCheck, totalActive] = await Promise.all([
     prisma.product.findMany({
@@ -27,10 +32,10 @@ export default async function EstoquePage() {
       orderBy: { stockQty: "asc" },
     }),
     prisma.stockMovement.findMany({
-      where: { tenantId: user.tenantId },
+      where: { tenantId: user.tenantId, createdAt: periodWhere(period) },
       include: { product: true, user: true },
       orderBy: { createdAt: "desc" },
-      take: 20,
+      take: period ? PERIOD_LIST_LIMIT : 20,
     }),
     canResetQueue
       ? prisma.product.count({
@@ -98,9 +103,12 @@ export default async function EstoquePage() {
         </div>
       )}
 
-      <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
+      <div className="mb-4">
+        <PeriodFilter period={period} today={todayISO()} count={movements.length} />
+      </div>
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-200 px-4 py-3 text-sm font-semibold text-slate-900">
-          Últimas movimentações
+          {period ? "Movimentações do período" : "Últimas movimentações"}
         </div>
         <table className="w-full text-sm">
           <thead className="border-b border-slate-200 text-left text-slate-500">
@@ -117,7 +125,7 @@ export default async function EstoquePage() {
             {movements.map((m) => (
               <tr key={m.id} className="border-b border-slate-100 last:border-0">
                 <td className="px-4 py-3 text-slate-500">
-                  {m.createdAt.toLocaleString("pt-BR")}
+                  {formatDateTime(m.createdAt)}
                 </td>
                 <td className="px-4 py-3 text-slate-900">{m.product.name}</td>
                 <td className="px-4 py-3 text-slate-700">{TYPE_LABELS[m.type]}</td>
@@ -137,7 +145,7 @@ export default async function EstoquePage() {
             {movements.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-slate-400">
-                  Nenhuma movimentação registrada ainda.
+                  {period ? "Nenhuma movimentação neste período." : "Nenhuma movimentação registrada ainda."}
                 </td>
               </tr>
             )}

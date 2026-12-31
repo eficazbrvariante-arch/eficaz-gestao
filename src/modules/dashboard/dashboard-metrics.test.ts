@@ -27,6 +27,13 @@ describe("dashboardWindows", () => {
     expect(label).toBe("19/12/2026 a 25/12/2026");
   });
 
+  it("período já encerrado compara com os mesmos dias antes, inteiros", () => {
+    const { current, previous, days, label } = dashboardWindows({ from: "2026-12-01", to: "2026-12-10" }, NOW);
+    expect([current.start, current.end].map((d) => d.toISOString())).toEqual(["2026-12-01T03:00:00.000Z", "2026-12-11T03:00:00.000Z"]);
+    expect([previous.start, previous.end].map((d) => d.toISOString())).toEqual(["2026-11-21T03:00:00.000Z", "2026-12-01T03:00:00.000Z"]);
+    expect([days, label]).toEqual([10, "01/12/2026 a 10/12/2026"]);
+  });
+
   it("depois das 21h (já é outro dia em UTC) continua no dia da loja", () => {
     const { current } = dashboardWindows(1, new Date("2026-12-26T01:00:00Z"));
     expect(current.start.toISOString()).toBe("2026-12-25T03:00:00.000Z");

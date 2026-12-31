@@ -24,7 +24,7 @@ import {
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { clsx } from "@/lib/clsx";
-import { formatBRL, formatDate } from "@/lib/format";
+import { formatBRL, formatDate, todayISO } from "@/lib/format";
 import {
   canManageEmployeeLedger,
   canManageProducts,
@@ -42,6 +42,8 @@ import { listEmployeesOwingPurchases } from "@/modules/employees/employee-ledger
 import { getStatusBarData } from "@/modules/status-bar/status-bar-service";
 import { getOnlineOrdersOverview } from "@/modules/orders/online-orders-overview";
 import { getPdvNoticesOverview } from "@/modules/pdv-notices/pdv-notice-service";
+import { parseCustomPeriod } from "@/lib/custom-period";
+import { PeriodFilter } from "@/components/admin/period-filter";
 import { getDashboardSales } from "@/modules/dashboard/dashboard-service";
 import { DASHBOARD_PERIODS, percentChange, resolveDashboardPeriod } from "@/modules/dashboard/dashboard-metrics";
 import { Card } from "@/components/ui/card";
@@ -75,19 +77,21 @@ function Change({ current, previous, base }: { current: number; previous: number
 export default async function DashboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ periodo?: string | string[] }>;
+  searchParams: Promise<{ periodo?: string | string[]; de?: string; ate?: string }>;
 }) {
   const user = await requireUser();
   if (!canViewDashboard(user.role)) redirect("/pdv");
 
-  const period = resolveDashboardPeriod((await searchParams).periodo);
+  const query = await searchParams;
+  const period = resolveDashboardPeriod(query.periodo);
+  const custom = parseCustomPeriod(query.de, query.ate);
   const { tenantId, role } = user;
   const showFinancials = canViewReports(role);
   const showStockLink = canManageStock(role);
 
   const [sales, pending, register, totalProducts, activeProducts, employeesOwing, cashReviews, protections, orders, notices] =
     await Promise.all([
-      getDashboardSales(tenantId, period.days),
+      getDashboardSales(tenantId, custom ?? period.days),
       getStatusBarData(tenantId, role),
       getOpenCashRegister(tenantId),
       prisma.product.count({ where: { tenantId } }),
@@ -105,7 +109,8 @@ export default async function DashboardPage({
     ]);
 
   const { current, previous } = sales;
-  const base = period.days === 1 ? "ontem" : "anterior";
+  const isToday = !custom && period.days === 1;
+  const base = isToday ? "ontem" : "anterior";
 
   const stats: {
     label: string;
@@ -301,7 +306,7 @@ export default async function DashboardPage({
     <div className="space-y-4">
       <PageHeader
         title="Dashboard"
-        description={`${period.label} · ${sales.periodLabel}`}
+        description={custom ? `Período escolhido · ${sales.periodLabel}` : `${period.label} · ${sales.periodLabel}`}
         actions={
           <>
             {canSell(role) && (
@@ -331,10 +336,10 @@ export default async function DashboardPage({
                 <Link
                   key={option.param}
                   href={option.days === 1 ? "/dashboard" : `/dashboard?periodo=${option.param}`}
-                  aria-current={option.days === period.days ? "page" : undefined}
+                  aria-current={!custom && option.days === period.days ? "page" : undefined}
                   className={clsx(
                     "flex min-h-8 items-center rounded-md px-3 text-sm font-medium",
-                    option.days === period.days
+                    !custom && option.days === period.days
                       ? "bg-brand text-brand-contrast"
                       : "text-text-secondary hover:bg-surface-hover"
                   )}
@@ -346,6 +351,7 @@ export default async function DashboardPage({
           </>
         }
       />
+      <PeriodFilter period={custom} today={todayISO()} drop={["periodo"]} />
 
       <section data-mve="A2" aria-label="Indicadores principais">
         <div
@@ -362,8 +368,9 @@ export default async function DashboardPage({
           ))}
         </div>
         <p className="mt-2 text-xs text-text-secondary">
-          Vendas do PDV. A comparação vai só até este mesmo horário{" "}
-          {period.days === 1 ? "de ontem" : "do período anterior"}.
+          {custom
+            ? "Vendas do PDV. A comparação é com o mesmo número de dias logo antes."
+            : `Vendas do PDV. A comparação vai só até este mesmo horário ${isToday ? "de ontem" : "do período anterior"}.`}
         </p>
       </section>
 
@@ -435,7 +442,7 @@ export default async function DashboardPage({
 
         <Card data-mve="A6">
           <SectionTitle icon={ChartColumn}>
-            Vendas por hora{period.days > 1 && ` (${period.days} dias)`}
+            Vendas por hora{sales.days > 1 && ` (${sales.days} dias)`}
           </SectionTitle>
           <HourlySalesChart buckets={sales.byHour} showMoney={showFinancials} />
         </Card>

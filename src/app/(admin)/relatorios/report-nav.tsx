@@ -95,7 +95,7 @@ export function PeriodPicker({
             ))}
           <div>
             <label htmlFor="de" className={labelClass}>
-              De
+              Data inicial
             </label>
             <input
               type="date"
@@ -107,7 +107,7 @@ export function PeriodPicker({
           </div>
           <div>
             <label htmlFor="ate" className={labelClass}>
-              Até
+              Data final
             </label>
             <input
               type="date"

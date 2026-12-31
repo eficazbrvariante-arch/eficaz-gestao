@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import type { PaymentMethod, ResellerChannel, UserRole } from "@/generated/prisma/enums";
+import { PERIOD_LIST_LIMIT } from "@/lib/custom-period";
 import { formatBRL } from "@/lib/format";
 import { canAccessDisplayCash } from "@/lib/permissions";
 import type { DisplayCashEntryInput } from "@/lib/validations/display-cash";
@@ -56,19 +57,38 @@ async function sumByType(db: Prisma.TransactionClient, where: Prisma.DisplayCash
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
+/**
+ * Trava o caixa até o fim da transação e confere se tem o dinheiro: duas saídas
+ * ao mesmo tempo não tiram mais do que tem. Devolve o motivo, se não der.
+ */
+export async function lockCashFor(tx: Prisma.TransactionClient, tenantId: string, channel: ResellerChannel, amount: number) {
+  await lockCashBox(tx, tenantId, channel);
+  const balance = await getCashBoxBalance(tx, tenantId, channel);
+  return amount > balance ? `O valor passa do que tem no caixa (${formatBRL(balance)}).` : null;
+}
+
+/** Comissão paga ao expositor. Roda na mesma transação do pagamento; devolve o erro, se não der. */
+export async function recordDisplayCashPayout(
+  tx: Prisma.TransactionClient,
+  actor: Actor,
+  input: { amount: number; paymentMethod: PaymentMethod; description: string }
+) {
+  const error = input.paymentMethod === "CASH" ? await lockCashFor(tx, actor.tenantId, "DISPLAY", input.amount) : null;
+  if (error) return error;
+  await tx.displayCashEntry.create({
+    data: { tenantId: actor.tenantId, channel: "DISPLAY", type: "OUT", userId: actor.id, userName: actor.name, ...input },
+  });
+  return null;
+}
+
 export async function createDisplayCashEntry(
   actor: Actor,
   input: DisplayCashEntryInput,
   channel: ResellerChannel = "DISPLAY"
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   return prisma.$transaction(async (tx) => {
-    await lockCashBox(tx, actor.tenantId, channel);
-    if (input.type === "OUT") {
-      const balance = await getCashBoxBalance(tx, actor.tenantId, channel);
-      if (input.amount > balance) {
-        return { ok: false, error: `O valor passa do que tem no caixa (${formatBRL(balance)}).` };
-      }
-    }
+    const error = input.type === "OUT" ? await lockCashFor(tx, actor.tenantId, channel, input.amount) : null;
+    if (error) return { ok: false, error };
     await tx.displayCashEntry.create({
       data: { tenantId: actor.tenantId, channel, userId: actor.id, userName: actor.name, ...input },
     });
@@ -76,21 +96,22 @@ export async function createDisplayCashEntry(
   });
 }
 
+/** `period` muda os totais; com `onlyPeriod`, o histórico também mostra só ele. O saldo é sempre o de agora. */
 export async function getDisplayCashOverview(
   tenantId: string,
-  month: { start: Date; end: Date },
-  channel: ResellerChannel = "DISPLAY"
+  period: { start: Date; end: Date },
+  { onlyPeriod = false, channel = "DISPLAY" }: { onlyPeriod?: boolean; channel?: ResellerChannel } = {}
 ) {
   const cashBox = { tenantId, channel };
-  const thisMonth = { ...cashBox, createdAt: { gte: month.start, lt: month.end } };
+  const thisMonth = { ...cashBox, createdAt: { gte: period.start, lt: period.end } };
   const [all, monthTotals, monthOther, entries] = await Promise.all([
     sumByType(prisma, { ...cashBox, paymentMethod: "CASH" }),
     sumByType(prisma, { ...thisMonth, paymentMethod: "CASH" }),
     sumByType(prisma, { ...thisMonth, paymentMethod: { not: "CASH" } }),
     prisma.displayCashEntry.findMany({
-      where: cashBox,
+      where: onlyPeriod ? thisMonth : cashBox,
       orderBy: { createdAt: "desc" },
-      take: LIST_LIMIT,
+      take: onlyPeriod ? PERIOD_LIST_LIMIT : LIST_LIMIT,
       select: { id: true, type: true, amount: true, paymentMethod: true, description: true, userName: true, createdAt: true },
     }),
   ]);

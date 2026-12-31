@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { formatBRL, formatDateTime } from "@/lib/format";
+import { formatBRL, formatDateTime, todayISO } from "@/lib/format";
+import { parseCustomPeriod, PERIOD_LIST_LIMIT, periodWhere } from "@/lib/custom-period";
+import { PeriodFilter } from "@/components/admin/period-filter";
 import { ORDER_STATUS_LABELS } from "@/modules/orders/order-status";
 import { canSell } from "@/lib/permissions";
 import type { OrderStatus } from "@/generated/prisma/enums";
@@ -24,24 +26,28 @@ function isOrderStatus(value: string | undefined): value is OrderStatus {
 export default async function PedidosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string }>;
+  searchParams: Promise<{ status?: string; de?: string; ate?: string }>;
 }) {
-  const { status } = await searchParams;
+  const { status, de, ate } = await searchParams;
+  const period = parseCustomPeriod(de, ate);
+  const createdAt = periodWhere(period);
+  const dates = period ? { de: period.from, ate: period.to } : {};
   const user = await requireUser();
 
   const [orders, counts] = await Promise.all([
     prisma.order.findMany({
       where: {
         tenantId: user.tenantId,
+        createdAt,
         ...(isOrderStatus(status) ? { status } : {}),
       },
       include: { _count: { select: { items: true } } },
       orderBy: { number: "desc" },
-      take: 100,
+      take: period ? PERIOD_LIST_LIMIT : 100,
     }),
     prisma.order.groupBy({
       by: ["status"],
-      where: { tenantId: user.tenantId },
+      where: { tenantId: user.tenantId, createdAt },
       _count: true,
     }),
   ]);
@@ -72,7 +78,7 @@ export default async function PedidosPage({
           return (
             <Link
               key={filter.value}
-              href={filter.value ? `/pedidos?status=${filter.value}` : "/pedidos"}
+              href={{ pathname: "/pedidos", query: { ...(filter.value && { status: filter.value }), ...dates } }}
               className={
                 isActive
                   ? "rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white"
@@ -90,11 +96,15 @@ export default async function PedidosPage({
         })}
       </div>
 
+      <div className="mb-4">
+        <PeriodFilter period={period} today={todayISO()} count={orders.length} />
+      </div>
+
       <OrdersTable
         // Trocar o filtro começa uma seleção nova: nada fica marcado fora da vista.
-        key={status ?? ""}
+        key={`${status ?? ""}${period?.from ?? ""}${period?.to ?? ""}`}
         canManage={canSell(user.role)}
-        emptyMessage={`Nenhum pedido ${status ? "com este status" : "recebido ainda"}.`}
+        emptyMessage={`Nenhum pedido ${status ? "com este status" : period ? "recebido" : "recebido ainda"}${period ? " neste período" : ""}.`}
         orders={orders.map((order) => ({
           id: order.id,
           number: order.number,

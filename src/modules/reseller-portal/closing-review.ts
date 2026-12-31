@@ -40,7 +40,7 @@ export type StoreClosing = {
 
 export async function listStoreCashClosings(
   tenantId: string,
-  opts: { resellerId?: string; onlyPending?: boolean; take?: number } = {}
+  opts: { resellerId?: string; onlyPending?: boolean; take?: number; createdAt?: { gte: Date; lt: Date } } = {}
 ): Promise<StoreClosing[]> {
   const closings = await prisma.resellerCashClosing.findMany({
     where: {
@@ -48,6 +48,7 @@ export async function listStoreCashClosings(
       reseller: { channel: "DISPLAY" },
       ...(opts.resellerId && { resellerId: opts.resellerId }),
       ...(opts.onlyPending && { reviewedAt: null }),
+      createdAt: opts.createdAt,
     },
     orderBy: { createdAt: "desc" },
     take: opts.take ?? 50,
