@@ -553,7 +553,7 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
   // Dia 1 do mês no fuso da loja — nunca no relógio do servidor (UTC na Vercel).
   const monthStart = monthRange(currentMonthStartISO()).start;
 
-  const [displays, realized, monthRealized, unsettled, unpaidSettlements, settlements, requests, credits] =
+  const [displays, realized, monthRealized, unsettled, unpaidSettlements, settlements, requests, credits, unsettledCard] =
     await Promise.all([
       prisma.display.findMany({
         where: { tenantId, resellerId, status: { not: "RETIRED" } },
@@ -602,6 +602,11 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
         where: { tenantId, resellerId, paidAmount: { gt: prisma.displaySettlement.fields.netAmount } },
         select: { netAmount: true, paidAmount: true },
       }),
+      // Débito e crédito passam na máquina da Eficaz BR: esse dinheiro já está com a loja.
+      prisma.resellerSale.aggregate({
+        where: { tenantId, resellerId, status: "COMPLETED", settlementId: null, paymentMethod: { in: ["DEBIT", "CREDIT"] } },
+        _sum: { total: true },
+      }),
     ]);
 
   const allItems = displays.flatMap((d) => d.items);
@@ -629,7 +634,11 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
   const stock = summarizeLines(displayRows.flatMap((d) => d.items));
   // Acertos pendentes menos as parcelas já pagas.
   const credit = round2(credits.reduce((acc, s) => acc + Number(s.paidAmount) - Number(s.netAmount), 0));
+  const unsettledTransfer = Number(unsettled._sum.transferTotal ?? 0);
+  const card = Number(unsettledCard._sum.total ?? 0);
   const settledUnpaid = round2(Number(unpaidSettlements._sum.netAmount ?? 0) - Number(unpaidSettlements._sum.paidAmount ?? 0));
+  // Mesma conta da ficha do expositor na loja. Negativo = a Eficaz BR é quem deve a ele.
+  const balance = round2(unsettledTransfer + settledUnpaid - card - credit);
   const realizedTotal = Number(realized._sum.total ?? 0);
   const realizedTransfer = Number(realized._sum.transferTotal ?? 0);
   const monthTotal = Number(monthRealized._sum.total ?? 0);
@@ -646,13 +655,17 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
     },
     pending: {
       /** Vendas do PDV que ainda vão entrar no próximo acerto. */
-      unsettledTransfer: Number(unsettled._sum.transferTotal ?? 0),
+      unsettledTransfer,
       unsettledSales: unsettled._count,
       /** Acertos feitos pela loja e ainda não pagos. */
-      settledUnpaid: settledUnpaid,
-      total: Math.max(0, round2(Number(unsettled._sum.transferTotal ?? 0) + settledUnpaid - credit)),
+      settledUnpaid,
+      /** Cartão dessas vendas, que já caiu na máquina da loja. */
+      card,
+      /** O que ele já entregou além da parte da loja em acertos anteriores. */
+      paidAhead: credit,
+      total: Math.max(0, balance),
       /** Comissão que a Eficaz BR ainda deve a ele. */
-      credit: Math.max(0, round2(credit - Number(unsettled._sum.transferTotal ?? 0) - settledUnpaid)),
+      credit: Math.max(0, -balance),
     },
     settlements: settlements.map((s) => ({
       id: s.id,

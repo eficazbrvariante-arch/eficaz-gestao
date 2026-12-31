@@ -21,6 +21,7 @@ let code = 0;
 const products: Record<string, string> = {};
 
 const owed = async () => (await getDisplayBalance(tenantId, displayId, await getPendingPdvSales(tenantId, displayId))).balance;
+const portal = async () => (await getResellerAdminOverview(tenantId, resellerId)).pending;
 const cash = async () => (await getDisplayCashOverview(tenantId, monthRange(currentMonthStartISO()))).balance;
 const receivable = async () =>
   (await getDisplayIndicators(tenantId, new Date(Date.now() - 86_400_000), new Date(Date.now() + 86_400_000))).receivable;
@@ -76,9 +77,11 @@ describe("recebimento maior que a dívida", () => {
   it("caso do Robson: entrega 55 devendo 43, e a loja paga 12 no dia do acerto", async () => {
     await robson();
     expect(await owed()).toBe(43);
+    // O portal mostra a ele o mesmo valor da ficha na loja.
+    expect(await portal()).toMatchObject({ unsettledTransfer: 188, card: 145, total: 43, credit: 0 });
     expect(await receive(55, 43)).toMatchObject({ ok: true, data: { remaining: -12 } });
     expect([await owed(), await cash()]).toEqual([-12, 55]);
-    expect((await getResellerAdminOverview(tenantId, resellerId)).pending).toMatchObject({ total: 0, credit: 12 });
+    expect(await portal()).toMatchObject({ card: 0, total: 0, credit: 12 });
 
     expect((await pay(11)).ok).toBe(false);
     const paid = await Promise.all([pay(12), pay(12)]);
@@ -109,6 +112,7 @@ describe("recebimento maior que a dívida", () => {
     const before = await receivable();
     await sell("novo", "CASH");
     expect(await owed()).toBe(28); // 40 − 12
+    expect(await portal()).toMatchObject({ paidAhead: 12, total: 28, credit: 0 });
     expect((await receivable()) - before).toBeCloseTo(28, 2);
     await settleDisplay(actor, displayId, { counts: [] });
     expect(await owed()).toBe(28);
@@ -125,6 +129,7 @@ describe("recebimento maior que a dívida", () => {
     await sell("credito", "CREDIT");
     await sell("debito", "DEBIT");
     expect(await owed()).toBe(-30);
+    expect(await portal()).toMatchObject({ total: 0, credit: 30 });
     await settleDisplay(actor, displayId, { counts: [] });
     expect(await owed()).toBe(-30);
     // Sem dinheiro no caixa não paga em espécie; por Pix paga.
