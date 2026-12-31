@@ -265,7 +265,7 @@ export default async function ExpositorPage({
           }
         />
 
-        <BalancePanel balance={balance} pendingSales={pendingPdv.count}>
+        <BalancePanel balance={balance} pendingSales={pendingPdv.count} sold={pendingPdv.total} commission={pendingPdv.gain}>
           <ReceiveForm displayId={display.id} owed={balance.balance} pendingSales={pendingPdv.count} />
         </BalancePanel>
 

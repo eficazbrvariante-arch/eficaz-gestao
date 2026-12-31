@@ -19,10 +19,15 @@ function Row({ label, value, className }: { label: ReactNode; value: string; cla
 export function BalancePanel({
   balance,
   pendingSales,
+  sold,
+  commission,
   children,
 }: {
   balance: DisplayBalance;
   pendingSales: number;
+  /** Total vendido e comissão das vendas sem acerto. */
+  sold: number;
+  commission: number;
   /** Formulário de recebimento. */
   children?: ReactNode;
 }) {
@@ -44,10 +49,11 @@ export function BalancePanel({
       {hasDetail ? (
         <dl className="mt-3 space-y-1 border-t border-border pt-3 text-sm">
           {pendingSales > 0 && (
-            <Row
-              label={`Parte da Eficaz BR em ${pendingSales} ${pendingSales === 1 ? "venda" : "vendas"} sem acerto`}
-              value={formatBRL(openTransfer)}
-            />
+            <>
+              <Row label={`Vendido em ${pendingSales} ${pendingSales === 1 ? "venda" : "vendas"} sem acerto`} value={formatBRL(sold)} />
+              <Row label="Comissão dele" value={`− ${formatBRL(commission)}`} />
+              <Row label="Parte da Eficaz BR" value={formatBRL(openTransfer)} className="border-t border-border pt-1 font-medium text-foreground" />
+            </>
           )}
           {pendingSettlements > 0 && (
             <Row label="Acertos feitos e ainda não pagos" value={`${pendingSales > 0 ? "+ " : ""}${formatBRL(pendingSettlements)}`} />

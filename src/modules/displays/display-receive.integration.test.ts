@@ -8,7 +8,14 @@ import { prisma } from "@/lib/prisma";
 import { currentMonthStartISO, monthRange } from "@/lib/format";
 import { createResellerSale } from "@/modules/reseller-portal/pdv-service";
 import { createDisplayCashEntry, getDisplayCashOverview } from "./display-cash-service";
-import { getDisplayBalance, getPendingPdvSales, receiveFromDisplay, settleDisplay } from "./display-service";
+import {
+  getDisplayBalance,
+  getDisplayIndicators,
+  getDisplaysOverview,
+  getPendingPdvSales,
+  receiveFromDisplay,
+  settleDisplay,
+} from "./display-service";
 
 const SUBDOMAIN = "qa-display-receive-test";
 
@@ -126,4 +133,23 @@ describe("receiveFromDisplay", () => {
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     expect(await owed()).toBe(0);
   });
+
+  it("o a receber geral desconta o cartão e bate com a ficha, antes e depois do acerto", async () => {
+    // Os outros testes deixam dívidas em outros expositores: compara pela diferença.
+    const general = async () =>
+      (await getDisplayIndicators(tenantId, new Date(Date.now() - 86_400_000), new Date(Date.now() + 86_400_000))).receivable;
+    const open = async () => (await getDisplaysOverview(tenantId)).totals;
+    const [generalBefore, openBefore] = [await general(), await open()];
+    await sell("CASH");
+    await sell("CASH");
+    await sell("DEBIT");
+    expect(await owed()).toBe(70);
+    expect((await general()) - generalBefore).toBeCloseTo(70, 2);
+    const after = await open();
+    expect(after.unsettledPdvTransfer - openBefore.unsettledPdvTransfer).toBeCloseTo(70, 2);
+    expect(after.unsettledPdvSales - openBefore.unsettledPdvSales).toBe(3);
+    await settleDisplay(actor, displayId, { counts: [] });
+    expect(await owed()).toBe(70);
+    expect((await general()) - generalBefore).toBeCloseTo(70, 2);
+  }, 60_000);
 });

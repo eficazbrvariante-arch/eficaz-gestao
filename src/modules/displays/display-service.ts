@@ -766,6 +766,27 @@ export async function getPendingPdvSales(tenantId: string, displayId: string) {
   return { count: sales.length, card, ...summary };
 }
 
+/** Vendas do portal sem acerto, por expositor: parte da Eficaz BR e o cartão que já caiu na loja. */
+async function getOpenSalesByDisplay(tenantId: string) {
+  const rows = await prisma.resellerSale.groupBy({
+    by: ["displayId", "paymentMethod"],
+    where: { tenantId, settlementId: null, status: "COMPLETED" },
+    _sum: { transferTotal: true, total: true },
+    _count: true,
+  });
+  const open = new Map<string, { transfer: number; card: number; sales: number }>();
+  for (const row of rows) {
+    const current = open.get(row.displayId) ?? { transfer: 0, card: 0, sales: 0 };
+    const isCard = row.paymentMethod === "DEBIT" || row.paymentMethod === "CREDIT";
+    open.set(row.displayId, {
+      transfer: round2(current.transfer + Number(row._sum.transferTotal ?? 0)),
+      card: round2(current.card + (isCard ? Number(row._sum.total ?? 0) : 0)),
+      sales: current.sales + row._count,
+    });
+  }
+  return open;
+}
+
 /** Saldo do expositor com a Eficaz BR agora (ver `computeDisplayBalance`). */
 export async function getDisplayBalance(
   tenantId: string,
@@ -990,12 +1011,9 @@ export async function getDisplaysOverview(tenantId: string) {
       _sum: { grossAmount: true, netAmount: true, itemsSold: true },
     }),
     prisma.reseller.groupBy({ by: ["status"], where: { tenantId }, _count: true }),
-    prisma.resellerSale.aggregate({
-      where: { tenantId, settlementId: null, status: "COMPLETED" },
-      _sum: { transferTotal: true, total: true },
-      _count: true,
-    }),
+    getOpenSalesByDisplay(tenantId),
   ]);
+  const unsettled = [...unsettledPdv.values()];
 
   const now = Date.now();
   const rows = displays.map((d) => {
@@ -1033,9 +1051,9 @@ export async function getDisplaysOverview(tenantId: string) {
       // Pendente = valor dos acertos em aberto menos as parcelas já pagas.
       pendingAmount: round2(Number(pending._sum.netAmount ?? 0) - Number(pending._sum.paidAmount ?? 0)),
       pendingCount: pending._count,
-      /** Repasse das vendas do PDV do portal que ainda não entraram em acerto. */
-      unsettledPdvTransfer: Number(unsettledPdv._sum.transferTotal ?? 0),
-      unsettledPdvSales: unsettledPdv._count,
+      /** O que falta receber das vendas do portal sem acerto, já sem o cartão que caiu na loja. */
+      unsettledPdvTransfer: round2(unsettled.reduce((acc, o) => acc + Math.max(0, o.transfer - o.card), 0)),
+      unsettledPdvSales: unsettled.reduce((acc, o) => acc + o.sales, 0),
       monthGross: Number(monthSales._sum.grossAmount ?? 0),
       monthNet: Number(monthSales._sum.netAmount ?? 0),
       monthItems: monthSales._sum.itemsSold ?? 0,
@@ -1433,13 +1451,10 @@ export async function getDisplayIndicators(tenantId: string, start: Date, end: D
       where: { tenantId, paidAt: { gte: start, lt: end } },
       _sum: { amount: true },
     }),
-    prisma.resellerSale.aggregate({
-      where: { tenantId, status: "COMPLETED", settlementId: null },
-      _sum: { transferTotal: true },
-    }),
+    getOpenSalesByDisplay(tenantId),
     prisma.displaySettlement.findMany({
       where: { tenantId, paidAt: null },
-      select: { netAmount: true, paidAmount: true, paidAt: true },
+      select: { displayId: true, netAmount: true, paidAmount: true, dueDate: true, paidAt: true },
     }),
     prisma.displayItem.findMany({
       where: { tenantId, quantity: { gt: 0 }, display: { status: { not: "RETIRED" } } },
@@ -1452,13 +1467,19 @@ export async function getDisplayIndicators(tenantId: string, start: Date, end: D
   ]);
 
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
-  const receivable =
-    Number(openSales._sum.transferTotal ?? 0) +
-    pendingSettlements.reduce(
-      (acc, s) =>
-        acc + settlementOutstanding({ netAmount: Number(s.netAmount), paidAmount: Number(s.paidAmount), paidAt: s.paidAt }),
-      0
-    );
+  // Mesma conta da ficha de cada expositor; quem tem a receber da loja não abate a dívida dos outros.
+  const owing = new Set([...openSales.keys(), ...pendingSettlements.map((s) => s.displayId)]);
+  const receivable = [...owing].reduce((acc, displayId) => {
+    const open = openSales.get(displayId);
+    const { balance } = computeDisplayBalance({
+      openTransfer: open?.transfer ?? 0,
+      card: open?.card ?? 0,
+      settlements: pendingSettlements
+        .filter((s) => s.displayId === displayId)
+        .map((s) => ({ ...s, netAmount: Number(s.netAmount), paidAmount: Number(s.paidAmount) })),
+    });
+    return acc + Math.max(0, balance);
+  }, 0);
   const periodDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)));
 
   return computeIndicators({
