@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import type { PaymentMethod, UserRole } from "@/generated/prisma/enums";
+import { PERIOD_LIST_LIMIT } from "@/lib/custom-period";
 import { formatBRL } from "@/lib/format";
 import { canAccessDisplayCash } from "@/lib/permissions";
 import type { DisplayCashEntryInput } from "@/lib/validations/display-cash";
@@ -62,16 +63,21 @@ export async function createDisplayCashEntry(
   });
 }
 
-export async function getDisplayCashOverview(tenantId: string, month: { start: Date; end: Date }) {
-  const thisMonth = { tenantId, createdAt: { gte: month.start, lt: month.end } };
+/** `period` muda os totais; com `onlyPeriod`, o histórico também mostra só ele. O saldo é sempre o de agora. */
+export async function getDisplayCashOverview(
+  tenantId: string,
+  period: { start: Date; end: Date },
+  { onlyPeriod = false }: { onlyPeriod?: boolean } = {}
+) {
+  const thisMonth = { tenantId, createdAt: { gte: period.start, lt: period.end } };
   const [all, monthTotals, monthOther, entries] = await Promise.all([
     sumByType(prisma, { tenantId, paymentMethod: "CASH" }),
     sumByType(prisma, { ...thisMonth, paymentMethod: "CASH" }),
     sumByType(prisma, { ...thisMonth, paymentMethod: { not: "CASH" } }),
     prisma.displayCashEntry.findMany({
-      where: { tenantId },
+      where: onlyPeriod ? thisMonth : { tenantId },
       orderBy: { createdAt: "desc" },
-      take: LIST_LIMIT,
+      take: onlyPeriod ? PERIOD_LIST_LIMIT : LIST_LIMIT,
       select: { id: true, type: true, amount: true, paymentMethod: true, description: true, userName: true, createdAt: true },
     }),
   ]);

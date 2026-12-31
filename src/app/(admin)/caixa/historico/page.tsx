@@ -2,9 +2,15 @@ import Link from "next/link";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageCashRegister, canViewAllSales } from "@/lib/permissions";
-import { formatBRL, formatDateTime } from "@/lib/format";
+import { formatBRL, formatDateTime, todayISO } from "@/lib/format";
+import { parseCustomPeriod, PERIOD_LIST_LIMIT, periodWhere } from "@/lib/custom-period";
+import { PeriodFilter } from "@/components/admin/period-filter";
 
-export default async function HistoricoCaixaPage() {
+export default async function HistoricoCaixaPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ de?: string; ate?: string }>;
+}) {
   const user = await requireUser();
   if (!canManageCashRegister(user.role)) {
     return (
@@ -20,9 +26,11 @@ export default async function HistoricoCaixaPage() {
   // some da lista assim que fecha. Admin/Gerente (canViewAllSales)
   // continuam vendo o histórico completo, de todo mundo.
   const seeAll = canViewAllSales(user.role);
+  const { de, ate } = await searchParams;
+  const period = seeAll ? parseCustomPeriod(de, ate) : null;
   const registers = await prisma.cashRegister.findMany({
     where: seeAll
-      ? { tenantId: user.tenantId }
+      ? { tenantId: user.tenantId, openedAt: periodWhere(period) }
       : { tenantId: user.tenantId, status: "OPEN" },
     include: {
       openedBy: { select: { name: true } },
@@ -31,7 +39,7 @@ export default async function HistoricoCaixaPage() {
       _count: { select: { sales: true } },
     },
     orderBy: { openedAt: "desc" },
-    take: 50,
+    take: period ? PERIOD_LIST_LIMIT : 50,
   });
 
   return (
@@ -41,6 +49,11 @@ export default async function HistoricoCaixaPage() {
           ← Voltar para o caixa
         </Link>
         <h1 className="mt-2 text-xl font-semibold text-foreground">Histórico de caixas</h1>
+        {seeAll && (
+          <div className="mt-4">
+            <PeriodFilter period={period} today={todayISO()} count={registers.length} />
+          </div>
+        )}
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -168,7 +181,7 @@ export default async function HistoricoCaixaPage() {
             {registers.length === 0 && (
               <tr>
                 <td colSpan={10} className="px-4 py-6 text-center text-slate-400">
-                  {seeAll ? "Nenhum caixa registrado ainda." : "Nenhum caixa aberto no momento."}
+                  {period ? "Nenhum caixa aberto neste período." : seeAll ? "Nenhum caixa registrado ainda." : "Nenhum caixa aberto no momento."}
                 </td>
               </tr>
             )}

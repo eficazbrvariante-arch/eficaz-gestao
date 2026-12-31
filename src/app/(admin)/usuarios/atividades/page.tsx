@@ -2,7 +2,9 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireTenant } from "@/lib/session";
 import { canManageSettings } from "@/lib/permissions";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, todayISO } from "@/lib/format";
+import { parseCustomPeriod, PERIOD_LIST_LIMIT, periodWhere } from "@/lib/custom-period";
+import { PeriodFilter } from "@/components/admin/period-filter";
 import {
   listAuditLogs,
   AUDIT_ACTION_LABELS,
@@ -10,11 +12,17 @@ import {
 } from "@/modules/audit/audit-service";
 import { EmptyState } from "@/components/admin/stat-card";
 
-export default async function AtividadesPage() {
+export default async function AtividadesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ de?: string; ate?: string }>;
+}) {
   const { user, tenant } = await requireTenant();
   if (!canManageSettings(user.role)) redirect("/dashboard");
 
-  const logs = await listAuditLogs(tenant.id);
+  const { de, ate } = await searchParams;
+  const period = parseCustomPeriod(de, ate);
+  const logs = await listAuditLogs(tenant.id, period ? PERIOD_LIST_LIMIT : undefined, periodWhere(period));
 
   return (
     <div>
@@ -27,10 +35,13 @@ export default async function AtividadesPage() {
           Ações importantes feitas no painel: cancelamentos, ajustes de estoque, mudanças de
           usuário e de configuração.
         </p>
+        <div className="mt-4">
+          <PeriodFilter period={period} today={todayISO()} count={logs.length} />
+        </div>
       </div>
 
       {logs.length === 0 ? (
-        <EmptyState message="Nenhuma atividade registrada ainda." />
+        <EmptyState message={period ? "Nenhuma atividade neste período." : "Nenhuma atividade registrada ainda."} />
       ) : (
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
           <table className="w-full text-sm">
@@ -62,9 +73,11 @@ export default async function AtividadesPage() {
         </div>
       )}
 
-      <p className="mt-4 text-xs text-slate-400">
-        Mostrando as últimas 200 atividades.
-      </p>
+      {!period && (
+        <p className="mt-4 text-xs text-slate-400">
+          Mostrando as últimas 200 atividades. Para ver mais antigas, selecione o período.
+        </p>
+      )}
     </div>
   );
 }

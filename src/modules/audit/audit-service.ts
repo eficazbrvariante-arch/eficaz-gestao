@@ -223,9 +223,9 @@ export async function recordAudit(entry: AuditEntry) {
   }
 }
 
-export async function listAuditLogs(tenantId: string, take = 200) {
+export async function listAuditLogs(tenantId: string, take = 200, createdAt?: { gte: Date; lt: Date }) {
   return prisma.auditLog.findMany({
-    where: { tenantId },
+    where: { tenantId, createdAt },
     orderBy: { createdAt: "desc" },
     take,
   });

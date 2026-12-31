@@ -2,7 +2,9 @@ import { Banknote, ClipboardCheck, CreditCard, QrCode, ShoppingCart } from "luci
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays } from "@/lib/permissions";
-import { formatBRL } from "@/lib/format";
+import { formatBRL, todayISO } from "@/lib/format";
+import { parseCustomPeriod, PERIOD_LIST_LIMIT, periodWhere } from "@/lib/custom-period";
+import { PeriodFilter } from "@/components/admin/period-filter";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
 import { listStoreCashClosings } from "@/modules/reseller-portal/closing-review";
@@ -11,16 +13,22 @@ import { NoDisplayPermission } from "../no-permission";
 import { CashClosingList } from "../cash-closing-list";
 import { BackLink, FilterTab } from "../section-ui";
 
-type SearchParams = Promise<{ ver?: string; revendedor?: string }>;
+type SearchParams = Promise<{ ver?: string; revendedor?: string; de?: string; ate?: string }>;
 
 export default async function FechamentosPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requireUser();
   if (!canManageDisplays(user.role)) return <NoDisplayPermission />;
-  const { ver, revendedor } = await searchParams;
+  const { ver, revendedor, de, ate } = await searchParams;
+  const period = parseCustomPeriod(de, ate);
   const onlyPending = ver !== "todos";
 
   const [closings, pending, resellers] = await Promise.all([
-    listStoreCashClosings(user.tenantId, { onlyPending, resellerId: revendedor || undefined, take: 60 }),
+    listStoreCashClosings(user.tenantId, {
+      onlyPending,
+      resellerId: revendedor || undefined,
+      take: period ? PERIOD_LIST_LIMIT : 60,
+      createdAt: periodWhere(period),
+    }),
     listStoreCashClosings(user.tenantId, { onlyPending: true, take: 200 }),
     prisma.reseller.findMany({
       where: { tenantId: user.tenantId, cashClosings: { some: {} } },
@@ -36,6 +44,10 @@ export default async function FechamentosPage({ searchParams }: { searchParams: 
     const q = new URLSearchParams();
     if (params.ver) q.set("ver", params.ver);
     if (params.revendedor) q.set("revendedor", params.revendedor);
+    if (period) {
+      q.set("de", period.from);
+      q.set("ate", period.to);
+    }
     const s = q.toString();
     return s ? `/expositores/fechamentos?${s}` : "/expositores/fechamentos";
   };
@@ -97,9 +109,12 @@ export default async function FechamentosPage({ searchParams }: { searchParams: 
             </span>
           )}
         </div>
+        <div className="mb-4">
+          <PeriodFilter period={period} today={todayISO()} count={closings.length} />
+        </div>
         <CashClosingList
           closings={closings}
-          emptyText={onlyPending ? "Tudo conferido. Nenhum fechamento novo." : "Nenhum fechamento de caixa ainda."}
+          emptyText={period ? "Nenhum caixa neste período." : onlyPending ? "Tudo conferido. Nenhum fechamento novo." : "Nenhum fechamento de caixa ainda."}
         />
       </Card>
     </div>

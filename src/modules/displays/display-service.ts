@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { currentMonthStartISO, formatBRL, monthRange } from "@/lib/format";
+import { currentMonthStartISO, formatBRL, monthRange, periodRange } from "@/lib/format";
 import type { PaymentMethod } from "@/generated/prisma/enums";
 import type { DisplaySettlement, Prisma } from "@/generated/prisma/client";
 import {
@@ -16,7 +16,7 @@ import { computeDisplayBalance, computeFinancialPosition, dueDateFor, restockBlo
 import { RESTOCK_WINDOW_DAYS, restockStatusFor, suggestRestock } from "./restock";
 import { computeIndicators } from "./indicators";
 import { pinColor } from "./network-map";
-import { salesPeriodsStart, summarizeSalesPeriods } from "./sales-periods";
+import { salesPeriodsStart, summarizeSales, summarizeSalesPeriods } from "./sales-periods";
 import {
   allocateMissing,
   isLoss,
@@ -980,6 +980,19 @@ export async function getDisplaySalesPeriods(tenantId: string, displayId?: strin
       id,
       summarizeSalesPeriods(rows.map((s) => ({ ...s, total: Number(s.total) })), now),
     ])
+  );
+}
+
+/** Vendas de um expositor entre duas datas (inclusivas), escolhidas na ficha. */
+export async function getDisplaySalesBetween(tenantId: string, displayId: string, period: { from: string; to: string }) {
+  const { start, end } = periodRange(period.from, period.to);
+  const sales = await prisma.resellerSale.findMany({
+    where: { tenantId, displayId, status: "COMPLETED", createdAt: { gte: start, lt: end } },
+    select: { createdAt: true, total: true, itemsCount: true, paymentMethod: true },
+  });
+  return summarizeSales(
+    sales.map((s) => ({ ...s, total: Number(s.total) })),
+    { days: 0, label: "Selecionar período", ...period }
   );
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { salesPeriodsStart, summarizeSalesPeriods, type SaleForPeriods } from "./sales-periods";
+import { salesPeriodsStart, summarizeSales, summarizeSalesPeriods, type SaleForPeriods } from "./sales-periods";
 
 // 26/12/2026 22:30 na loja — já é dia 27 em UTC.
 const now = new Date("2026-12-27T01:30:00Z");
@@ -35,6 +35,11 @@ describe("summarizeSalesPeriods", () => {
       { method: "DEBIT", total: 30, sales: 1 },
       { method: "CREDIT", total: 40, sales: 1 },
     ]);
+  });
+
+  it("período escolhido por data inclui o primeiro e o último dia inteiros", () => {
+    const r = summarizeSales(sales, { days: 0, label: "", from: "2026-12-20", to: "2026-12-24" });
+    expect(r).toMatchObject({ total: 150, sales: 3 }); // 60 + 50 + 40
   });
 
   it("sem vendas mostra as quatro formas zeradas", () => {

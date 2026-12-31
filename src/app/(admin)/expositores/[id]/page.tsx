@@ -23,6 +23,7 @@ import { prisma } from "@/lib/prisma";
 import { canManageDisplays, canViewProductCost } from "@/lib/permissions";
 import {
   getDisplayBalance,
+  getDisplaySalesBetween,
   getDisplaySalesPeriods,
   getPendingPdvSales,
   getRestockSuggestions,
@@ -30,6 +31,7 @@ import {
   resolveItemTransfers,
 } from "@/modules/displays/display-service";
 import { summarizeSalesPeriods } from "@/modules/displays/sales-periods";
+import { parseCustomPeriod } from "@/lib/custom-period";
 import { unitGain } from "@/modules/displays/transfer";
 import { formatBRL, formatDate, formatDateTime } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
@@ -84,7 +86,7 @@ export default async function ExpositorPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ pedido?: string; sugestao?: string }>;
+  searchParams: Promise<{ pedido?: string; sugestao?: string; de?: string; ate?: string }>;
 }) {
   const { id } = await params;
   const query = await searchParams;
@@ -163,9 +165,11 @@ export default async function ExpositorPage({
         })
       : Promise.resolve(null),
   ]);
-  const [balance, history] = await Promise.all([
+  const customPeriod = parseCustomPeriod(query.de, query.ate);
+  const [balance, history, customSales] = await Promise.all([
     getDisplayBalance(user.tenantId, display.id, pendingPdv),
     getDisplayHistory(user.tenantId, display.id),
+    customPeriod ? getDisplaySalesBetween(user.tenantId, display.id, customPeriod) : null,
   ]);
   const prefill: LoadPrefill | undefined = restockRequest
     ? {
@@ -322,7 +326,7 @@ export default async function ExpositorPage({
           <div className="min-w-0 space-y-4 xl:col-span-3">
             <Card id="vendas" className="scroll-mt-20">
               <SectionTitle icon={TrendingUp}>Quanto vendeu e como pagaram</SectionTitle>
-              <SalesPanel periods={salesPeriods} />
+              <SalesPanel periods={salesPeriods} custom={customSales} />
             </Card>
           </div>
 

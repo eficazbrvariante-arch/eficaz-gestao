@@ -1,4 +1,5 @@
-import { addDaysISO, formatISODate, periodRange, todayISO } from "@/lib/format";
+import { periodLabel, type CustomPeriod } from "@/lib/custom-period";
+import { addDaysISO, periodRange, todayISO } from "@/lib/format";
 
 /** Períodos do Dashboard, em dias (contando hoje). */
 export const DASHBOARD_PERIODS = [
@@ -17,17 +18,22 @@ export function resolveDashboardPeriod(param: string | string[] | undefined): Da
 /**
  * Janela do período e a janela anterior usada na comparação. A anterior
  * termina no MESMO HORÁRIO de agora: comparar a manhã de hoje com ontem
- * inteiro mostraria queda todo dia até o fechamento.
+ * inteiro mostraria queda todo dia até o fechamento. Período escolhido por data
+ * que já terminou compara com o mesmo tanto de dias antes, inteiro.
  */
-export function dashboardWindows(days: number, now = new Date()) {
+export function dashboardWindows(period: number | CustomPeriod, now = new Date()) {
   const today = todayISO(now);
-  const from = addDaysISO(today, -(days - 1));
-  const { start, end } = periodRange(from, today);
-  const shift = days * 24 * 60 * 60 * 1000;
+  const range = typeof period === "number" ? { from: addDaysISO(today, -(period - 1)), to: today } : period;
+  const { start, end } = periodRange(range.from, range.to);
+  const shift = end.getTime() - start.getTime();
   return {
     current: { start, end },
-    previous: { start: new Date(start.getTime() - shift), end: new Date(now.getTime() - shift) },
-    label: days === 1 ? formatISODate(today) : `${formatISODate(from)} a ${formatISODate(today)}`,
+    previous: {
+      start: new Date(start.getTime() - shift),
+      end: new Date(Math.min(now.getTime(), end.getTime()) - shift),
+    },
+    days: Math.round(shift / (24 * 60 * 60 * 1000)),
+    label: periodLabel(range),
   };
 }
 
