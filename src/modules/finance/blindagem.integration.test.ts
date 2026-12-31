@@ -10,8 +10,12 @@ import { cancelShipment, listShipments, reportShipmentProblem, resolveMissing, s
 import { listStockChecks, saveStockCheck } from "@/modules/br-mobile/stock-check-service";
 import { settleMobile } from "@/modules/br-mobile/settlement-service";
 import { getResellerFinancialPosition, loadDisplay, returnFromDisplay } from "@/modules/displays/display-service";
-import { createResellerSale } from "@/modules/reseller-portal/pdv-service";
+import { createResellerSale, getResellerAdminOverview } from "@/modules/reseller-portal/pdv-service";
 import { displayAccountError, getExitPendencies, statusChangeError } from "./partner-exit";
+import { currentMonthStartISO, monthRange } from "@/lib/format";
+import { getMobileResults } from "@/modules/br-mobile/results-service";
+import { setMachineRates } from "./machine-rates";
+import { NO_RATES } from "./profitability";
 import { getPatrimony } from "./patrimony";
 import { closeDispute, listDisputes, openDispute } from "./sale-dispute";
 
@@ -153,6 +157,31 @@ describe("patrimônio", () => {
     const { rows } = await getPatrimony(tenantId, "DISPLAY");
     expect(rows).toHaveLength(1); // motoboy não aparece aqui
     expect(rows[0]).toMatchObject({ units: 3, cost: 42, retail: 135, toReceive: 35, used: 130, available: 870 });
+  }, 60_000);
+});
+
+describe("resultado e portal", () => {
+  it("taxa sai só da parte da Eficaz BR; sem taxa cadastrada, avisa", async () => {
+    await count(await send(3, 2), 3, 1);
+    await resolveMissing(actor, (await listShipments(tenantId, moto))[0].id, { resolution: "LOSS", note: "sumiu no caminho" });
+    await sell("CREDIT");
+    const month = monthRange(currentMonthStartISO());
+    await setMachineRates(tenantId, NO_RATES);
+    expect(await getMobileResults(tenantId, month)).toMatchObject({ gain: 10, profit: 21, lostCost: 5, fees: { fee: 0, missing: ["crédito"] }, finalProfit: 16 });
+    await setMachineRates(tenantId, { pix: 0, debit: 2, credit: 3 });
+    expect(await getMobileResults(tenantId, month)).toMatchObject({ gain: 10, profit: 21, fees: { fee: 1.35, missing: [] }, finalProfit: 14.65 });
+    expect((await getOpenBalance(tenantId, moto)).due).toBe(-10);
+  }, 60_000);
+
+  it("portal do expositor: em mãos − ganho = o que ele repassa; o cartão já caiu na Eficaz BR", async () => {
+    await loadDisplay(actor, displays[0], { productId: products.fone, quantity: 4, unitPrice: 45, transferPrice: 35 });
+    for (const paymentMethod of ["PIX", "CASH", "CREDIT"]) {
+      const sale = await createResellerSale(tenantId, rep, { displayId: displays[0], clientRequestId: `estoque-${++n}`, paymentMethod, items: [{ productId: products.fone, quantity: 1 }] });
+      expect(sale.ok).toBe(true);
+    }
+    const { account, pending } = await getResellerAdminOverview(tenantId, rep);
+    expect(account).toMatchObject({ totalSold: 135, commission: 30, receivedByStore: 45, heldByPartner: 90, balance: 60 });
+    expect([pending.total, (await getResellerFinancialPosition(tenantId, rep)).owed]).toEqual([60, 60]);
   }, 60_000);
 });
 

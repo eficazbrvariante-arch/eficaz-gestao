@@ -1,4 +1,5 @@
 import { isHeldByPartner } from "@/modules/finance/partner-balance";
+import { getMachineRates } from "@/modules/finance/machine-rates";
 import { ALREADY_DONE, claimOperation } from "@/modules/finance/operation-key";
 import { longTransaction } from "@/lib/long-transaction";
 import { prisma } from "@/lib/prisma";
@@ -1628,7 +1629,7 @@ export async function setDisplayItemMinQuantity(actor: Actor, displayId: string,
 
 /** Indicadores gerenciais da rede no período [start, end) — usa custo: só Admin. */
 export async function getDisplayIndicators(tenantId: string, start: Date, end: Date) {
-  const [movements, occurrences, payments, openSales, pendingSettlements, stock, displays] = await Promise.all([
+  const [movements, occurrences, payments, openSales, pendingSettlements, stock, displays, salesByMethod, rates] = await Promise.all([
     prisma.displayMovement.findMany({
       where: {
         tenantId,
@@ -1679,6 +1680,12 @@ export async function getDisplayIndicators(tenantId: string, start: Date, end: D
       where: { tenantId, channel: "DISPLAY", status: { not: "RETIRED" } },
       select: { id: true, code: true, acquisitionCost: true, createdAt: true, reseller: { select: { name: true } } },
     }),
+    prisma.resellerSale.groupBy({
+      by: ["paymentMethod"],
+      where: { tenantId, reseller: { channel: "DISPLAY" }, status: "COMPLETED", createdAt: { gte: start, lt: end } },
+      _sum: { total: true },
+    }),
+    getMachineRates(tenantId),
   ]);
 
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
@@ -1718,6 +1725,8 @@ export async function getDisplayIndicators(tenantId: string, start: Date, end: D
       .filter((d) => d.createdAt >= start && d.createdAt < end)
       .reduce((acc, d) => acc + Number(d.acquisitionCost ?? 0), 0),
     periodDays,
+    salesByMethod: salesByMethod.map((row) => ({ paymentMethod: row.paymentMethod, total: Number(row._sum.total ?? 0) })),
+    rates,
     displayCapital: displays.map((d) => ({
       displayId: d.id,
       code: d.code,

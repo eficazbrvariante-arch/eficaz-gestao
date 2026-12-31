@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { computeMobileResults, costOrCurrent, type ResultLine } from "./results";
 
 const line = (over: Partial<ResultLine>): ResultLine => ({
-  saleId: "v1", resellerId: "a", productId: "cabo", productName: "Cabo", quantity: 1, unitPrice: 50, transferPrice: 30, costPrice: 10, ...over,
+  saleId: "v1", resellerId: "a", productId: "cabo", productName: "Cabo", quantity: 1, unitPrice: 50, transferPrice: 30, costPrice: 10, paymentMethod: "CASH", ...over,
 });
 
 describe("computeMobileResults", () => {

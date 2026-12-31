@@ -1,4 +1,5 @@
 import { round2 } from "@/modules/displays/transfer";
+import { computeProfitability, estimateMachineFee, NO_RATES, type MachineRates } from "@/modules/finance/profitability";
 
 /** Contas do resultado do BR Mobile. Usa custo: só o Administrador vê. */
 
@@ -16,6 +17,7 @@ export type ResultLine = {
   unitPrice: number;
   transferPrice: number;
   costPrice: number;
+  paymentMethod: string;
 };
 export type ResultLoss = { quantity: number; costPrice: number; charged: number };
 
@@ -44,18 +46,23 @@ const ranked = <K>(groups: Map<K, ResultLine[]>) =>
     .map(([key, lines]) => ({ key, name: lines[0].productName, ...totalsOf(lines) }))
     .sort((a, b) => b.revenue - a.revenue || b.units - a.units);
 
-export function computeMobileResults(lines: ResultLine[], losses: ResultLoss[]) {
+export function computeMobileResults(lines: ResultLine[], losses: ResultLoss[], rates: MachineRates = NO_RATES) {
   const totals = totalsOf(lines);
   const lostCost = round2(losses.reduce((acc, l) => acc + l.quantity * l.costPrice, 0));
   const lossesCharged = round2(losses.reduce((acc, l) => acc + l.charged, 0));
+  const byMethod = [...Map.groupBy(lines, (l) => l.paymentMethod)].map(([paymentMethod, group]) => ({ paymentMethod, total: totalsOf(group).revenue }));
+  const fees = estimateMachineFee("MOBILE", byMethod, rates);
   return {
     ...totals,
+    fees,
     lostUnits: losses.reduce((acc, l) => acc + l.quantity, 0),
     lostCost,
     lossesCharged,
-    /** Lucro das vendas, menos o custo do que se perdeu, mais o que foi cobrado dele. */
-    finalProfit: round2(totals.profit - lostCost + lossesCharged),
-    /** Unidades vendidas sem custo no cadastro: o lucro aparece maior do que é. */
+    /** Resultado após custos conhecidos (ver `finance/profitability.ts`). */
+    finalProfit: computeProfitability({
+      revenue: totals.revenue, commission: totals.gain, cost: totals.cost, fee: fees.fee, lossesCost: lostCost, lossesCharged,
+    }).result,
+    /** Unidades vendidas sem custo no cadastro: o resultado aparece maior do que é. */
     unitsWithoutCost: lines.filter((l) => l.costPrice <= 0).reduce((acc, l) => acc + l.quantity, 0),
     resellers: ranked(Map.groupBy(lines, (l) => l.resellerId)).map(({ key, ...r }) => ({ resellerId: key, ...r })),
     products: ranked(Map.groupBy(lines, (l) => l.productId)).map(({ key, ...p }) => ({ productId: key, ...p })),

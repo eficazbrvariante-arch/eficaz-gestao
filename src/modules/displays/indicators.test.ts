@@ -16,7 +16,7 @@ const move = (over: Partial<IndicatorMovement>): IndicatorMovement => ({
 const empty = { received: 0, receivable: 0, stockAtCost: 0, displaysCost: 0, displaysCostInPeriod: 0, periodDays: 30 };
 
 describe("indicadores da rede", () => {
-  it("faturamento, repasse e lucro bruto descontam cancelamentos", () => {
+  it("faturamento, repasse e margem descontam cancelamentos", () => {
     const r = computeIndicators({
       ...empty,
       movements: [move({ quantity: 3 }), move({ type: "SALE_CANCEL", quantity: 1 })],
@@ -44,7 +44,7 @@ describe("indicadores da rede", () => {
     expect(r).toMatchObject({ transfer: 105, cogs: 58, grossProfit: 47, estimatedUnits: 1 });
   });
 
-  it("lucro líquido: perdas cobradas somam o resultado, absorvidas e expositores do período subtraem", () => {
+  it("resultado: perdas cobradas somam o resultado, absorvidas e expositores do período subtraem", () => {
     const r = computeIndicators({
       ...empty,
       displaysCostInPeriod: 100,
@@ -76,7 +76,7 @@ describe("indicadores da rede", () => {
     expect(r.paybackMonths).toBe(10); // 300 / 30
   });
 
-  it("sem lucro não calcula retorno; ranking ordena por lucro bruto", () => {
+  it("sem resultado não calcula retorno; ranking ordena pela margem", () => {
     const r = computeIndicators({
       ...empty,
       movements: [

@@ -65,7 +65,10 @@ export default async function AtividadesPage({
                       {AUDIT_ACTION_LABELS[log.action as AuditAction] ?? log.action}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-slate-600">{log.description}</td>
+                  <td className="px-4 py-3 text-slate-600">
+                    {log.description}
+                    {log.reason && !log.description.includes(log.reason) && <span className="block">Motivo: {log.reason}</span>}
+                  </td>
                 </tr>
               ))}
             </tbody>

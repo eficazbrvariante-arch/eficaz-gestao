@@ -5,6 +5,7 @@ import { getOpenBalance } from "@/modules/br-mobile/mobile-sales-service";
 import { listMobileLosses, listMobileSettlements } from "@/modules/br-mobile/settlement-service";
 import { listCashClosings, previewCashClosing } from "@/modules/reseller-portal/pdv-service";
 import { closeMobileSalesAction } from "../actions";
+import { AccountStatus } from "../../account-status";
 import { ConfirmButton } from "../confirm-button";
 import { requireMobileSession } from "../session";
 
@@ -29,9 +30,12 @@ export default async function MobileClosingPage() {
       <h1 className="text-2xl font-bold">Meu fechamento</h1>
 
       <section className="rounded-2xl border-2 border-brand bg-brand/10 p-5">
-        <h2 className="text-lg font-bold">{dueText(balance.due)}</h2>
+        <AccountStatus balance={balance.due} dark />
+        <h2 className="mt-3 text-lg font-bold">{dueText(balance.due)}</h2>
         <p className="text-5xl font-black tabular-nums text-brand">{formatBRL(Math.abs(balance.due))}</p>
         <dl className="mt-4 space-y-2 border-t border-brand/30 pt-3">
+          <Row label="Total vendido">{formatBRL(balance.cash + balance.machine)}</Row>
+          <Row label="Já caiu na Eficaz BR (Pix e cartão)">{formatBRL(balance.machine)}</Row>
           <Row label="Dinheiro que está com você">{formatBRL(balance.cash)}</Row>
           <Row label="Menos o seu ganho">− {formatBRL(balance.gain)}</Row>
           {balance.losses > 0 && <Row label="Mais perdas cobradas de você">+ {formatBRL(balance.losses)}</Row>}
@@ -51,11 +55,6 @@ export default async function MobileClosingPage() {
           </ul>
         )}
         {simple && balance.due < 0 && <p className="mt-3 text-sm">Seu ganho é maior que o dinheiro que está com você. A diferença a loja te paga.</p>}
-        {balance.machine > 0 && (
-          <p className="mt-2 text-sm text-text-secondary">
-            Pix e cartão ({formatBRL(balance.machine)}) já caíram na conta da Eficaz BR.
-          </p>
-        )}
       </section>
 
       <section className="space-y-4 rounded-2xl border border-border bg-surface p-5">

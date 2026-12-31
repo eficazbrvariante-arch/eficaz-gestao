@@ -225,7 +225,7 @@ export default async function ExpositoresPage() {
     ...(user.role === "ADMIN" ? [{ label: "Patrimônio", hint: "Com cada um", href: "/expositores/patrimonio", icon: ShieldCheck }] : []),
     { label: "Mapa", hint: "Ver os pontos", href: "/expositores/mapa", icon: MapIcon },
     ...(isAdmin
-      ? [{ label: "Indicadores", hint: "Lucro e retorno", href: "/expositores/indicadores", icon: ChartColumn }]
+      ? [{ label: "Indicadores", hint: "Resultado e retorno", href: "/expositores/indicadores", icon: ChartColumn }]
       : []),
     { label: "Reposição", hint: "Pedidos", href: "/expositores/pedidos", icon: RefreshCw },
     { label: "Fechamentos", hint: "De caixa", href: "/expositores/fechamentos", icon: ShoppingCart },

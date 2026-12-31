@@ -23,6 +23,8 @@ import { Card } from "@/components/ui/card";
 import { resolvePeriod } from "../../relatorios/period";
 import { PeriodPicker } from "../../relatorios/report-nav";
 import { RankBadge, SectionTitle, StatTile, type StatTone } from "../../dashboard/dashboard-ui";
+import { getMachineRates } from "@/modules/finance/machine-rates";
+import { MachineRatesButton } from "../rates-form";
 import { BackLink } from "../section-ui";
 
 const TOP = 15;
@@ -37,7 +39,7 @@ const toneOf = (v: number): StatTone => (v < 0 ? "red" : "green");
 
 /**
  * Indicadores gerenciais da rede de expositores. Só Admin: mostra custo e
- * lucro da Eficaz BR.
+ * resultado da Eficaz BR.
  */
 export default async function IndicadoresExpositoresPage({
   searchParams,
@@ -55,15 +57,20 @@ export default async function IndicadoresExpositoresPage({
 
   const period = resolvePeriod(await searchParams);
   const { start, end } = periodRange(period.from, period.to);
-  const r = await getDisplayIndicators(user.tenantId, start, end);
+  const [r, rates] = await Promise.all([getDisplayIndicators(user.tenantId, start, end), getMachineRates(user.tenantId)]);
   const losses = r.lossesByType.filter((l) => l.type !== "UNREGISTERED_SALE");
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Indicadores dos expositores"
-        description="Resultado da rede no período: faturamento nos pontos, repasse, lucro e retorno do capital."
-        actions={<BackLink />}
+        description="Resultado da rede no período: faturamento nos pontos, repasse, resultado e retorno do capital."
+        actions={
+          <>
+            <MachineRatesButton rates={rates} />
+            <BackLink />
+          </>
+        }
       />
 
       <PeriodPicker period={period} themed />
@@ -75,12 +82,18 @@ export default async function IndicadoresExpositoresPage({
         <Kpi tone="amber" icon={Clock} label="A receber hoje" value={money(r.receivable)} hint="acertos pendentes + vendas sem acerto, já sem o cartão" />
         <Kpi
           icon={Wallet}
-          label="Lucro bruto"
+          label="Margem antes das taxas"
           value={money(r.grossProfit)}
           tone={toneOf(r.grossProfit)}
           hint={r.grossMargin !== null ? `${r.grossMargin.toLocaleString("pt-BR")}% do repasse` : undefined}
         />
-        <Kpi icon={PiggyBank} label="Lucro líquido" value={money(r.netProfit)} tone={toneOf(r.netProfit)} />
+        <Kpi
+          icon={PiggyBank}
+          label="Resultado após custos conhecidos"
+          value={money(r.netProfit)}
+          tone={toneOf(r.netProfit)}
+          hint={r.fees.missing.length > 0 ? `falta a taxa de ${r.fees.missing.join(" e ")}` : `taxa estimada: ${money(r.fees.fee)}`}
+        />
         <Kpi
           tone="violet"
           icon={Boxes}
@@ -101,14 +114,14 @@ export default async function IndicadoresExpositoresPage({
 
       {r.estimatedUnits > 0 && (
         <p className="rounded-xl border border-warning/50 bg-warning/10 px-4 py-3 text-sm text-warning">
-          {r.estimatedUnits} unidade(s) foram vendidas antes de o custo estar preenchido: o lucro usa o custo de hoje do
+          {r.estimatedUnits} unidade(s) foram vendidas antes de o custo estar preenchido: o resultado usa o custo de hoje do
           produto.
         </p>
       )}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Card>
-          <SectionTitle icon={Trophy}>Ranking de expositores (por lucro bruto)</SectionTitle>
+          <SectionTitle icon={Trophy}>Ranking de expositores (por margem)</SectionTitle>
           {r.displays.length === 0 ? (
             <p className="text-sm text-text-secondary">Nenhum expositor ativo.</p>
           ) : (
@@ -120,7 +133,7 @@ export default async function IndicadoresExpositoresPage({
                     <th className="py-2 pr-2 text-right font-medium">Un.</th>
                     <th className="py-2 pr-2 text-right font-medium">Faturamento</th>
                     <th className="py-2 pr-2 text-right font-medium">Repasse</th>
-                    <th className="py-2 pr-2 text-right font-medium">Lucro bruto</th>
+                    <th className="py-2 pr-2 text-right font-medium">Margem</th>
                     <th className="py-2 pr-2 text-right font-medium">Perdas</th>
                     <th className="py-2 pr-2 text-right font-medium">Capital</th>
                     <th className="py-2 text-right font-medium">Retorno</th>
@@ -177,7 +190,7 @@ export default async function IndicadoresExpositoresPage({
                   <th className="py-2 pr-2 font-medium">Produto</th>
                   <th className="py-2 pr-2 text-right font-medium">Un.</th>
                   <th className="py-2 pr-2 text-right font-medium">Faturamento</th>
-                  <th className="py-2 text-right font-medium">Lucro bruto</th>
+                  <th className="py-2 text-right font-medium">Margem</th>
                 </tr>
               </thead>
               <tbody>
@@ -236,23 +249,24 @@ export default async function IndicadoresExpositoresPage({
               <dd>O que os pontos devem à Eficaz BR por essas vendas. Recebido = pagamentos de acertos no período.</dd>
             </div>
             <div>
-              <dt className="font-medium text-foreground">Lucro bruto = repasse − custo da mercadoria vendida</dt>
+              <dt className="font-medium text-foreground">Margem antes das taxas = repasse − custo da mercadoria vendida</dt>
               <dd>{money(r.transfer)} − {money(r.cogs)} = {money(r.grossProfit)}</dd>
             </div>
             <div>
-              <dt className="font-medium text-foreground">Lucro líquido</dt>
+              <dt className="font-medium text-foreground">Resultado após custos conhecidos</dt>
               <dd>
-                Lucro bruto {money(r.grossProfit)} + perdas cobradas {money(r.chargedLosses)} − custo delas{" "}
+                Margem {money(r.grossProfit)} − taxa estimada da maquininha {money(r.fees.fee)} + perdas cobradas {money(r.chargedLosses)} − custo delas{" "}
                 {money(r.chargedLossesCost)} − perdas absorvidas {money(r.absorbedLosses)} − expositores cadastrados no
-                período {money(r.displaysCostInPeriod)} = {money(r.netProfit)}
+                período {money(r.displaysCostInPeriod)} = {money(r.netProfit)}. Não é lucro líquido: aluguel, salários e
+                impostos não entram.
               </dd>
             </div>
             <div>
               <dt className="font-medium text-foreground">Capital, giro e retorno</dt>
               <dd>
                 Capital = mercadoria nos pontos a custo + custo dos expositores. Giro = custo vendido ÷ estoque a
-                custo. Retorno = meses para o lucro líquido, no ritmo do período, pagar o capital. No ranking, o
-                retorno de cada ponto usa o lucro bruto dele menos as perdas absorvidas.
+                custo. Retorno = meses para esse resultado, no ritmo do período, pagar o capital. No ranking, o
+                retorno de cada ponto usa a margem dele menos as perdas absorvidas.
               </dd>
             </div>
           </dl>

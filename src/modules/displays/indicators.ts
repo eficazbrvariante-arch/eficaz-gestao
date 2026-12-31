@@ -1,3 +1,4 @@
+import { estimateMachineFee, NO_RATES, type MachineRates } from "@/modules/finance/profitability";
 import { round2 } from "./transfer";
 import { isLoss, type OccurrenceType } from "./occurrences";
 
@@ -10,10 +11,10 @@ import { isLoss, type OccurrenceType } from "./occurrences";
  *   - Repasse: o que o ponto deve à Eficaz BR por essas vendas (receita da
  *     Eficaz BR). Recebido = pagamentos de acertos no período; a receber =
  *     saldo de hoje.
- *   - Lucro bruto = repasse − custo da mercadoria vendida. Movimentos antigos
+ *   - Margem antes das taxas (`grossProfit`) = repasse − custo da mercadoria vendida. Movimentos antigos
  *     sem custo gravado usam o custo atual do produto ("estimado").
- *   - Lucro líquido = lucro bruto + resultado das perdas cobradas (cobrado −
- *     custo) − custo das perdas absorvidas − custo dos expositores
+ *   - Resultado após custos conhecidos (`netProfit`) = margem − taxa estimada
+ *     da maquininha + resultado das perdas cobradas (cobrado − custo) − custo das perdas absorvidas − custo dos expositores
  *     cadastrados no período.
  */
 
@@ -60,6 +61,9 @@ export type IndicatorInput = {
   /** Custo dos expositores cadastrados dentro do período. */
   displaysCostInPeriod: number;
   periodDays: number;
+  /** Vendido no período por forma de pagamento, para estimar a taxa da maquininha. */
+  salesByMethod?: { paymentMethod: string; total: number }[];
+  rates?: MachineRates;
   /** Capital de cada expositor ativo (aparece no ranking mesmo sem venda). */
   displayCapital?: { displayId: string; code: string; resellerName: string | null; stockAtCost: number; displayCost: number }[];
 };
@@ -182,14 +186,15 @@ export function computeIndicators(input: IndicatorInput) {
   }
 
   const grossProfit = transfer - cogs;
-  const netProfit = grossProfit + (chargedRevenue - chargedCost) - absorbedCost - input.displaysCostInPeriod;
+  const fees = estimateMachineFee("DISPLAY", input.salesByMethod ?? [], input.rates ?? NO_RATES);
+  const netProfit = grossProfit - fees.fee + (chargedRevenue - chargedCost) - absorbedCost - input.displaysCostInPeriod;
   const capital = input.stockAtCost + input.displaysCost;
   const monthlyNet = input.periodDays > 0 ? (netProfit / input.periodDays) * 30 : 0;
 
   const displays = [...byDisplay.values()]
     .map((d) => {
       const capital = d.stockAtCost + d.displayCost;
-      // Retorno do ponto: lucro bruto menos perdas absorvidas, no ritmo do período.
+      // Retorno do ponto: margem menos perdas absorvidas, no ritmo do período.
       const monthly = input.periodDays > 0 ? ((d.transfer - d.cost - d.losses) / input.periodDays) * 30 : 0;
       return {
         ...d,
@@ -222,6 +227,7 @@ export function computeIndicators(input: IndicatorInput) {
     chargedLossesCost: round2(chargedCost),
     absorbedLosses: round2(absorbedCost),
     displaysCostInPeriod: round2(input.displaysCostInPeriod),
+    fees,
     netProfit: round2(netProfit),
     units,
     estimatedUnits,
@@ -230,7 +236,7 @@ export function computeIndicators(input: IndicatorInput) {
     capital: round2(capital),
     /** Quantas vezes o estoque a custo "girou" no período (CMV ÷ estoque a custo). */
     turnover: input.stockAtCost > 0 ? round2(cogs / input.stockAtCost) : null,
-    /** Meses para o lucro líquido do ritmo atual pagar o capital investido. */
+    /** Meses para o resultado do ritmo atual pagar o capital investido. */
     paybackMonths: monthlyNet > 0 ? round2(capital / monthlyNet) : null,
     unregisteredUnits,
     unregisteredValue: round2(unregisteredValue),

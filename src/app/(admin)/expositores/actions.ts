@@ -713,6 +713,11 @@ export async function updateResellerFinanceAction(resellerId: string, input: Res
       `prazo ${before.paymentTermDays} → ${parsed.data.paymentTermDays} dias; ` +
       `bloquear se vencido ${yes(before.blockRestockWhenOverdue)} → ${yes(parsed.data.blockRestockWhenOverdue)}; ` +
       `bloquear se passar do limite ${yes(before.blockRestockWhenOverLimit)} → ${yes(parsed.data.blockRestockWhenOverLimit)}.`,
+    before: {
+      creditLimit: before.creditLimit === null ? null : Number(before.creditLimit), paymentTermDays: before.paymentTermDays,
+      blockRestockWhenOverdue: before.blockRestockWhenOverdue, blockRestockWhenOverLimit: before.blockRestockWhenOverLimit,
+    },
+    after: { ...parsed.data },
   });
   revalidateDisplays();
   revalidatePath("/expositores/revendedores/[id]", "page");
