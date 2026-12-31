@@ -16,7 +16,7 @@ export default async function EntrarRepresentantePage() {
       <div className="relative w-full max-w-md">
         <div className="mb-8 flex flex-col items-center text-center">
           <EficazLogo />
-          <p className="mt-4 text-sm text-white/70">Portal dos revendedores e expositores parceiros</p>
+          <p className="mt-4 text-sm text-white/70">Portal dos parceiros: expositores e motoboys</p>
         </div>
         <div className="rounded-2xl bg-white p-8 shadow-lg">
           <h1 className="mb-1 text-xl font-semibold text-slate-900">Entrar</h1>

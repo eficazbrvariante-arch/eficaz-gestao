@@ -23,7 +23,7 @@ export default async function FechamentosPage({ searchParams }: { searchParams: 
     listStoreCashClosings(user.tenantId, { onlyPending, resellerId: revendedor || undefined, take: 60 }),
     listStoreCashClosings(user.tenantId, { onlyPending: true, take: 200 }),
     prisma.reseller.findMany({
-      where: { tenantId: user.tenantId, cashClosings: { some: {} } },
+      where: { tenantId: user.tenantId, channel: "DISPLAY", cashClosings: { some: {} } },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),

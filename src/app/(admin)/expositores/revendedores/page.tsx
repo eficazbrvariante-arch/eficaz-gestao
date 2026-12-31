@@ -33,7 +33,7 @@ export default async function RevendedoresPage({
   const status = rawStatus && rawStatus in RESELLER_STATUS_LABELS ? (rawStatus as Status) : null;
 
   const all = await prisma.reseller.findMany({
-    where: { tenantId: user.tenantId },
+    where: { tenantId: user.tenantId, channel: "DISPLAY" },
     include: { _count: { select: { displays: true } } },
     orderBy: [{ status: "asc" }, { name: "asc" }],
   });

@@ -704,7 +704,7 @@ export async function bulkSetDisplayListAction(ids: string[], inDisplayList: boo
   const stillOnDisplay = await prisma.product.count({
     where: {
       ...where,
-      displayItems: { some: { quantity: { gt: 0 }, display: { status: { not: "RETIRED" } } } },
+      displayItems: { some: { quantity: { gt: 0 }, display: { channel: "DISPLAY", status: { not: "RETIRED" } } } },
     },
   });
   const removed = count - stillOnDisplay;

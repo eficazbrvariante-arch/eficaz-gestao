@@ -56,6 +56,8 @@ export type ResellerPortalSession = {
   tenantId: string;
   name: string;
   tenantName: string;
+  /** MOBILE = motoboy (BR Mobile): usa telas próprias, não o PDV do expositor. */
+  channel: "DISPLAY" | "MOBILE";
   /** Administrativo liberado pelo PIN agora. */
   adminUnlocked: boolean;
   /** O revendedor já tem PIN criado. */
@@ -84,6 +86,7 @@ export async function getResellerSession(): Promise<ResellerPortalSession | null
           tenantId: true,
           name: true,
           status: true,
+          channel: true,
           portalEnabled: true,
           portalPinHash: true,
           tenant: { select: { name: true, tradeName: true } },
@@ -101,6 +104,7 @@ export async function getResellerSession(): Promise<ResellerPortalSession | null
     resellerId: reseller.id,
     tenantId: reseller.tenantId,
     name: reseller.name,
+    channel: reseller.channel,
     tenantName: reseller.tenant.tradeName || reseller.tenant.name,
     adminUnlocked: !!session.adminUntil && session.adminUntil.getTime() > Date.now(),
     hasPin: !!reseller.portalPinHash,
@@ -114,7 +118,8 @@ export async function getResellerSession(): Promise<ResellerPortalSession | null
  */
 export async function requireResellerAdmin(): Promise<ResellerPortalSession | null> {
   const session = await getResellerSession();
-  if (!session || !session.adminUnlocked) return null;
+  // O administrativo é do expositor: motoboy (BR Mobile) nunca entra.
+  if (!session || session.channel !== "DISPLAY" || !session.adminUnlocked) return null;
   await prisma.resellerSession.update({
     where: { id: session.sessionId },
     data: { adminUntil: new Date(Date.now() + ADMIN_IDLE_MS) },

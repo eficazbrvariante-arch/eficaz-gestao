@@ -10,6 +10,8 @@ import { PinGate } from "./pin-gate";
 export async function adminGate() {
   const session = await getResellerSession();
   if (!session) redirect("/representante/entrar");
+  // O administrativo é do expositor; o motoboy só tem as telas do BR Mobile.
+  if (session.channel === "MOBILE") redirect("/representante");
   if (!session.adminUnlocked) {
     return { session: null, gate: <PinGate hasPin={session.hasPin} /> } as const;
   }

@@ -43,7 +43,7 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
   if (!canManageDisplays(user.role)) return <NoDisplayPermission />;
 
   const reseller = await prisma.reseller.findFirst({
-    where: { id, tenantId: user.tenantId },
+    where: { id, tenantId: user.tenantId, channel: "DISPLAY" },
     include: {
       displays: { orderBy: { code: "asc" } },
       settlements: {

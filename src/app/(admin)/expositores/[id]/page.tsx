@@ -89,7 +89,7 @@ export default async function ExpositorPage({
   if (!canManageDisplays(user.role)) return <NoDisplayPermission />;
 
   const display = await prisma.display.findFirst({
-    where: { id, tenantId: user.tenantId },
+    where: { id, tenantId: user.tenantId, channel: "DISPLAY" },
     include: {
       reseller: true,
       items: {
@@ -129,7 +129,7 @@ export default async function ExpositorPage({
     : await Promise.all([
         listPricedProducts(user.tenantId, { resellerId: display.resellerId, onlyInStock: true }),
         prisma.reseller.findMany({
-          where: { tenantId: user.tenantId, status: { not: "INACTIVE" } },
+          where: { tenantId: user.tenantId, channel: "DISPLAY", status: { not: "INACTIVE" } },
           select: { id: true, name: true },
           orderBy: { name: "asc" },
         }),

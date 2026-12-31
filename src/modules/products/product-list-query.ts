@@ -144,7 +144,7 @@ export async function getProductList(
       {
         OR: [
           { inDisplayList: true },
-          { displayItems: { some: { quantity: { gt: 0 }, display: { status: { not: "RETIRED" } } } } },
+          { displayItems: { some: { quantity: { gt: 0 }, display: { channel: "DISPLAY", status: { not: "RETIRED" } } } } },
         ],
       },
     ];

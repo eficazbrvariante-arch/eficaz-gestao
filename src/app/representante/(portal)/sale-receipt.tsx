@@ -50,7 +50,15 @@ function whatsappUrl(receipt: ResellerReceipt, phone: string) {
 }
 
 /** Comprovante da venda — só o que o cliente vê: itens, total e pagamento. */
-export function SaleReceipt({ receipt, onNewSale }: { receipt: ResellerReceipt; onNewSale?: () => void }) {
+export function SaleReceipt({
+  receipt,
+  onNewSale,
+  savedNote = "O estoque do expositor já foi atualizado.",
+}: {
+  receipt: ResellerReceipt;
+  onNewSale?: () => void;
+  savedNote?: string;
+}) {
   const [shareOpen, setShareOpen] = useState(false);
   const [phone, setPhone] = useState("");
   const phoneDigits = phone.replace(/\D/g, "");
@@ -63,12 +71,12 @@ export function SaleReceipt({ receipt, onNewSale }: { receipt: ResellerReceipt; 
           <CheckCircle2 className="h-8 w-8 shrink-0" />
           <div>
             <p className="text-lg font-bold">Venda registrada!</p>
-            <p className="text-sm text-white/90">O estoque do expositor já foi atualizado.</p>
+            <p className="text-sm text-white/90">{savedNote}</p>
           </div>
         </div>
       )}
 
-      <div className="rounded-2xl border border-neutral-200 bg-white p-6 font-mono text-sm shadow-sm print:border-0 print:p-0 print:shadow-none">
+      <div className="rounded-2xl border border-neutral-200 bg-white p-6 font-mono text-sm text-neutral-900 shadow-sm print:border-0 print:p-0 print:shadow-none">
         <div className="mb-3 text-center">
           <p className="font-sans text-lg font-black italic">
             <span className="text-green-600">E</span>FICAZ <span className="text-green-600">BR</span>

@@ -185,6 +185,7 @@ model Tenant {
   attendanceEntries              AttendanceEntry[]
   attendanceCorrections          AttendanceCorrection[]
   resellers                      Reseller[]
+  mobileShipments                MobileShipment[]
   displays                       Display[]
   displayItems                   DisplayItem[]
   displayMovements               DisplayMovement[]
@@ -527,6 +528,8 @@ model Category {
   /// capinhas) — produtos dela nunca aparecem no catálogo online, em nenhuma
   /// hipótese (listagem, busca, categoria ou link direto do produto).
   counterOnly Boolean  @default(false)
+  /// Entra no catálogo do BR Mobile: só produtos destas categorias vão para as mochilas.
+  mobileCatalog Boolean @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -661,6 +664,7 @@ model Product {
   resellerCommissions       ResellerProductCommission[]
   resellerSaleItems         ResellerSaleItem[]
   restockRequestItems       RestockRequestItem[]
+  mobileShipmentItems       MobileShipmentItem[]
   stockMovements            StockMovement[]
   saleItems                 SaleItem[]
   orderItems                OrderItem[]
@@ -2870,6 +2874,20 @@ enum ResellerStatus {
   INACTIVE
 }
 
+/// DISPLAY: ponto com expositor. MOBILE: representante móvel (BR Mobile), que
+/// anda com a mercadoria. As telas de um canal nunca listam nem somam o outro.
+enum ResellerChannel {
+  DISPLAY
+  MOBILE
+}
+
+/// Tipo de representante móvel. Só vale no canal MOBILE.
+enum MobileCategory {
+  MOTOBOY
+  APP_DRIVER
+  OTHER
+}
+
 model Reseller {
   id                        String         @id @default(cuid())
   tenantId                  String
@@ -2899,6 +2917,15 @@ model Reseller {
   commissionType            CommissionType @default(PERCENT)
   commissionFixed           Decimal        @default(0) @db.Decimal(10, 2)
   status                    ResellerStatus @default(PROSPECT)
+  channel                   ResellerChannel @default(DISPLAY)
+  mobileCategory            MobileCategory?
+  /// Código do representante móvel (`MB-001`), único por empresa.
+  mobileCode                String?
+  photoUrl                  String?
+  /// Para a loja pagar o ganho dele. Só o Admin vê inteira.
+  pixKey                    String?
+  /// Formas de pagamento liberadas para o representante móvel.
+  mobilePayments            PaymentMethod[] @default([PIX, CASH, DEBIT, CREDIT])
   notes                     String?
   /// Login do Portal do Representante (criado pela loja), único no sistema.
   portalUsername            String?        @unique
@@ -2931,8 +2958,11 @@ model Reseller {
   sales           ResellerSale[]
   cashClosings    ResellerCashClosing[]
   customers       ResellerCustomer[]
+  mobileShipments MobileShipment[]
 
+  @@unique([tenantId, mobileCode])
   @@index([tenantId, status])
+  @@index([tenantId, channel])
   @@map("resellers")
 }
 
@@ -2951,6 +2981,8 @@ model Display {
   name            String?
   resellerId      String?
   status          DisplayStatus @default(AVAILABLE)
+  /// MOBILE = mochila de um representante móvel.
+  channel         ResellerChannel @default(DISPLAY)
   /// Onde fica dentro do ponto (ex.: "corredor 3, ao lado do caixa").
   location        String?
   installedAt     DateTime?
@@ -2968,6 +3000,7 @@ model Display {
   occurrences     DisplayOccurrence[]
   restockRequests RestockRequest[]
   sales           ResellerSale[]
+  mobileShipments MobileShipment[]
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -3187,6 +3220,8 @@ model DisplayCashEntry {
   id           String               @id @default(cuid())
   tenantId     String
   type         DisplayCashEntryType
+  /// Caixa a que pertence: o dos expositores e o dos motoboys nunca se misturam.
+  channel      ResellerChannel      @default(DISPLAY)
   amount       Decimal              @db.Decimal(12, 2)
   description  String
   paymentMethod PaymentMethod        @default(CASH)
@@ -3198,7 +3233,7 @@ model DisplayCashEntry {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-  @@index([tenantId, createdAt])
+  @@index([tenantId, channel, createdAt])
   @@map("display_cash_entries")
 }
 
@@ -3408,6 +3443,11 @@ model ResellerSale {
   settlementId    String?
   /// Cliente do representante (opcional, cadastrado no PDV).
   customerId      String?
+  /// BR Mobile: quando a loja achou este Pix/cartão na maquininha dela.
+  machineCheckedAt     DateTime?
+  machineCheckedByName String?
+  /// Não caiu na maquininha: a loja passou a venda para dinheiro, que ele entrega.
+  machineMissing       Boolean       @default(false)
   createdAt       DateTime           @default(now())
 
   tenant     Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -3558,4 +3598,64 @@ model PdvNoticePhoto {
   notice PdvNotice @relation(fields: [noticeId], references: [id], onDelete: Cascade)
 
   @@map("pdv_notice_photos")
+}
+
+// ---------------------------------------------------------------------------
+// BR Mobile — envio de mercadoria para a mochila do representante móvel. Sai do
+// estoque da loja no envio e só entra na mochila (`DisplayItem`) quando ele
+// confirma o recebimento; até lá está "a caminho", contada uma vez só.
+// ---------------------------------------------------------------------------
+
+/// PENDING: aguardando ele confirmar. RECEIVED: entrou na mochila.
+/// PROBLEM: ele avisou que veio diferente. CANCELED: voltou ao estoque da loja.
+enum MobileShipmentStatus {
+  PENDING
+  RECEIVED
+  PROBLEM
+  CANCELED
+}
+
+model MobileShipment {
+  id              String               @id @default(cuid())
+  tenantId        String
+  resellerId      String
+  displayId       String
+  status          MobileShipmentStatus @default(PENDING)
+  /// Gerado no navegador: o mesmo envio repetido não baixa o estoque duas vezes.
+  clientRequestId String
+  /// O que ele escreveu ao avisar que veio diferente.
+  problemNote     String?
+  /// Quem enviou e quem cancelou (nomes copiados, sem FK de propósito).
+  createdById     String
+  createdByName   String
+  canceledByName  String?
+  createdAt       DateTime             @default(now())
+  receivedAt      DateTime?
+  problemAt       DateTime?
+  canceledAt      DateTime?
+
+  tenant   Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reseller Reseller             @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+  display  Display              @relation(fields: [displayId], references: [id], onDelete: Cascade)
+  items    MobileShipmentItem[]
+
+  @@unique([tenantId, clientRequestId])
+  @@index([tenantId, status])
+  @@index([resellerId, createdAt])
+  @@map("mobile_shipments")
+}
+
+model MobileShipmentItem {
+  id            String  @id @default(cuid())
+  shipmentId    String
+  productId     String
+  quantity      Int
+  unitPrice     Decimal @db.Decimal(10, 2)
+  transferPrice Decimal @db.Decimal(10, 2)
+
+  shipment MobileShipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  product  Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([shipmentId, productId])
+  @@map("mobile_shipment_items")
 }

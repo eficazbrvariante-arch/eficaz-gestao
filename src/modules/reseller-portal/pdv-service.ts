@@ -218,9 +218,10 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
         prisma.$transaction(async (tx) => {
           const display = await tx.display.findFirst({
             where: { id: displayId, tenantId, resellerId, status: "INSTALLED" },
-            select: { id: true },
+            select: { id: true, channel: true },
           });
           if (!display) throw new PdvError("Expositor não encontrado.");
+          const isBackpack = display.channel === "MOBILE";
 
           // Cliente opcional — só os do próprio representante.
           const customerId = parsed.data.customerId || null;
@@ -238,7 +239,9 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
           });
           const byProduct = new Map(items.map((i) => [i.productId, i]));
           for (const productId of quantities.keys()) {
-            if (!byProduct.has(productId)) throw new PdvError("Um dos produtos não está neste expositor.");
+            if (!byProduct.has(productId)) {
+              throw new PdvError(isBackpack ? "Um dos produtos não está mais na mochila." : "Um dos produtos não está neste expositor.");
+            }
           }
           const transfers = await resolveItemTransfers(tx, tenantId, resellerId, items);
 
@@ -266,7 +269,7 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
               data: { quantity: { decrement: quantity } },
             });
             if (updated.count === 0) {
-              throw new PdvError(`Estoque insuficiente de ${item.product.name}: tem ${item.quantity} no expositor.`);
+              throw new PdvError(`Estoque insuficiente de ${item.product.name}: tem ${item.quantity} ${isBackpack ? "na mochila" : "no expositor"}.`);
             }
           }
 
@@ -696,6 +699,7 @@ export async function listResellerSales(tenantId: string, resellerId: string, ta
       discountTotal: Number(s.discountTotal),
       belowTransfer: s.belowTransfer,
       pinAuthorized: s.pinAuthorized,
+      machineMissing: s.machineMissing,
       settled: !!s.settlementId,
       closed: !!s.closingId,
       cancelReason: s.cancelReason,

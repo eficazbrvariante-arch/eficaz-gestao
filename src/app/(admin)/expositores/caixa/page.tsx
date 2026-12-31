@@ -7,6 +7,7 @@ import { getDisplayCashOverview, hasDisplayCashAccess } from "@/modules/displays
 import { SectionTitle, StatTile } from "../../dashboard/dashboard-ui";
 import { PAYMENT_LABELS } from "../labels";
 import { BackLink } from "../section-ui";
+import { createDisplayCashEntryAction } from "./actions";
 import { DisplayCashEntryForm } from "./entry-form";
 
 export default async function CaixaExpositoresPage() {
@@ -41,7 +42,7 @@ export default async function CaixaExpositoresPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="self-start">
           <SectionTitle icon={PencilLine}>Retirar ou colocar dinheiro</SectionTitle>
-          <DisplayCashEntryForm />
+          <DisplayCashEntryForm action={createDisplayCashEntryAction} />
         </Card>
 
         <Card className="lg:col-span-2">

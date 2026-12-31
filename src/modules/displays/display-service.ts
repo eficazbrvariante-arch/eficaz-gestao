@@ -101,6 +101,8 @@ export async function loadDisplay(
   return run(() =>
     prisma.$transaction(async (tx) => {
       const display = await findDisplay(tx, actor.tenantId, displayId);
+      // Mochila só recebe por envio confirmado (ver `br-mobile/shipment-service.ts`).
+      if (display.channel === "MOBILE") throw new DisplayError("Mochila recebe mercadoria pelo BR Mobile.");
       // Bloqueio configurável (inadimplência / limite): só o Admin libera, confirmando.
       let overridden: string | null = null;
       if (display.reseller && (display.reseller.blockRestockWhenOverdue || display.reseller.blockRestockWhenOverLimit)) {
@@ -364,6 +366,8 @@ async function settleInTx(
 ) {
   const paymentMethod = data.paymentMethod || null;
   const display = await findDisplay(tx, actor.tenantId, displayId);
+  // No BR Mobile o Pix já está com a loja: a regra deste acerto não serve para a mochila.
+  if (display.channel === "MOBILE") throw new DisplayError("O acerto do motoboy não é feito em Expositores.");
   const [items, pendingSales] = await Promise.all([
     tx.displayItem.findMany({
       where: { displayId: display.id },
@@ -906,9 +910,10 @@ export async function receiveSettlement(
     prisma.$transaction(async (tx) => {
       const settlement = await tx.displaySettlement.findFirst({
         where: { id: settlementId, tenantId: actor.tenantId },
-        include: { display: { select: { code: true } }, reseller: { select: { name: true } } },
+        include: { display: { select: { code: true, channel: true } }, reseller: { select: { name: true } } },
       });
-      if (!settlement) throw new DisplayError("Acerto não encontrado.");
+      // Acerto de motoboy tem tela e caixa próprios (BR Mobile).
+      if (!settlement || settlement.display.channel === "MOBILE") throw new DisplayError("Acerto não encontrado.");
       if (settlement.paidAt) throw new DisplayError("Este acerto já foi recebido.");
 
       const netAmount = Number(settlement.netAmount);
@@ -949,7 +954,13 @@ export async function receiveSettlement(
  */
 export async function getDisplaySalesPeriods(tenantId: string, displayId?: string, now = new Date()) {
   const sales = await prisma.resellerSale.findMany({
-    where: { tenantId, displayId, status: "COMPLETED", createdAt: { gte: salesPeriodsStart(now) } },
+    where: {
+      tenantId,
+      displayId,
+      display: { channel: "DISPLAY" },
+      status: "COMPLETED",
+      createdAt: { gte: salesPeriodsStart(now) },
+    },
     select: { displayId: true, createdAt: true, total: true, itemsCount: true, paymentMethod: true },
   });
   const byDisplay = Map.groupBy(sales, (s) => s.displayId);
@@ -967,7 +978,7 @@ export async function getDisplaysOverview(tenantId: string) {
 
   const [displays, pending, monthSales, resellerCounts, unsettledPdv] = await Promise.all([
     prisma.display.findMany({
-      where: { tenantId },
+      where: { tenantId, channel: "DISPLAY" },
       include: {
         reseller: { select: { id: true, name: true, status: true } },
         items: { select: { quantity: true, unitPrice: true, product: { select: { costPrice: true } } } },
@@ -980,17 +991,17 @@ export async function getDisplaysOverview(tenantId: string) {
       orderBy: { code: "asc" },
     }),
     prisma.displaySettlement.aggregate({
-      where: { tenantId, paidAt: null },
+      where: { tenantId, display: { channel: "DISPLAY" }, paidAt: null },
       _sum: { netAmount: true, paidAmount: true },
       _count: true,
     }),
     prisma.displaySettlement.aggregate({
-      where: { tenantId, createdAt: { gte: monthStart } },
+      where: { tenantId, display: { channel: "DISPLAY" }, createdAt: { gte: monthStart } },
       _sum: { grossAmount: true, netAmount: true, itemsSold: true },
     }),
-    prisma.reseller.groupBy({ by: ["status"], where: { tenantId }, _count: true }),
+    prisma.reseller.groupBy({ by: ["status"], where: { tenantId, channel: "DISPLAY" }, _count: true }),
     prisma.resellerSale.aggregate({
-      where: { tenantId, settlementId: null, status: "COMPLETED" },
+      where: { tenantId, display: { channel: "DISPLAY" }, settlementId: null, status: "COMPLETED" },
       _sum: { transferTotal: true, total: true },
       _count: true,
     }),
@@ -1293,6 +1304,7 @@ export async function getFinancialAlerts(tenantId: string) {
   const resellers = await prisma.reseller.findMany({
     where: {
       tenantId,
+      channel: "DISPLAY",
       OR: [{ creditLimit: { not: null } }, { settlements: { some: { paidAt: null } } }],
     },
     select: { id: true, name: true },
@@ -1401,7 +1413,12 @@ export async function setDisplayItemMinQuantity(actor: Actor, displayId: string,
 export async function getDisplayIndicators(tenantId: string, start: Date, end: Date) {
   const [movements, occurrences, payments, openSales, pendingSettlements, stock, displays] = await Promise.all([
     prisma.displayMovement.findMany({
-      where: { tenantId, type: { in: ["SOLD", "SALE_CANCEL"] }, createdAt: { gte: start, lt: end } },
+      where: {
+        tenantId,
+        display: { channel: "DISPLAY" },
+        type: { in: ["SOLD", "SALE_CANCEL"] },
+        createdAt: { gte: start, lt: end },
+      },
       select: {
         type: true,
         displayId: true,
@@ -1416,7 +1433,7 @@ export async function getDisplayIndicators(tenantId: string, start: Date, end: D
       },
     }),
     prisma.displayOccurrence.findMany({
-      where: { tenantId, createdAt: { gte: start, lt: end } },
+      where: { tenantId, display: { channel: "DISPLAY" }, createdAt: { gte: start, lt: end } },
       select: {
         type: true,
         displayId: true,
@@ -1429,23 +1446,23 @@ export async function getDisplayIndicators(tenantId: string, start: Date, end: D
       },
     }),
     prisma.settlementPayment.aggregate({
-      where: { tenantId, paidAt: { gte: start, lt: end } },
+      where: { tenantId, settlement: { display: { channel: "DISPLAY" } }, paidAt: { gte: start, lt: end } },
       _sum: { amount: true },
     }),
     prisma.resellerSale.aggregate({
-      where: { tenantId, status: "COMPLETED", settlementId: null },
+      where: { tenantId, display: { channel: "DISPLAY" }, status: "COMPLETED", settlementId: null },
       _sum: { transferTotal: true },
     }),
     prisma.displaySettlement.findMany({
-      where: { tenantId, paidAt: null },
+      where: { tenantId, display: { channel: "DISPLAY" }, paidAt: null },
       select: { netAmount: true, paidAmount: true, paidAt: true },
     }),
     prisma.displayItem.findMany({
-      where: { tenantId, quantity: { gt: 0 }, display: { status: { not: "RETIRED" } } },
+      where: { tenantId, quantity: { gt: 0 }, display: { channel: "DISPLAY", status: { not: "RETIRED" } } },
       select: { displayId: true, quantity: true, product: { select: { costPrice: true } } },
     }),
     prisma.display.findMany({
-      where: { tenantId, status: { not: "RETIRED" } },
+      where: { tenantId, channel: "DISPLAY", status: { not: "RETIRED" } },
       select: { id: true, code: true, acquisitionCost: true, createdAt: true, reseller: { select: { name: true } } },
     }),
   ]);
@@ -1512,7 +1529,7 @@ export async function getNetworkMapPoints(tenantId: string, now = new Date()) {
   const DAY = 24 * 60 * 60 * 1000;
   const since = new Date(now.getTime() - 30 * DAY);
   const resellers = await prisma.reseller.findMany({
-    where: { tenantId, status: { not: "INACTIVE" } },
+    where: { tenantId, channel: "DISPLAY", status: { not: "INACTIVE" } },
     select: {
       id: true,
       name: true,

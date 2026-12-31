@@ -45,6 +45,7 @@ export async function listStoreCashClosings(
   const closings = await prisma.resellerCashClosing.findMany({
     where: {
       tenantId,
+      reseller: { channel: "DISPLAY" },
       ...(opts.resellerId && { resellerId: opts.resellerId }),
       ...(opts.onlyPending && { reviewedAt: null }),
     },
@@ -106,7 +107,7 @@ export async function listStoreCashClosings(
 
 /** Quantos fechamentos chegaram e a loja ainda não conferiu. */
 export function countPendingCashClosings(tenantId: string) {
-  return prisma.resellerCashClosing.count({ where: { tenantId, reviewedAt: null } });
+  return prisma.resellerCashClosing.count({ where: { tenantId, reseller: { channel: "DISPLAY" }, reviewedAt: null } });
 }
 
 /** Marca como conferido (ou desfaz). Devolve false se o fechamento não é desta empresa. */

@@ -105,7 +105,7 @@ export async function updateResellerAction(id: string, input: ResellerInput): Pr
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
   const current = await prisma.reseller.findFirst({
-    where: { id, tenantId: user.tenantId },
+    where: { id, tenantId: user.tenantId, channel: "DISPLAY" },
     select: { addressStreet: true, addressNumber: true, addressCity: true, addressState: true, latitude: true },
   });
   if (!current) return { error: "Revendedor não encontrado." };
@@ -148,7 +148,7 @@ export async function setResellerLocationAction(
   if (!user) return NO_PERMISSION;
   if (point && !isValidPoint(point.latitude, point.longitude)) return { error: "Ponto fora do Brasil." };
   const result = await prisma.reseller.updateMany({
-    where: { id, tenantId: user.tenantId },
+    where: { id, tenantId: user.tenantId, channel: "DISPLAY" },
     data: point
       ? { latitude: point.latitude, longitude: point.longitude, geocodedAt: new Date() }
       : { latitude: null, longitude: null, geocodedAt: null },
@@ -164,7 +164,7 @@ export async function geocodeResellerAction(id: string): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
   const reseller = await prisma.reseller.findFirst({
-    where: { id, tenantId: user.tenantId },
+    where: { id, tenantId: user.tenantId, channel: "DISPLAY" },
     select: { addressStreet: true, addressNumber: true, addressCity: true, addressState: true },
   });
   if (!reseller) return { error: "Revendedor não encontrado." };
@@ -210,7 +210,7 @@ export async function createDisplayAction(input: DisplayInput): Promise<ActionRe
   const resellerId = parsed.data.resellerId || null;
   if (resellerId) {
     const reseller = await prisma.reseller.findFirst({
-      where: { id: resellerId, tenantId: user.tenantId },
+      where: { id: resellerId, tenantId: user.tenantId, channel: "DISPLAY" },
       select: { id: true },
     });
     if (!reseller) return { error: "Revendedor não encontrado." };
@@ -247,7 +247,7 @@ export async function updateDisplayAction(id: string, input: DisplayInput): Prom
   const parsed = displaySchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
-  const display = await prisma.display.findFirst({ where: { id, tenantId: user.tenantId } });
+  const display = await prisma.display.findFirst({ where: { id, tenantId: user.tenantId, channel: "DISPLAY" } });
   if (!display) return { error: "Expositor não encontrado." };
 
   const code = parsed.data.code.toUpperCase();
@@ -262,7 +262,7 @@ export async function updateDisplayAction(id: string, input: DisplayInput): Prom
   const resellerId = parsed.data.resellerId || null;
   if (resellerId) {
     const reseller = await prisma.reseller.findFirst({
-      where: { id: resellerId, tenantId: user.tenantId },
+      where: { id: resellerId, tenantId: user.tenantId, channel: "DISPLAY" },
       select: { id: true },
     });
     if (!reseller) return { error: "Revendedor não encontrado." };
@@ -301,7 +301,7 @@ export async function setDisplayRetiredAction(id: string, retired: boolean): Pro
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
   const display = await prisma.display.findFirst({
-    where: { id, tenantId: user.tenantId },
+    where: { id, tenantId: user.tenantId, channel: "DISPLAY" },
     include: { items: { where: { quantity: { gt: 0 } }, select: { id: true } } },
   });
   if (!display) return { error: "Expositor não encontrado." };
@@ -558,6 +558,7 @@ export async function setPortalAccessAction(
     description: `Usuário ${result.username}: acesso ${parsed.data.enabled ? "liberado" : "bloqueado"}${parsed.data.password ? ", senha definida" : ""}`,
   });
   revalidatePath(`/expositores/revendedores/${resellerId}`);
+  revalidatePath(`/br-mobile/${resellerId}`);
   return {
     success: parsed.data.enabled
       ? `Acesso liberado. Login: ${result.username}`
@@ -618,7 +619,7 @@ export async function updateResellerFinanceAction(resellerId: string, input: Res
   const parsed = resellerFinanceSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
   const before = await prisma.reseller.findFirst({
-    where: { id: resellerId, tenantId: user.tenantId },
+    where: { id: resellerId, tenantId: user.tenantId, channel: "DISPLAY" },
     select: { name: true, creditLimit: true, paymentTermDays: true, blockRestockWhenOverdue: true, blockRestockWhenOverLimit: true },
   });
   if (!before) return { error: "Revendedor não encontrado." };

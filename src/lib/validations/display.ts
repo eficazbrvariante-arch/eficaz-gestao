@@ -88,8 +88,8 @@ export const displayReturnSchema = z.object({
 
 export const SETTLEMENT_PAYMENT_METHODS = ["CASH", "PIX", "DEBIT", "CREDIT"] as const;
 
-/** Foto de ocorrência: só arquivos enviados ao storage do Vercel Blob do sistema. */
-const occurrencePhotoSchema = z
+/** Foto (ocorrência, motoboy): só arquivos enviados ao storage do Vercel Blob do sistema. */
+export const blobPhotoSchema = z
   .string()
   .trim()
   .max(500)
@@ -114,7 +114,7 @@ export const displayOccurrenceSchema = z
     chargeReseller: z.boolean().default(false),
     reason: z.string().trim().max(300).optional().or(z.literal("")),
     responsible: z.string().trim().max(80).optional().or(z.literal("")),
-    photos: z.array(occurrencePhotoSchema).max(5).default([]),
+    photos: z.array(blobPhotoSchema).max(5).default([]),
   })
   .refine((o) => o.quantity === 0 || !["LOST", "THEFT", "DAMAGED"].includes(o.type) || (o.reason ?? "").length >= 3, {
     message: "Explique o motivo de cada perda (extravio, furto ou dano)",

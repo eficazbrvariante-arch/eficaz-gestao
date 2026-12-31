@@ -17,7 +17,7 @@ export default async function NovoExpositorPage() {
   const [code, resellers] = await Promise.all([
     suggestNextDisplayCode(user.tenantId),
     prisma.reseller.findMany({
-      where: { tenantId: user.tenantId, status: { not: "INACTIVE" } },
+      where: { tenantId: user.tenantId, channel: "DISPLAY", status: { not: "INACTIVE" } },
       select: { id: true, name: true },
       orderBy: { name: "asc" },
     }),

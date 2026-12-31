@@ -22,6 +22,7 @@ export function ImageUploadField({
   clientPayload,
   maxSizeBytes = 5 * 1024 * 1024,
   access = "public",
+  alt = "Pré-visualização da imagem do produto",
 }: {
   value?: string;
   onChange: (url: string) => void;
@@ -37,6 +38,7 @@ export function ImageUploadField({
    * depois do envio). Default `'public'` preserva todo chamador existente.
    */
   access?: "public" | "private";
+  alt?: string;
   /**
    * Precisa bater com o `maximumSizeInBytes` real da rota de upload (ver
    * arquivo de rota correspondente) — checado aqui ANTES de tentar enviar,
@@ -120,7 +122,7 @@ export function ImageUploadField({
         // eslint-disable-next-line @next/next/no-img-element -- domínio da imagem não é conhecido em build time
         <img
           src={preview}
-          alt="Pré-visualização da imagem do produto"
+          alt={alt}
           className="mb-3 h-32 w-32 rounded-md border border-slate-200 object-cover"
         />
       )}

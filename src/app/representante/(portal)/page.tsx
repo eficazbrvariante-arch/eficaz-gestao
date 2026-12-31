@@ -3,6 +3,7 @@ import { MessageCircle } from "lucide-react";
 import { getResellerSession } from "@/modules/reseller-portal/portal-session";
 import { getPdvCatalog } from "@/modules/reseller-portal/pdv-service";
 import { listResellerPdvNotices } from "@/modules/pdv-notices/pdv-notice-service";
+import { MobileHome } from "./mobile/mobile-home";
 import { MessagesPanel } from "./messages-panel";
 import { PdvTerminal } from "./pdv-terminal";
 
@@ -13,6 +14,9 @@ import { PdvTerminal } from "./pdv-terminal";
 export default async function RepresentantePdvPage() {
   const session = await getResellerSession();
   if (!session) redirect("/representante/entrar");
+  if (session.channel === "MOBILE") {
+    return <MobileHome tenantId={session.tenantId} resellerId={session.resellerId} name={session.name} />;
+  }
   const [catalog, notices] = await Promise.all([
     getPdvCatalog(session.tenantId, session.resellerId),
     listResellerPdvNotices(session.tenantId, session.resellerId),

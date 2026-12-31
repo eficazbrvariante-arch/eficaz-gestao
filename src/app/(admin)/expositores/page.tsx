@@ -84,7 +84,7 @@ export default async function ExpositoresPage() {
   const [{ displays, totals, resellerCounts }, openRequests, financialAlerts, newClosings, indicators, salesByDisplay, hasCash] =
     await Promise.all([
       getDisplaysOverview(user.tenantId),
-      prisma.restockRequest.count({ where: { tenantId: user.tenantId, status: { in: ["OPEN", "PARTIAL"] } } }),
+      prisma.restockRequest.count({ where: { tenantId: user.tenantId, reseller: { channel: "DISPLAY" }, status: { in: ["OPEN", "PARTIAL"] } } }),
       getFinancialAlerts(user.tenantId),
       listStoreCashClosings(user.tenantId, { onlyPending: true, take: 200 }),
       isAdmin ? getDisplayIndicators(user.tenantId, month.start, month.end) : null,

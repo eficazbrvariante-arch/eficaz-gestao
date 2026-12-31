@@ -433,6 +433,27 @@ export function canManageDisplays(role: UserRole) {
   return role === "ADMIN" || role === "MANAGER";
 }
 
+/** BR Mobile (motoboys): ver, enviar mercadoria e cancelar envio. Mesmo motivo dos Expositores. */
+export function canManageBrMobile(role: UserRole) {
+  return role === "ADMIN" || role === "MANAGER";
+}
+
+/**
+ * Cadastrar e editar motoboy, ver CPF e chave Pix inteiros, mudar o limite e o
+ * catálogo. Só Admin: são dados pessoais e quanto a loja arrisca com cada um.
+ */
+export function canEditBrMobile(role: UserRole) {
+  return role === "ADMIN";
+}
+
+/**
+ * Dinheiro do BR Mobile: acerto, conferência da maquininha, perdas, Caixa dos
+ * Motoboys, custo e lucro. Só Admin (mesma regra do faturamento da loja).
+ */
+export function canManageBrMobileMoney(role: UserRole) {
+  return role === "ADMIN";
+}
+
 /** Ler e marcar como vistos os avisos do PDV no Dashboard: são recados para o dono. */
 export function canReviewPdvNotices(role: UserRole) {
   return role === "ADMIN";

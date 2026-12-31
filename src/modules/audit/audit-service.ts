@@ -97,9 +97,35 @@ export type AuditAction =
   | "reseller_sale.edit"
   | "reseller_sale.discount"
   | "reseller_customer.delete"
-  | "reseller.finance";
+  | "reseller.finance"
+  | "br_mobile.create"
+  | "br_mobile.update"
+  | "br_mobile.catalog"
+  | "br_mobile.shipment"
+  | "br_mobile.shipment_cancel"
+  | "br_mobile.return"
+  | "br_mobile.sale_cancel"
+  | "br_mobile.restock_cancel"
+  | "br_mobile.machine_check"
+  | "br_mobile.machine_missing"
+  | "br_mobile.loss"
+  | "br_mobile.settlement"
+  | "br_mobile.cash_entry";
 
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
+  "br_mobile.create": "Motoboy cadastrado (BR Mobile)",
+  "br_mobile.update": "Cadastro do motoboy alterado (BR Mobile)",
+  "br_mobile.catalog": "Catálogo do BR Mobile alterado",
+  "br_mobile.shipment": "Mercadoria enviada para mochila (BR Mobile)",
+  "br_mobile.shipment_cancel": "Envio para mochila cancelado (BR Mobile)",
+  "br_mobile.return": "Mercadoria devolvida da mochila à loja (BR Mobile)",
+  "br_mobile.sale_cancel": "Venda cancelada pelo motoboy (BR Mobile)",
+  "br_mobile.restock_cancel": "Pedido de reposição do motoboy cancelado (BR Mobile)",
+  "br_mobile.machine_check": "Pix e cartão do motoboy conferidos na maquininha (BR Mobile)",
+  "br_mobile.machine_missing": "Venda do motoboy não achada na maquininha (BR Mobile)",
+  "br_mobile.loss": "Perda na mochila registrada (BR Mobile)",
+  "br_mobile.settlement": "Acerto feito com o motoboy (BR Mobile)",
+  "br_mobile.cash_entry": "Lançamento no Caixa dos Motoboys (BR Mobile)",
   "sale.cancel": "Venda cancelada",
   "sale.revise": "Venda editada no caixa aberto (pagamento ou produto)",
   "pdv_notice.reply_edit": "Resposta a mensagem do PDV editada",

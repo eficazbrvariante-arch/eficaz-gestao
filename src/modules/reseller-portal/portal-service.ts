@@ -274,7 +274,7 @@ export async function listRestockRequests(
   where: { resellerId?: string; status?: "OPEN" | "PARTIAL" | "DONE" | "CANCELED" } = {}
 ) {
   const requests = await prisma.restockRequest.findMany({
-    where: { tenantId, ...where },
+    where: { tenantId, reseller: { channel: "DISPLAY" }, ...where },
     orderBy: { createdAt: "desc" },
     take: 50,
     include: {

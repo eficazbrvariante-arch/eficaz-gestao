@@ -1,5 +1,6 @@
 import {
   ArrowLeftRight,
+  Backpack,
   Bell,
   Bike,
   BookOpen,
@@ -39,6 +40,7 @@ import {
 import type { UserRole } from "@/generated/prisma/enums";
 import {
   canManageConvenios,
+  canManageBrMobile,
   canManageDisplays,
   canManageCreditoEficaz,
   canManageEmployeeLedger,
@@ -107,6 +109,12 @@ export const NAV_ITEMS: NavItem[] = [
     available: true, group: "principal", icon: Store,
     visibleTo: canManageDisplays,
     tone: "yellow",
+  },
+  {
+    label: "BR Mobile — Motoboys",
+    href: "/br-mobile",
+    available: true, group: "principal", icon: Backpack,
+    visibleTo: canManageBrMobile,
   },
   {
     label: "Painel de Ponto",

@@ -23,12 +23,17 @@ export function PortalAccessForm({
   phone,
   loginUrl,
   current,
+  welcome = "Olá! Seu acesso ao Portal do Representante Eficaz BR está liberado.",
+  closing = "Lá você vê o expositor, os preços combinados, os acertos e pode pedir reposição.",
 }: {
   resellerId: string;
   resellerName: string;
   phone: string | null;
   loginUrl: string;
   current: { username: string | null; enabled: boolean; hasPassword: boolean; lastLoginAt: string | null };
+  /** Primeira e última linha da mensagem de WhatsApp (o BR Mobile usa as dele). */
+  welcome?: string;
+  closing?: string;
 }) {
   const router = useRouter();
   const panelSaved = useEditPanel();
@@ -55,11 +60,11 @@ export function PortalAccessForm({
   }
 
   const message = [
-    `Olá! Seu acesso ao Portal do Representante Eficaz BR está liberado.`,
+    welcome,
     `Acesse: ${loginUrl}`,
     `Usuário: ${username}`,
     sharedPassword ? `Senha: ${sharedPassword}` : null,
-    `Lá você vê o expositor, os preços combinados, os acertos e pode pedir reposição.`,
+    closing,
   ]
     .filter(Boolean)
     .join("\n");

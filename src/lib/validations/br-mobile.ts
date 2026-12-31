@@ -1,0 +1,97 @@
+import { z } from "zod";
+import { isValidCPF, normalizeDocument } from "./convenio";
+import { blobPhotoSchema, normalizeCustomerPhone, PDV_PAYMENT_METHODS } from "./display";
+
+export const MOBILE_CATEGORIES = ["MOTOBOY", "APP_DRIVER", "OTHER"] as const;
+
+export const mobileResellerSchema = z.object({
+  name: z.string().trim().min(5, "Informe o nome completo").max(100),
+  document: z.string().trim().transform(normalizeDocument).refine(isValidCPF, "Informe um CPF válido"),
+  phone: z
+    .string()
+    .trim()
+    .transform((value, ctx) => {
+      const phone = normalizeCustomerPhone(value);
+      if (!phone) ctx.addIssue({ code: "custom", message: "WhatsApp com DDD, ex.: (11) 98765-4321" });
+      return phone ?? "";
+    }),
+  addressCity: z.string().trim().min(2, "Informe a cidade onde ele roda").max(80),
+  photoUrl: z.union([blobPhotoSchema, z.literal("")]).optional(),
+  pixKey: z.string().trim().max(120, "Chave Pix muito longa").optional(),
+  mobileCategory: z.enum(MOBILE_CATEGORIES),
+  mobilePayments: z.array(z.enum(PDV_PAYMENT_METHODS)).min(1, "Marque pelo menos uma forma de pagamento"),
+  status: z.enum(["ACTIVE", "INACTIVE"]),
+  /** Quanto ele pode ter em mercadoria e valores a repassar, pelo repasse. Obrigatório. */
+  creditLimit: z.coerce.number("Informe o limite").positive("Informe o limite de mercadoria").max(1_000_000, "Limite muito alto"),
+  notes: z.string().trim().max(1000).optional(),
+});
+export type MobileResellerInput = z.input<typeof mobileResellerSchema>;
+
+export const mobileShipmentSchema = z.object({
+  clientRequestId: z.string().trim().min(8).max(64),
+  /** Pedido de reposição que este envio atende. */
+  restockRequestId: z.string().trim().max(40).optional(),
+  items: z
+    .array(
+      z
+        .object({
+          productId: z.string().min(1),
+          quantity: z.number("Informe a quantidade").int("Use quantidade inteira").min(1, "Informe a quantidade").max(999),
+          unitPrice: z.number("Informe o preço de venda").positive("Informe o preço de venda").max(100_000),
+          transferPrice: z.number("Informe o repasse").min(0, "O repasse não pode ser negativo"),
+        })
+        .refine((i) => i.transferPrice <= i.unitPrice, "O repasse não pode ser maior que o preço de venda")
+    )
+    .min(1, "Escolha pelo menos um produto")
+    .max(60, "Envie no máximo 60 produtos por vez")
+    .refine((items) => new Set(items.map((i) => i.productId)).size === items.length, "Produto repetido no envio"),
+});
+export type MobileShipmentInput = z.input<typeof mobileShipmentSchema>;
+
+export const mobileSaleSchema = z.object({
+  clientRequestId: z.string().trim().min(8).max(64),
+  paymentMethod: z.enum(PDV_PAYMENT_METHODS, { message: "Escolha a forma de pagamento" }),
+  /** Total que o cliente viu e pagou: se o preço mudou no meio, a venda não é gravada. */
+  expectedTotal: z.number().positive().max(1_000_000),
+  items: z
+    .array(z.object({ productId: z.string().min(1), quantity: z.number().int().min(1).max(999) }))
+    .min(1, "Escolha pelo menos um produto")
+    .max(60)
+    .refine((items) => new Set(items.map((i) => i.productId)).size === items.length, "Produto repetido na venda"),
+});
+export type MobileSaleInput = z.input<typeof mobileSaleSchema>;
+
+export const mobileRestockSchema = z.object({
+  notes: z.string().trim().max(300, "Escreva em até 300 letras").optional(),
+  items: z
+    .array(z.object({ productId: z.string().min(1), quantity: z.number().int().min(1).max(99) }))
+    .min(1, "Escolha pelo menos um produto")
+    .max(60),
+});
+export type MobileRestockInput = z.input<typeof mobileRestockSchema>;
+
+export const mobileLossSchema = z.object({
+  productId: z.string().min(1),
+  type: z.enum(["LOST", "THEFT", "DAMAGED"], { message: "Escolha o que aconteceu" }),
+  quantity: z.number("Informe a quantidade").int("Use quantidade inteira").min(1, "Informe a quantidade").max(999),
+  /** Cobrar dele pelo repasse, ou a loja assume o prejuízo. */
+  chargeReseller: z.boolean(),
+  reason: z.string().trim().min(3, "Escreva o que aconteceu").max(300, "Escreva em até 300 letras"),
+});
+export type MobileLossInput = z.input<typeof mobileLossSchema>;
+
+export const mobileSettlementSchema = z.object({
+  /** Saldo que estava na tela: se mudou no meio, o acerto não é gravado. */
+  expectedDue: z.number(),
+  /** Quanto trocou de mão agora. O que faltar fica para o próximo acerto. */
+  amount: z.number("Informe o valor").min(0, "Informe o valor").max(1_000_000),
+  paymentMethod: z.enum(["CASH", "PIX"], { message: "Escolha dinheiro ou Pix" }),
+  notes: z.string().trim().max(300).optional(),
+});
+export type MobileSettlementInput = z.input<typeof mobileSettlementSchema>;
+
+export const shipmentProblemSchema = z
+  .string()
+  .trim()
+  .min(3, "Escreva o que veio diferente")
+  .max(300, "Escreva em até 300 letras");

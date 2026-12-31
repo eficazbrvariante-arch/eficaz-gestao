@@ -57,6 +57,12 @@ type Result = { error?: string; success?: string };
 const EXPIRED = { error: "Sua sessão expirou. Entre novamente." };
 const ADMIN_LOCKED = { error: "O administrativo fechou. Digite o PIN de novo." };
 
+/** Estas ações são do PDV do expositor. O motoboy usa só as de `(portal)/mobile/actions.ts`. */
+async function getDisplaySession() {
+  const session = await getResellerSession();
+  return session?.channel === "DISPLAY" ? session : null;
+}
+
 const loginSchema = z.object({
   username: z.string().trim().min(1, "Informe o usuário"),
   password: z.string().min(1, "Informe a senha"),
@@ -89,7 +95,7 @@ export async function resellerLogoutAction() {
 export async function sendResellerNoticeAction(input: {
   message: string;
 }): Promise<{ error: string } | { notices: PdvNoticeView[] }> {
-  const session = await getResellerSession();
+  const session = await getDisplaySession();
   if (!session) return EXPIRED;
   const parsed = resellerNoticeSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
@@ -104,7 +110,7 @@ export async function sendResellerNoticeAction(input: {
 export async function createResellerSaleAction(
   input: ResellerSaleInput
 ): Promise<{ error?: string; receipt?: ResellerReceipt; pinRequired?: boolean; loss?: number }> {
-  const session = await getResellerSession();
+  const session = await getDisplaySession();
   if (!session) return EXPIRED;
   const result = await createResellerSale(session.tenantId, session.resellerId, input);
   if (!result.ok) {
@@ -149,7 +155,7 @@ export async function createResellerSaleAction(
 
 /** Busca pelo telefone no PDV: devolve só o nome (o resto fica no administrativo). */
 export async function findCustomerAction(phone: string): Promise<{ error?: string; customer?: { id: string; name: string } | null }> {
-  const session = await getResellerSession();
+  const session = await getDisplaySession();
   if (!session) return EXPIRED;
   if (!normalizeCustomerPhone(String(phone ?? ""))) return { error: "Telefone com DDD, ex.: (11) 98765-4321" };
   return { customer: await findCustomerByPhone(session.tenantId, session.resellerId, String(phone)) };
@@ -158,7 +164,7 @@ export async function findCustomerAction(phone: string): Promise<{ error?: strin
 export async function createCustomerAction(
   input: ResellerCustomerInput
 ): Promise<{ error?: string; customer?: { id: string; name: string } }> {
-  const session = await getResellerSession();
+  const session = await getDisplaySession();
   if (!session) return EXPIRED;
   const result = await createResellerCustomer(session.tenantId, session.resellerId, input);
   if (!result.ok) return { error: result.error };
@@ -169,7 +175,7 @@ export async function createCustomerAction(
 // ---------------------------------------------------------------- Administrativo (PIN)
 
 export async function unlockAdminAction(pin: string): Promise<Result> {
-  const session = await getResellerSession();
+  const session = await getDisplaySession();
   if (!session) return EXPIRED;
   const parsed = pinSchema.safeParse(pin);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "PIN inválido." };
@@ -181,7 +187,7 @@ export async function unlockAdminAction(pin: string): Promise<Result> {
 }
 
 export async function lockAdminAction() {
-  const session = await getResellerSession();
+  const session = await getDisplaySession();
   if (session) await lockResellerAdmin(session.sessionId);
   redirect("/representante");
 }
@@ -197,7 +203,7 @@ const pinChangeSchema = z
 
 /** Primeiro PIN (com a senha do portal) ou troca (com o PIN atual). */
 export async function changePinAction(input: z.input<typeof pinChangeSchema>): Promise<Result> {
-  const session = await getResellerSession();
+  const session = await getDisplaySession();
   if (!session) return EXPIRED;
   const parsed = pinChangeSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };

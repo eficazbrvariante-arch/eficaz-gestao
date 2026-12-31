@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
-import type { PaymentMethod, UserRole } from "@/generated/prisma/enums";
+import type { PaymentMethod, ResellerChannel, UserRole } from "@/generated/prisma/enums";
 import { formatBRL } from "@/lib/format";
 import { canAccessDisplayCash } from "@/lib/permissions";
 import type { DisplayCashEntryInput } from "@/lib/validations/display-cash";
@@ -9,6 +9,9 @@ import type { DisplayCashEntryInput } from "@/lib/validations/display-cash";
  * Caixa dos Expositores: tudo o que é recebido dos expositores, separado do caixa
  * da loja (pedido do dono, 28/12/2026). Não abre nem fecha: o dinheiro na mão é a
  * soma das entradas menos as saídas em espécie; Pix e cartão aparecem à parte. Lançamento não se apaga — corrige com outro.
+ *
+ * O Caixa dos Motoboys (BR Mobile) usa as mesmas funções com `channel: "MOBILE"`:
+ * são dois caixas individuais, cada um com saldo e trava próprios.
  */
 
 const LIST_LIMIT = 200;
@@ -29,8 +32,20 @@ export async function recordDisplayCashReceipt(
   input: { amount: number; paymentMethod: PaymentMethod; description: string; settlementId: string | null }
 ) {
   await tx.displayCashEntry.create({
-    data: { tenantId: actor.tenantId, type: "IN", userId: actor.id, userName: actor.name, ...input },
+    data: { tenantId: actor.tenantId, channel: "DISPLAY", type: "IN", userId: actor.id, userName: actor.name, ...input },
   });
+}
+
+/** Uma retirada por vez em cada caixa: duas ao mesmo tempo não tiram mais do que tem. */
+export async function lockCashBox(tx: Prisma.TransactionClient, tenantId: string, channel: ResellerChannel) {
+  const key = channel === "DISPLAY" ? `display-cash:${tenantId}` : `mobile-cash:${tenantId}`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+}
+
+/** Dinheiro em espécie que tem no caixa agora. */
+export async function getCashBoxBalance(db: Prisma.TransactionClient, tenantId: string, channel: ResellerChannel) {
+  const totals = await sumByType(db, { tenantId, channel, paymentMethod: "CASH" });
+  return round2(totals.in - totals.out);
 }
 
 async function sumByType(db: Prisma.TransactionClient, where: Prisma.DisplayCashEntryWhereInput) {
@@ -43,33 +58,37 @@ const round2 = (value: number) => Math.round(value * 100) / 100;
 
 export async function createDisplayCashEntry(
   actor: Actor,
-  input: DisplayCashEntryInput
+  input: DisplayCashEntryInput,
+  channel: ResellerChannel = "DISPLAY"
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   return prisma.$transaction(async (tx) => {
-    // Uma retirada por vez: duas ao mesmo tempo não tiram mais do que tem.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`display-cash:${actor.tenantId}`}))`;
+    await lockCashBox(tx, actor.tenantId, channel);
     if (input.type === "OUT") {
-      const totals = await sumByType(tx, { tenantId: actor.tenantId, paymentMethod: "CASH" });
-      const balance = round2(totals.in - totals.out);
+      const balance = await getCashBoxBalance(tx, actor.tenantId, channel);
       if (input.amount > balance) {
         return { ok: false, error: `O valor passa do que tem no caixa (${formatBRL(balance)}).` };
       }
     }
     await tx.displayCashEntry.create({
-      data: { tenantId: actor.tenantId, userId: actor.id, userName: actor.name, ...input },
+      data: { tenantId: actor.tenantId, channel, userId: actor.id, userName: actor.name, ...input },
     });
     return { ok: true };
   });
 }
 
-export async function getDisplayCashOverview(tenantId: string, month: { start: Date; end: Date }) {
-  const thisMonth = { tenantId, createdAt: { gte: month.start, lt: month.end } };
+export async function getDisplayCashOverview(
+  tenantId: string,
+  month: { start: Date; end: Date },
+  channel: ResellerChannel = "DISPLAY"
+) {
+  const cashBox = { tenantId, channel };
+  const thisMonth = { ...cashBox, createdAt: { gte: month.start, lt: month.end } };
   const [all, monthTotals, monthOther, entries] = await Promise.all([
-    sumByType(prisma, { tenantId, paymentMethod: "CASH" }),
+    sumByType(prisma, { ...cashBox, paymentMethod: "CASH" }),
     sumByType(prisma, { ...thisMonth, paymentMethod: "CASH" }),
     sumByType(prisma, { ...thisMonth, paymentMethod: { not: "CASH" } }),
     prisma.displayCashEntry.findMany({
-      where: { tenantId },
+      where: cashBox,
       orderBy: { createdAt: "desc" },
       take: LIST_LIMIT,
       select: { id: true, type: true, amount: true, paymentMethod: true, description: true, userName: true, createdAt: true },
@@ -80,6 +99,7 @@ export async function getDisplayCashOverview(tenantId: string, month: { start: D
     monthIn: monthTotals.in,
     monthOut: monthTotals.out,
     monthOther: monthOther.in,
+    monthOtherOut: monthOther.out,
     entries: entries.map((entry) => ({ ...entry, amount: Number(entry.amount) })),
   };
 }

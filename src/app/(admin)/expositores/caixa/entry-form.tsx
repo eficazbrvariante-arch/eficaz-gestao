@@ -7,9 +7,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { parseMoneyInput } from "@/modules/displays/transfer";
-import { createDisplayCashEntryAction } from "./actions";
+import type { DisplayCashEntryInput } from "@/lib/validations/display-cash";
 
-export function DisplayCashEntryForm() {
+export function DisplayCashEntryForm({
+  action,
+}: {
+  /** Cada caixa manda a sua: Expositores ou Motoboys. */
+  action: (input: DisplayCashEntryInput) => Promise<{ error?: string; success?: string }>;
+}) {
   const router = useRouter();
   const [type, setType] = useState<"OUT" | "IN">("OUT");
   const [amount, setAmount] = useState("");
@@ -26,7 +31,7 @@ export function DisplayCashEntryForm() {
     }
     startTransition(async () => {
       try {
-        const result = await createDisplayCashEntryAction({ type, amount: value, description });
+        const result = await action({ type, amount: value, description });
         if (result.error) {
           setFeedback({ ok: false, text: result.error });
           return;
