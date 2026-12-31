@@ -1,3 +1,4 @@
+import { longTransaction } from "@/lib/long-transaction";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import type { PaymentMethod, ResellerChannel, UserRole } from "@/generated/prisma/enums";
@@ -86,7 +87,7 @@ export async function createDisplayCashEntry(
   input: DisplayCashEntryInput,
   channel: ResellerChannel = "DISPLAY"
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  return prisma.$transaction(async (tx) => {
+  return longTransaction(async (tx) => {
     const error = input.type === "OUT" ? await lockCashFor(tx, actor.tenantId, channel, input.amount) : null;
     if (error) return { ok: false, error };
     await tx.displayCashEntry.create({

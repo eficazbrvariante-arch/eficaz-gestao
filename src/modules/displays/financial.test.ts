@@ -35,6 +35,16 @@ describe("computeFinancialPosition", () => {
     expect(p.nextDue?.getTime()).toBe(now.getTime() + 3 * day);
   });
 
+  it("o cartão que já caiu na loja e o saldo a favor dele não gastam o limite", () => {
+    // Vendido 235, parte da Eficaz BR 188, cartão 145: ele deve 43.
+    const p = computeFinancialPosition({ consigned: 100, openTransfer: 188, card: 145, settlements: [], creditLimit: 150, now });
+    expect(p).toMatchObject({ owed: 43, alreadyWithStore: 145, exposure: 143, available: 7, overLimit: false });
+    const paidAhead = [{ netAmount: 188, paidAmount: 200, dueDate: null, paidAt: now }];
+    expect(computeFinancialPosition({ consigned: 100, openTransfer: 40, settlements: paidAhead, creditLimit: null, now }).owed).toBe(28);
+    // Saldo a favor dele não aumenta o limite da mercadoria.
+    expect(computeFinancialPosition({ consigned: 100, openTransfer: 0, settlements: paidAhead, creditLimit: null, now })).toMatchObject({ owed: 0, exposure: 100 });
+  });
+
   it("sem limite: nunca excede", () => {
     const p = computeFinancialPosition({ consigned: 10_000, openTransfer: 0, settlements: [], creditLimit: null, now });
     expect(p).toMatchObject({ overLimit: false, available: null, overdue: false });

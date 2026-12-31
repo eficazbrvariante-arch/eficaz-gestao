@@ -8,7 +8,7 @@ import { currentMonthStartISO, monthRange } from "@/lib/format";
 import { createResellerSale, getResellerAdminOverview } from "@/modules/reseller-portal/pdv-service";
 import { createDisplayCashEntry, getDisplayCashOverview } from "./display-cash-service";
 import {
-  getDisplayBalance, getDisplayIndicators, getPendingPdvSales, payDisplayCommission, receiveFromDisplay, settleDisplay,
+  getDisplayBalance, getDisplayIndicators, getDisplaysOverview, getResellerFinancialPosition, getPendingPdvSales, payDisplayCommission, receiveFromDisplay, settleDisplay,
 } from "./display-service";
 import { getDisplayHistory, undoDisplayActivity } from "./display-undo";
 
@@ -77,6 +77,10 @@ describe("recebimento maior que a dívida", () => {
   it("caso do Robson: entrega 55 devendo 43, e a loja paga 12 no dia do acerto", async () => {
     await robson();
     expect(await owed()).toBe(43);
+    // O limite usa os mesmos 43, mais a mercadoria que está com ele.
+    const position = await getResellerFinancialPosition(tenantId, resellerId);
+    expect(position).toMatchObject({ owed: 43, alreadyWithStore: 145 });
+    expect(position.exposure).toBeCloseTo(position.consigned + 43, 2);
     // O portal mostra a ele o mesmo valor da ficha na loja.
     expect(await portal()).toMatchObject({ unsettledTransfer: 188, card: 145, total: 43, credit: 0 });
     expect(await receive(55, 43)).toMatchObject({ ok: true, data: { remaining: -12 } });
@@ -114,6 +118,8 @@ describe("recebimento maior que a dívida", () => {
     expect(await owed()).toBe(28); // 40 − 12
     expect(await portal()).toMatchObject({ paidAhead: 12, total: 28, credit: 0 });
     expect((await receivable()) - before).toBeCloseTo(28, 2);
+    const { totals } = await getDisplaysOverview(tenantId);
+    expect(totals.pendingAmount + totals.unsettledPdvTransfer).toBeCloseTo(await receivable(), 2);
     await settleDisplay(actor, displayId, { counts: [] });
     expect(await owed()).toBe(28);
     await undoLast();

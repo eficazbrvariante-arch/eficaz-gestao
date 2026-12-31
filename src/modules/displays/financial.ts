@@ -29,6 +29,8 @@ export function settlementCredit(s: Pick<SettlementBalance, "netAmount" | "paidA
 export function computeFinancialPosition(input: {
   consigned: number;
   openTransfer: number;
+  /** Cartão das vendas sem acerto: já caiu na máquina da Eficaz BR. */
+  card?: number;
   settlements: SettlementBalance[];
   creditLimit: number | null;
   now?: Date;
@@ -38,6 +40,8 @@ export function computeFinancialPosition(input: {
   let overdueAmount = 0;
   let overdueCount = 0;
   let nextDue: Date | null = null;
+  // Saldo a favor dele, de acertos pagos a mais.
+  const credit = round2(input.settlements.reduce((acc, s) => acc + settlementCredit(s), 0));
   for (const s of input.settlements) {
     const open = settlementOutstanding(s);
     if (open <= 0) continue;
@@ -52,12 +56,19 @@ export function computeFinancialPosition(input: {
   const consigned = round2(input.consigned);
   const openTransfer = round2(input.openTransfer);
   pendingSettlements = round2(pendingSettlements);
-  const exposure = round2(consigned + openTransfer + pendingSettlements);
+  const card = round2(input.card ?? 0);
+  // Mesma conta da ficha: o que ele deve não inclui o que já está com a loja.
+  const owed = round2(Math.max(0, openTransfer + pendingSettlements - card - credit));
+  const exposure = round2(consigned + owed);
   const creditLimit = input.creditLimit;
   return {
     consigned,
     openTransfer,
     pendingSettlements,
+    /** Já com a Eficaz BR: cartão das vendas sem acerto e saldo a favor dele. */
+    alreadyWithStore: round2(card + credit),
+    /** O que ele deve em dinheiro agora (nunca negativo). */
+    owed,
     overdueAmount: round2(overdueAmount),
     overdueCount,
     nextDue,
@@ -116,13 +127,14 @@ export function computeDisplayBalance(input: {
   });
   const card = round2(input.card);
   const credit = round2(input.settlements.reduce((acc, s) => acc + settlementCredit(s), 0));
+  const owedBeforeCredits = round2(position.openTransfer + position.pendingSettlements);
   return {
     openTransfer: position.openTransfer,
     pendingSettlements: position.pendingSettlements,
     overdueAmount: position.overdueAmount,
     card,
     credit,
-    balance: round2(position.exposure - card - credit),
+    balance: round2(owedBeforeCredits - card - credit),
   };
 }
 

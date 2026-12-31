@@ -116,13 +116,17 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
       <section aria-label="Resumo financeiro">
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           <StatTile label="Total com o revendedor" value={formatBRL(finance.exposure)} tone="green" icon={Wallet}>
-            <p className="mt-1 text-xs text-text-secondary">Soma dos outros três quadros</p>
+            <p className="mt-1 text-xs text-text-secondary">Mercadoria {formatBRL(finance.consigned)} + deve {formatBRL(finance.owed)}</p>
           </StatTile>
           <StatTile label="Mercadoria com ele (repasse)" value={formatBRL(finance.consigned)} tone="blue" icon={Package}>
             <p className="mt-1 text-xs text-text-secondary">Ainda não vendida</p>
           </StatTile>
           <StatTile label="Vendas sem acerto (repasse)" value={formatBRL(finance.openTransfer)} tone="violet" icon={Clock}>
-            <p className="mt-1 text-xs text-text-secondary">Vira acerto na próxima visita</p>
+            <p className="mt-1 text-xs text-text-secondary">
+              {finance.alreadyWithStore > 0
+                ? `Já com a Eficaz BR: ${formatBRL(finance.alreadyWithStore)}`
+                : "Vira acerto na próxima visita"}
+            </p>
           </StatTile>
           <StatTile label="Acertos a receber" value={formatBRL(finance.pendingSettlements)} tone="amber" icon={History}>
             <p className="mt-1 text-xs text-text-secondary">
@@ -136,7 +140,7 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
         </div>
         <p className="mt-2 text-xs text-text-secondary">
           Cada valor entra uma vez só: a venda sai da mercadoria na hora, e o repasse vira acerto quando a loja acerta.
-          Aqui o cartão que passou na máquina da Eficaz BR ainda não está descontado.
+          O cartão que passou na máquina da Eficaz BR já está descontado do que ele deve.
         </p>
       </section>
 

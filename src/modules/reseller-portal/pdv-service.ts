@@ -1,3 +1,4 @@
+import { longTransaction } from "@/lib/long-transaction";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma/client";
 import { resellerSaleSchema } from "@/lib/validations/display";
@@ -215,7 +216,7 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       return await run(() =>
-        prisma.$transaction(async (tx) => {
+        longTransaction(async (tx) => {
           const display = await tx.display.findFirst({
             where: { id: displayId, tenantId, resellerId, status: "INSTALLED" },
             select: { id: true, channel: true },
@@ -355,7 +356,7 @@ export async function createResellerSale(tenantId: string, resellerId: string, i
  */
 export async function cancelResellerSale(tenantId: string, resellerId: string, saleId: string, reason: string) {
   return run(() =>
-    prisma.$transaction(async (tx) => {
+    longTransaction(async (tx) => {
       const sale = await tx.resellerSale.findFirst({
         where: { id: saleId, tenantId, resellerId },
         include: { items: true },
@@ -461,7 +462,7 @@ function editResellerSaleTx(
   input: EditResellerSaleInput,
   pinOk: boolean
 ) {
-  return prisma.$transaction(async (tx) => {
+  return longTransaction(async (tx) => {
     const sale = await tx.resellerSale.findFirst({
       where: { id: saleId, tenantId, resellerId },
       include: { items: true },
@@ -795,7 +796,7 @@ export async function previewCashClosing(tenantId: string, resellerId: string) {
  */
 export async function createCashClosing(tenantId: string, resellerId: string) {
   return run(() =>
-    prisma.$transaction(async (tx) => {
+    longTransaction(async (tx) => {
       const sales = await tx.resellerSale.findMany({
         where: { tenantId, resellerId, status: "COMPLETED", closingId: null },
         select: { id: true, total: true, transferTotal: true, itemsCount: true, paymentMethod: true, createdAt: true },

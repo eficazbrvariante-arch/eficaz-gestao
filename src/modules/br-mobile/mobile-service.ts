@@ -1,3 +1,4 @@
+import { longTransaction } from "@/lib/long-transaction";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { mobileResellerSchema } from "@/lib/validations/br-mobile";
@@ -42,7 +43,7 @@ async function cpfOwner(tx: Tx, tenantId: string, document: string, exceptId?: s
 export async function createMobileReseller(tenantId: string, input: unknown): Promise<Result<{ id: string; code: string }>> {
   const parsed = mobileResellerSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
-  return prisma.$transaction(async (tx) => {
+  return longTransaction(async (tx) => {
     await lockTenant(tx, tenantId);
     const owner = await cpfOwner(tx, tenantId, parsed.data.document);
     if (owner) return { ok: false as const, error: `Este CPF já está no cadastro ${owner.mobileCode}.` };
@@ -68,7 +69,7 @@ export async function createMobileReseller(tenantId: string, input: unknown): Pr
 export async function updateMobileReseller(tenantId: string, id: string, input: unknown): Promise<Result<{ code: string }>> {
   const parsed = mobileResellerSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
-  return prisma.$transaction(async (tx) => {
+  return longTransaction(async (tx) => {
     await lockTenant(tx, tenantId);
     const current = await tx.reseller.findFirst({ where: { id, tenantId, channel: "MOBILE" }, select: { mobileCode: true } });
     if (!current) return { ok: false as const, error: "Motoboy não encontrado." };
@@ -89,7 +90,7 @@ export async function getMobileLimit(tenantId: string, resellerId: string, clien
   const inTransit = round2(transit.reduce((acc, i) => acc + i.quantity * Number(i.transferPrice), 0));
   // Pix e cartão já caíram na conta da loja: das vendas, só pesa o que ele tem a entregar.
   const { due } = await getOpenBalance(tenantId, resellerId, client);
-  const used = round2(position.exposure - position.openTransfer + Math.max(0, due) + inTransit);
+  const used = round2(position.consigned + Math.max(0, due) + inTransit);
   const limit = position.creditLimit ?? 0;
   return { limit, used, inTransit, backpack: position.consigned, available: round2(Math.max(0, limit - used)) };
 }

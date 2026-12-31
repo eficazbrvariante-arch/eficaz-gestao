@@ -1,3 +1,5 @@
+import { isHeldByPartner } from "@/modules/finance/partner-balance";
+import { longTransaction } from "@/lib/long-transaction";
 import { prisma } from "@/lib/prisma";
 import { currentMonthStartISO, formatBRL, monthRange, periodRange } from "@/lib/format";
 import type { PaymentMethod } from "@/generated/prisma/enums";
@@ -100,7 +102,7 @@ export async function loadDisplay(
     parsed.data;
 
   return run(() =>
-    prisma.$transaction(async (tx) => {
+    longTransaction(async (tx) => {
       const display = await findDisplay(tx, actor.tenantId, displayId);
       // Mochila só recebe por envio confirmado (ver `br-mobile/shipment-service.ts`).
       if (display.channel === "MOBILE") throw new DisplayError("Mochila recebe mercadoria pelo BR Mobile.");
@@ -245,7 +247,7 @@ export async function updateDisplayItemPrice(actor: Actor, displayId: string, in
   const { productId, unitPrice, transferPrice, saveAsResellerPrice } = parsed.data;
 
   return run(() =>
-    prisma.$transaction(async (tx) => {
+    longTransaction(async (tx) => {
       const display = await findDisplay(tx, actor.tenantId, displayId);
       if (saveAsResellerPrice && !display.reseller) {
         throw new DisplayError("Este expositor não está em nenhum revendedor para guardar o preço.");
@@ -287,7 +289,7 @@ export async function returnFromDisplay(actor: Actor, displayId: string, input: 
   const { productId, quantity } = parsed.data;
 
   return run(() =>
-    prisma.$transaction(async (tx) => {
+    longTransaction(async (tx) => {
       const display = await findDisplay(tx, actor.tenantId, displayId);
       const item = await tx.displayItem.findUnique({
         where: { displayId_productId: { displayId: display.id, productId } },
@@ -355,7 +357,7 @@ export async function settleDisplay(
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." } as const;
   }
 
-  return run(() => prisma.$transaction((tx) => settleInTx(tx, actor, displayId, parsed.data)));
+  return run(() => longTransaction((tx) => settleInTx(tx, actor, displayId, parsed.data)));
 }
 
 /** O acerto em si, para rodar também dentro do recebimento (`receiveFromDisplay`). */
@@ -783,7 +785,7 @@ async function getOpenSalesByDisplay(tenantId: string) {
   const open = new Map<string, { transfer: number; card: number; sales: number }>();
   for (const row of rows) {
     const current = open.get(row.displayId) ?? { transfer: 0, card: 0, sales: 0 };
-    const isCard = row.paymentMethod === "DEBIT" || row.paymentMethod === "CREDIT";
+    const isCard = !isHeldByPartner("DISPLAY", row.paymentMethod);
     open.set(row.displayId, {
       transfer: round2(current.transfer + Number(row._sum.transferTotal ?? 0)),
       card: round2(current.card + (isCard ? Number(row._sum.total ?? 0) : 0)),
@@ -791,6 +793,29 @@ async function getOpenSalesByDisplay(tenantId: string) {
     });
   }
   return open;
+}
+
+/**
+ * O que cada expositor deve agora, pela conta da ficha. Quem tem a receber da
+ * loja entra como zero: não abate a dívida dos outros.
+ */
+function owedByDisplay(
+  openSales: Awaited<ReturnType<typeof getOpenSalesByDisplay>>,
+  settlements: (Pick<DisplaySettlement, "displayId" | "netAmount" | "paidAmount" | "dueDate" | "paidAt">)[]
+) {
+  return [...new Set([...openSales.keys(), ...settlements.map((s) => s.displayId)])].map((displayId) => {
+    const open = openSales.get(displayId);
+    const { balance, pendingSettlements } = computeDisplayBalance({
+      openTransfer: open?.transfer ?? 0,
+      card: open?.card ?? 0,
+      settlements: settlements
+        .filter((s) => s.displayId === displayId)
+        .map((s) => ({ ...s, netAmount: Number(s.netAmount), paidAmount: Number(s.paidAmount) })),
+    });
+    const total = Math.max(0, balance);
+    const settled = Math.min(total, pendingSettlements);
+    return { displayId, total, settled, unsettled: round2(total - settled) };
+  });
 }
 
 /** Saldo do expositor com a Eficaz BR agora (ver `computeDisplayBalance`). */
@@ -1044,7 +1069,7 @@ export async function receiveSettlement(
   options: { amount?: number; notes?: string | null } = {}
 ) {
   return run(() =>
-    prisma.$transaction(async (tx) => {
+    longTransaction(async (tx) => {
       const settlement = await tx.displaySettlement.findFirst({
         where: { id: settlementId, tenantId: actor.tenantId },
         include: { display: { select: { code: true, channel: true } }, reseller: { select: { name: true } } },
@@ -1126,7 +1151,7 @@ export async function getDisplaysOverview(tenantId: string) {
   // Dia 1 do mês no fuso da loja — nunca no relógio do servidor (UTC na Vercel).
   const monthStart = monthRange(currentMonthStartISO()).start;
 
-  const [displays, pending, monthSales, resellerCounts, unsettledPdv, credits] = await Promise.all([
+  const [displays, monthSales, resellerCounts, unsettledPdv, openSettlements] = await Promise.all([
     prisma.display.findMany({
       where: { tenantId, channel: "DISPLAY" },
       include: {
@@ -1141,27 +1166,17 @@ export async function getDisplaysOverview(tenantId: string) {
       orderBy: { code: "asc" },
     }),
     prisma.displaySettlement.aggregate({
-      where: { tenantId, display: { channel: "DISPLAY" }, paidAt: null },
-      _sum: { netAmount: true, paidAmount: true },
-      _count: true,
-    }),
-    prisma.displaySettlement.aggregate({
       where: { tenantId, display: { channel: "DISPLAY" }, createdAt: { gte: monthStart } },
       _sum: { grossAmount: true, netAmount: true, itemsSold: true },
     }),
     prisma.reseller.groupBy({ by: ["status"], where: { tenantId, channel: "DISPLAY" }, _count: true }),
     getOpenSalesByDisplay(tenantId),
     prisma.displaySettlement.findMany({
-      where: { tenantId, display: { channel: "DISPLAY" }, paidAmount: { gt: prisma.displaySettlement.fields.netAmount } },
-      select: { displayId: true, netAmount: true, paidAmount: true },
+      where: { tenantId, display: { channel: "DISPLAY" }, ...countsInBalance() },
+      select: { displayId: true, netAmount: true, paidAmount: true, dueDate: true, paidAt: true },
     }),
   ]);
-  const unsettled = [...unsettledPdv].map(([displayId, open]) => ({
-    ...open,
-    credit: credits
-      .filter((s) => s.displayId === displayId)
-      .reduce((acc, s) => acc + Number(s.paidAmount) - Number(s.netAmount), 0),
-  }));
+  const owed = owedByDisplay(unsettledPdv, openSettlements);
 
   const now = Date.now();
   const rows = displays.map((d) => {
@@ -1196,12 +1211,12 @@ export async function getDisplaysOverview(tenantId: string) {
       retailValue: round2(rows.reduce((acc, r) => acc + r.retailValue, 0)),
       costValue: round2(rows.reduce((acc, r) => acc + r.costValue, 0)),
       units: rows.reduce((acc, r) => acc + r.units, 0),
-      // Pendente = valor dos acertos em aberto menos as parcelas já pagas.
-      pendingAmount: round2(Number(pending._sum.netAmount ?? 0) - Number(pending._sum.paidAmount ?? 0)),
-      pendingCount: pending._count,
+      // Os dois valores somados dão o total a receber, igual ao das fichas e dos indicadores.
+      pendingAmount: round2(owed.reduce((acc, o) => acc + o.settled, 0)),
+      pendingCount: openSettlements.filter((s) => !s.paidAt).length,
       /** O que falta receber das vendas do portal sem acerto, já sem o cartão que caiu na loja e o saldo a favor dele. */
-      unsettledPdvTransfer: round2(unsettled.reduce((acc, o) => acc + Math.max(0, o.transfer - o.card - o.credit), 0)),
-      unsettledPdvSales: unsettled.reduce((acc, o) => acc + o.sales, 0),
+      unsettledPdvTransfer: round2(owed.reduce((acc, o) => acc + o.unsettled, 0)),
+      unsettledPdvSales: [...unsettledPdv.values()].reduce((acc, o) => acc + o.sales, 0),
       monthGross: Number(monthSales._sum.grossAmount ?? 0),
       monthNet: Number(monthSales._sum.netAmount ?? 0),
       monthItems: monthSales._sum.itemsSold ?? 0,
@@ -1398,12 +1413,14 @@ export async function getResellerFinancialPosition(
       where: { tenantId, quantity: { gt: 0 }, display: { resellerId, status: { not: "RETIRED" } } },
       select: { productId: true, quantity: true, unitPrice: true, transferPrice: true },
     }),
-    client.resellerSale.aggregate({
+    client.resellerSale.groupBy({
+      by: ["paymentMethod"],
       where: { tenantId, resellerId, status: "COMPLETED", settlementId: null },
-      _sum: { transferTotal: true },
+      _sum: { transferTotal: true, total: true },
     }),
+    // Só expositor: o acerto do motoboy tem sinal e é tratado em `getOpenBalance`.
     client.displaySettlement.findMany({
-      where: { tenantId, resellerId, paidAt: null },
+      where: { tenantId, resellerId, display: { channel: "DISPLAY" }, ...countsInBalance() },
       select: { netAmount: true, paidAmount: true, dueDate: true, paidAt: true },
     }),
   ]);
@@ -1414,7 +1431,10 @@ export async function getResellerFinancialPosition(
   );
   const position = computeFinancialPosition({
     consigned,
-    openTransfer: Number(open._sum.transferTotal ?? 0),
+    openTransfer: open.reduce((acc, row) => acc + Number(row._sum.transferTotal ?? 0), 0),
+    card: open
+      .filter((row) => !isHeldByPartner("DISPLAY", row.paymentMethod))
+      .reduce((acc, row) => acc + Number(row._sum.total ?? 0), 0),
     settlements: settlements.map((s) => ({
       netAmount: Number(s.netAmount),
       paidAmount: Number(s.paidAmount),
@@ -1622,19 +1642,7 @@ export async function getDisplayIndicators(tenantId: string, start: Date, end: D
   ]);
 
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
-  // Mesma conta da ficha de cada expositor; quem tem a receber da loja não abate a dívida dos outros.
-  const owing = new Set([...openSales.keys(), ...pendingSettlements.map((s) => s.displayId)]);
-  const receivable = [...owing].reduce((acc, displayId) => {
-    const open = openSales.get(displayId);
-    const { balance } = computeDisplayBalance({
-      openTransfer: open?.transfer ?? 0,
-      card: open?.card ?? 0,
-      settlements: pendingSettlements
-        .filter((s) => s.displayId === displayId)
-        .map((s) => ({ ...s, netAmount: Number(s.netAmount), paidAmount: Number(s.paidAmount) })),
-    });
-    return acc + Math.max(0, balance);
-  }, 0);
+  const receivable = owedByDisplay(openSales, pendingSettlements).reduce((acc, o) => acc + o.total, 0);
   const periodDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)));
 
   return computeIndicators({
@@ -1781,7 +1789,7 @@ export async function getNetworkMapPoints(tenantId: string, now = new Date()) {
         salesCount30d: salesBy.get(r.id)?.count ?? 0,
         stockUnits,
         stockValue: round2(stockValue),
-        pendingTransfer: finance ? round2(finance.openTransfer + finance.pendingSettlements) : 0,
+        pendingTransfer: finance ? finance.owed : 0,
         suggestedUnits,
         lastVisit: lastVisit ? lastVisit.toISOString() : null,
         daysSinceVisit,

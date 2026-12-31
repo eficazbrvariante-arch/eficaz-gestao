@@ -126,7 +126,7 @@ export default async function ExpositoresPage() {
     {
       label: "A receber dos revendedores",
       value: formatBRL(totals.pendingAmount),
-      hint: plural(totals.pendingCount, "acerto pendente", "acertos pendentes"),
+      hint: plural(totals.pendingCount, "acerto em aberto", "acertos em aberto"),
       tone: "amber",
       icon: Wallet,
     },
