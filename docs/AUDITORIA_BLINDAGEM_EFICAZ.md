@@ -26,6 +26,7 @@ assunto e ficou fora dos commits desta missão.
 | E7 | O motoboy consegue cancelar uma venda de Pix ou cartão que a loja já conferiu | O dinheiro fica na loja sem a venda correspondente |
 | E8 | Carga, recolhimento, perda e lançamento de caixa não reconhecem envio repetido | Clique duplo ou internet ruim pode registrar duas vezes |
 | E9 | Venda, cancelamento, carga e acerto têm só 5 segundos para gravar | Com internet ou banco lento, dá erro na tela. Nada é perdido nem gravado pela metade |
+| E10 | O mesmo produto em dois expositores do mesmo representante, com repasse diferente, usava um valor só na conta do limite | O limite podia ficar maior ou menor que o certo |
 
 ### Riscos potenciais
 
@@ -39,6 +40,7 @@ assunto e ficou fora dos commits desta missão.
 | R6 | Auditoria sem valor anterior, valor novo e motivo em campos próprios |
 | R7 | Conferência da mochila com divergência em investigação |
 | R8 | Venda antiga sem custo gravado usa o custo de hoje, marcada como "estimado" |
+| R9 | O cartão que o representante do expositor registra abate a conta dele sem ninguém conferir na maquininha. **Depende de decisão do dono** |
 
 ### Melhorias recomendadas
 
@@ -59,3 +61,128 @@ assunto e ficou fora dos commits desta missão.
 - Portal reconhece a pessoa pela sessão, nunca pelo que o celular manda; motoboy não entra nas telas do expositor.
 - Custo não vai para o portal.
 - Foto de comprovante não confirma pagamento.
+
+# Relatório final (31/12/2026)
+
+## 1. Erros confirmados e corrigidos
+
+Os 10 erros (E1 a E10) foram corrigidos.
+
+| Nº | Como ficou |
+|---|---|
+| E1, E2 | Uma conta só (`partner-balance.ts`) para fichas, limites, portais e indicadores |
+| E3, E4 | Não dá para aposentar, trocar de representante ou encerrar com mercadoria ou dinheiro em aberto |
+| E5 | Quem está suspenso, em encerramento ou encerrado não recebe mercadoria |
+| E6 | A forma de pagamento original fica guardada. Se o Pix aparecer depois, dá para corrigir sem cobrar duas vezes |
+| E7 | Venda já conferida pela loja não pode ser cancelada pelo motoboy |
+| E8 | Clique repetido em carga, recolhimento, perda e caixa grava uma vez só |
+| E9 | Gravação com até 20 segundos, e até 10 segundos para começar |
+| E10 | O limite usa o repasse de cada expositor |
+
+## 2. Riscos
+
+| Nº | Situação |
+|---|---|
+| R1, R2 | Resolvidos. Acerto do motoboy pode ser desfeito com motivo; ao desfazer o do expositor, uma cópia fica na auditoria |
+| R3 | Resolvido. Número de referência do Pix ou cartão, sem repetir |
+| R4 | Registrado. Estorno e contestação ficam anotados. **Quem paga é decisão do dono** |
+| R5, R7 | Resolvidos. Falta no envio e conferência da mochila ficam rastreadas |
+| R6 | Resolvido. A auditoria guarda antes, depois e motivo |
+| R8 | Mantido. Custo antigo não foi preenchido, porque não há prova do valor da época |
+| R9 | **Aberto.** Depende do dono |
+
+## 3. Proteções acrescentadas
+
+- Situações "suspenso" e "em encerramento".
+- Patrimônio com cada pessoa, a preço de custo (só o administrador vê).
+- Taxas da maquininha cadastradas pelo administrador, só para estimar o resultado.
+- Portal com total vendido, ganho, o que já está com a loja, o que está com a pessoa e quanto repassar ou receber.
+- Painel dos motoboys com avisos, atalhos, financeiro, ranking e 7 dias de vendas.
+- Checagem de divergências antigas, que só lê: `scripts/divergencias-expositores.mts`.
+
+Todas as ações e rotas de expositores, motoboys e portal conferem a permissão no servidor.
+
+## 4. Contas usadas
+
+- **Saldo** = o que está com a pessoa − ganho dela + perdas cobradas − repasses feitos + comissões pagas + saldo anterior. Positivo: ela repassa. Negativo: a loja paga.
+- **Parte da Eficaz BR** = vendido − ganho de quem vendeu.
+- **Margem antes das taxas** = parte da Eficaz BR − custo.
+- **Resultado após custos conhecidos** = margem − taxa estimada da maquininha − perdas a custo + perdas cobradas. Nos expositores, sai também o custo dos móveis cadastrados no período.
+
+Exemplo da balança: venda R$ 45,00, ganho R$ 10,00, custo R$ 14,00. Margem de R$ 21,00. Com taxa de 3% (R$ 1,35), sobram R$ 19,65.
+Não é lucro líquido: aluguel, salários e impostos não entram.
+
+## 5. Mapa Visual
+
+A1 a A8 não mudaram. Os códigos novos não aparecem na tela.
+
+| Código | Expositores (R) | Motoboys (M) |
+|---|---|---|
+| 1 | Cabeçalho | Cabeçalho |
+| 2 | Indicadores | Indicadores |
+| 3 | Acessos rápidos | Acessos rápidos |
+| 4 | Quem mais vendeu | Quem mais vendeu |
+| 5 | Avisos e pendências | Avisos e pendências |
+| 6 | Situação dos expositores | Financeiro |
+| 7 | Todos os expositores | Motoboys e mochilas |
+| 8 | Revendedores | Vendas dos últimos 7 dias |
+| 9 | Ficha do representante | Ficha do motoboy |
+
+## 6. Testes
+
+| Verificação | Resultado |
+|---|---|
+| TypeScript | Sem erros |
+| Lint | 0 erros e 9 avisos, os mesmos de antes |
+| Build | Concluído |
+| Testes unitários | 420 de 420 |
+| Testes de integração do sistema inteiro (31 arquivos) | 305 de 305 |
+
+Na bateria final, 6 arquivos não passaram de primeira. Nenhum por erro nas contas:
+
+- 4 precisavam da loja de teste, que já tinha sido apagada. Ela foi recriada e passaram.
+- 1 esperou mais de 10 segundos pelo banco. O limite de preparo dos testes subiu para 30 segundos.
+- 1 estava desatualizado: não contava um campo criado pelas notificações no celular, que já estavam no ar.
+
+Os testes rodaram com a correção do crédito de loja na pasta. Ela continua fora dos commits.
+
+Conferido também no navegador, com loja de teste, no computador e no tamanho de celular: painel dos
+motoboys, resultados, patrimônio, indicadores, taxas, ficha, portal do expositor e fechamento do motoboy.
+
+## 7. Divergências antigas
+
+A checagem foi testada com erros colocados de propósito e encontrou os 9.
+**Ela ainda não rodou nos dados reais**: o banco de teste não tem os acertos da loja.
+Nada foi corrigido nem recalculado. Rodar em produção depende de autorização.
+
+## 8. Limitações
+
+- A taxa da maquininha é estimada. A taxa exata e a data em que o dinheiro cai dependem do extrato do banco.
+- Venda antiga sem custo gravado usa o custo de hoje e aparece como estimada.
+- Nenhum teste foi feito com motoboys de verdade.
+
+## 9. Decisões do dono
+
+1. Quem paga quando o cliente contesta uma compra no cartão.
+2. Se o cartão do expositor também precisa ser conferido na maquininha antes de abater a conta.
+3. Quais são as taxas de Pix, débito e crédito.
+
+## 10. Para publicar
+
+- Há 4 migrations que ainda não estão em produção, 3 dos motoboys e 1 da blindagem. A da blindagem só acrescenta tabelas e campos.
+- Fazer o teste real com 2 ou 3 motoboys logo depois.
+- Conferir antes os produtos em categoria trocada, porque o catálogo do motoboy usa as categorias.
+
+## 11. Commits
+
+| Etapa | Commit |
+|---|---|
+| Motoboys (etapas 1 a 3) | `7eb4fa3` |
+| 1. Auditoria | `30ba4a1` |
+| 2. Conta única e limite | `d8d0c65` |
+| 3. Desfazer e repetição | `0ce10b8` |
+| 4. Estoque, patrimônio e encerramento | `e8728e6` |
+| 5. Resultado, portal e auditoria | `7914b0f` |
+| 6. Mapa Visual | `47afbaa` |
+
+Arquivos alterados: `git diff --stat 2fbe2f4..HEAD`.

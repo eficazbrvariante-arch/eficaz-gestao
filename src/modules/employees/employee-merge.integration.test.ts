@@ -117,7 +117,8 @@ describe("mergeEmployees", () => {
     // como as movimentações de caixa (a unificação não apaga o cadastro).
     // 46 → 48 (Rede de Expositores v2): DisplayOccurrence.user e SettlementPayment.user
     // também só registram quem operou — mesma regra, ficam no cadastro antigo.
-    expect(relations).toHaveLength(48);
+    // 48 → 49 (notificações no celular): PushSubscription.user é o aparelho do login — fica no cadastro antigo.
+    expect(relations).toHaveLength(49);
   });
 
   it("copia ponto e lançamentos e deixa os dados dos cadastros antigos iguais", async () => {

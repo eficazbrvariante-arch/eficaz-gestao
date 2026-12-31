@@ -39,5 +39,6 @@ export default defineConfig({
     fileParallelism: false,
     isolate: false,
     testTimeout: 30000,
+    hookTimeout: 30000,
   },
 });
