@@ -29,7 +29,11 @@ export const IN_TRANSIT = ["PENDING", "PROBLEM"] as const;
 export const missingUnits = (item: { quantity: number; receivedQuantity: number | null }) => item.quantity - (item.receivedQuantity ?? 0);
 
 function toRow(data: ReturnType<typeof mobileResellerSchema.parse>) {
-  return { ...data, photoUrl: data.photoUrl || null, pixKey: data.pixKey || null, notes: data.notes || null };
+  return {
+    ...data,
+    photoUrl: data.photoUrl || null, pixKey: data.pixKey || null, notes: data.notes || null,
+    motoModel: data.motoModel || null, motoColor: data.motoColor || null, motoPlate: data.motoPlate || null,
+  };
 }
 
 async function lockTenant(tx: Tx, tenantId: string) {

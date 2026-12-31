@@ -2940,6 +2940,10 @@ model Reseller {
   photoUrl                  String?
   /// Para a loja pagar o ganho dele. Só o Admin vê inteira.
   pixKey                    String?
+  /// Moto do motoboy, para identificação.
+  motoModel                 String?
+  motoColor                 String?
+  motoPlate                 String?
   /// Formas de pagamento liberadas para o representante móvel.
   mobilePayments            PaymentMethod[] @default([PIX, CASH, DEBIT, CREDIT])
   notes                     String?

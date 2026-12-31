@@ -72,6 +72,14 @@ afterAll(async () => {
 });
 
 describe("cadastro e catálogo", () => {
+  it("guarda a moto, e apagar os campos limpa o cadastro", async () => {
+    const moto = () => prisma.reseller.findUniqueOrThrow({ where: { id: a }, select: { motoModel: true, motoColor: true, motoPlate: true } });
+    const save = (over: object) => updateMobileReseller(tenantId, a, { ...person("52998224725"), ...over });
+    expect((await save({ motoModel: "Honda CG 160", motoColor: "Preta", motoPlate: "abc-1d23" })).ok).toBe(true);
+    expect(await moto()).toEqual({ motoModel: "Honda CG 160", motoColor: "Preta", motoPlate: "ABC1D23" });
+    expect((await save({ motoModel: "", motoColor: "", motoPlate: "" })).ok).toBe(true);
+    expect(await moto()).toEqual({ motoModel: null, motoColor: null, motoPlate: null });
+  });
   it("recusa CPF repetido, na criação e na edição", async () => {
     expect(await createMobileReseller(tenantId, person("52998224725"))).toMatchObject({ ok: false });
     expect(await updateMobileReseller(tenantId, b, person("52998224725"))).toMatchObject({ ok: false });

@@ -81,7 +81,7 @@ export default async function BrMobilePage() {
     <div className="space-y-4">
       <div data-mve="M1">
         <PageHeader
-          title="BR Mobile — Motoboys"
+          title="Motoboys"
           description="A loja que vai até você."
           actions={
             canEdit && (

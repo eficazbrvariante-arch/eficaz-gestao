@@ -18,6 +18,15 @@ export const mobileResellerSchema = z.object({
   addressCity: z.string().trim().min(2, "Informe a cidade onde ele roda").max(80),
   photoUrl: z.union([blobPhotoSchema, z.literal("")]).optional(),
   pixKey: z.string().trim().max(120, "Chave Pix muito longa").optional(),
+  motoModel: z.string().trim().max(60, "Modelo muito longo").optional(),
+  motoColor: z.string().trim().max(30, "Cor muito longa").optional(),
+  /** Placa antiga (ABC1234) ou Mercosul (ABC1D23), gravada sem traço. */
+  motoPlate: z
+    .string()
+    .trim()
+    .transform((value) => value.toUpperCase().replace(/[\s-]/g, ""))
+    .refine((value) => value === "" || /^[A-Z]{3}\d[A-Z\d]\d{2}$/.test(value), "Placa inválida, ex.: ABC1D23 ou ABC-1234")
+    .optional(),
   mobileCategory: z.enum(MOBILE_CATEGORIES),
   mobilePayments: z.array(z.enum(PDV_PAYMENT_METHODS)).min(1, "Marque pelo menos uma forma de pagamento"),
   status: z.enum(["ACTIVE", "SUSPENDED", "CLOSING", "INACTIVE"]),

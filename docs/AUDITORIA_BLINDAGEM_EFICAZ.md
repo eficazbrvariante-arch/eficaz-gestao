@@ -152,8 +152,20 @@ motoboys, resultados, patrimônio, indicadores, taxas, ficha, portal do exposito
 ## 7. Divergências antigas
 
 A checagem foi testada com erros colocados de propósito e encontrou os 9.
-**Ela ainda não rodou nos dados reais**: o banco de teste não tem os acertos da loja.
-Nada foi corrigido nem recalculado. Rodar em produção depende de autorização.
+O script não rodou em produção. Em 31/12/2026, depois da publicação, os dados reais foram conferidos à mão,
+pelas telas do sistema e só para leitura. São 2 expositores com movimento, 6 vendas válidas, 2 canceladas e 1 acerto de R$ 0,00.
+
+| Expositor | Vendido | Parte da Eficaz BR | Já no cartão | A receber | Diferença |
+|---|---|---|---|---|---|
+| EXP-002 | R$ 235,00 | R$ 188,00 | R$ 145,00 | R$ 43,00 | Nenhuma |
+| EXP-001 (teste) | R$ 80,00 | R$ 44,80 | R$ 0,00 | R$ 44,80 | Nenhuma |
+
+- Estoque: 98 unidades no EXP-002 e 33 no EXP-001. Carga menos vendas e recolhimentos bate em todos os produtos.
+- Vendas canceladas voltaram ao estoque e não entram na conta.
+- Informativo: 3 unidades foram vendidas antes de o custo ser preenchido. O resultado usa o custo de hoje.
+- A conferência não vê o dinheiro que está na mão da pessoa nem a contagem física.
+
+Nada foi corrigido nem recalculado.
 
 ## 8. Limitações
 

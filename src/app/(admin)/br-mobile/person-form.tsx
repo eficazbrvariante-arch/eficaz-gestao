@@ -108,6 +108,24 @@ export function PersonForm({ id, defaultValues }: { id?: string; defaultValues?:
             ))}
           </Select>
         </div>
+        <fieldset className="grid grid-cols-1 gap-4 sm:col-span-2 sm:grid-cols-3">
+          <legend className="mb-1 text-sm font-medium text-text-secondary">Moto</legend>
+          <div>
+            <Label htmlFor="mb-moto-model">Modelo da moto</Label>
+            <Input id="mb-moto-model" autoComplete="off" placeholder="Ex.: Honda CG 160" {...register("motoModel")} />
+            <FieldError message={errors.motoModel?.message} />
+          </div>
+          <div>
+            <Label htmlFor="mb-moto-color">Cor da moto</Label>
+            <Input id="mb-moto-color" autoComplete="off" placeholder="Ex.: Preta" {...register("motoColor")} />
+            <FieldError message={errors.motoColor?.message} />
+          </div>
+          <div>
+            <Label htmlFor="mb-moto-plate">Placa da moto</Label>
+            <Input id="mb-moto-plate" autoComplete="off" autoCapitalize="characters" maxLength={8} placeholder="Ex.: ABC1D23" className="uppercase placeholder:normal-case" {...register("motoPlate")} />
+            <FieldError message={errors.motoPlate?.message} />
+          </div>
+        </fieldset>
         <div>
           <Label htmlFor="mb-status">Situação</Label>
           <Select id="mb-status" {...register("status")}>

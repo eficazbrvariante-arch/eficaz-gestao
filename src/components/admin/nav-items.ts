@@ -1,6 +1,5 @@
 import {
   ArrowLeftRight,
-  Backpack,
   Bell,
   Bike,
   BookOpen,
@@ -37,6 +36,7 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
+import { MotoboyIcon } from "@/components/icons/motoboy-icon";
 import type { UserRole } from "@/generated/prisma/enums";
 import {
   canManageConvenios,
@@ -111,9 +111,9 @@ export const NAV_ITEMS: NavItem[] = [
     tone: "yellow",
   },
   {
-    label: "BR Mobile — Motoboys",
+    label: "Motoboys",
     href: "/br-mobile",
-    available: true, group: "principal", icon: Backpack,
+    available: true, group: "principal", icon: MotoboyIcon,
     visibleTo: canManageBrMobile,
   },
   {

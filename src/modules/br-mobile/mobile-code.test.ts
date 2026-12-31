@@ -21,7 +21,11 @@ describe("BR Mobile: validações", () => {
   it("guarda CPF e telefone só com números", () => {
     expect(mobileResellerSchema.parse(person)).toMatchObject({ document: "52998224725", phone: "11987654321" });
   });
-  it.each([{ document: "111.111.111-11" }, { phone: "123" }, { creditLimit: 0 }, { photoUrl: "https://outro.site/a.jpg" }])(
+  it("placa antiga e Mercosul, com ou sem traço; vazia também passa", () => {
+    const plate = (motoPlate: string) => mobileResellerSchema.parse({ ...person, motoPlate }).motoPlate;
+    expect(["abc-1234", "ABC 1d23", ""].map(plate)).toEqual(["ABC1234", "ABC1D23", ""]);
+  });
+  it.each([{ document: "111.111.111-11" }, { phone: "123" }, { creditLimit: 0 }, { photoUrl: "https://outro.site/a.jpg" }, { motoPlate: "AB1234" }, { motoPlate: "ABC12345" }])(
     "recusa %o",
     (wrong) => expect(mobileResellerSchema.safeParse({ ...person, ...wrong }).success).toBe(false)
   );

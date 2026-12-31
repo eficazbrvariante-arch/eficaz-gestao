@@ -296,6 +296,9 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
                       addressCity: person.addressCity ?? "",
                       photoUrl: person.photoUrl ?? "",
                       pixKey: person.pixKey ?? "",
+                      motoModel: person.motoModel ?? "",
+                      motoColor: person.motoColor ?? "",
+                      motoPlate: person.motoPlate ?? "",
                       mobileCategory: person.mobileCategory ?? "MOTOBOY",
                       mobilePayments: PDV_PAYMENT_METHODS.filter((m) => person.mobilePayments.includes(m)),
                       status,
@@ -314,6 +317,8 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
               { label: "CPF", value: canEdit ? formatCpf(cpf) : maskCpf(cpf) },
               { label: "Chave Pix", value: canEdit ? person.pixKey : person.pixKey ? "Só o Administrador vê" : null },
               { label: "Tipo", value: CATEGORY_LABELS[person.mobileCategory ?? "MOTOBOY"] },
+              { label: "Moto", value: [person.motoModel, person.motoColor].filter(Boolean).join(" · ") },
+              { label: "Placa da moto", value: person.motoPlate },
               { label: "Pode receber em", value: person.mobilePayments.map((m) => PAYMENT_LABELS[m] ?? m).join(", ") },
               { label: "Observações", value: person.notes, full: true },
             ]}
