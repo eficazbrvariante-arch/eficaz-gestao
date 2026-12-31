@@ -15,6 +15,8 @@ import { BackLink } from "../../../expositores/section-ui";
 import { PAYMENT_LABELS } from "../../labels";
 import { NoBrMobilePermission } from "../../ui";
 import { MachineCheck } from "./machine-check";
+import { listDisputes } from "@/modules/finance/sale-dispute";
+import { DisputePanel } from "../../../expositores/dispute-panel";
 import { PaymentFound, UndoSettlement } from "./reason-panel";
 import { SettleForm } from "./settle-form";
 
@@ -27,7 +29,8 @@ export default async function MobileSettlementPage({ params }: { params: Promise
     select: { name: true, mobileCode: true, pixKey: true },
   });
   if (!person) notFound();
-  const [missing, balance, unchecked, settlements, losses, openSales] = await Promise.all([
+  const [disputes, missing, balance, unchecked, settlements, losses, openSales] = await Promise.all([
+    listDisputes(user.tenantId, id),
     listMissingSales(user.tenantId, id),
     getOpenBalance(user.tenantId, id),
     listUncheckedSales(user.tenantId, id),
@@ -191,6 +194,13 @@ export default async function MobileSettlementPage({ params }: { params: Promise
           )}
         </Card>
       </div>
+      <DisputePanel
+        resellerId={id}
+        rows={disputes.map((d) => ({
+            id: d.id, number: d.number, type: d.type, amount: d.amount, reason: d.reason, when: formatDateTime(d.createdAt),
+            by: d.createdByName, resolution: d.resolution, resolvedBy: d.resolvedByName,
+          }))}
+      />
     </div>
   );
 }

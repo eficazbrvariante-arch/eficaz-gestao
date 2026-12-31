@@ -10,3 +10,12 @@ export const SHIPMENT_STATUS: Record<"PENDING" | "RECEIVED" | "PROBLEM" | "CANCE
 };
 
 export const PAYMENT_LABELS: Record<string, string> = { PIX: "Pix", CASH: "Dinheiro", DEBIT: "Débito", CREDIT: "Crédito" };
+
+export const CHECK_REASONS: Record<string, string> = {
+  INVESTIGATING: "Em investigação",
+  UNREGISTERED_SALE: "Venda não registrada",
+  LOST: "Perdido",
+  THEFT: "Furto ou roubo",
+  DAMAGED: "Danificado",
+  SURPLUS: "Sobrou",
+};

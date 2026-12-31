@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Backpack, ChartColumn, ChevronRight, HandCoins, PackagePlus, Plus, Receipt, Tag, TriangleAlert, Truck, UserCheck, Users, Wallet } from "lucide-react";
+import { Backpack, ChartColumn, ChevronRight, HandCoins, PackagePlus, Plus, Receipt, ShieldCheck, Tag, TriangleAlert, Truck, UserCheck, Users, Wallet } from "lucide-react";
 import { requireUser } from "@/lib/session";
 import { canEditBrMobile, canManageBrMobile, canManageBrMobileMoney } from "@/lib/permissions";
 import { formatBRL } from "@/lib/format";
@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { getMobileActivity, getOpenBalances } from "@/modules/br-mobile/mobile-sales-service";
 import { listCatalogCategories, listMobileResellers } from "@/modules/br-mobile/mobile-service";
 import { SectionTitle, StatTile } from "../dashboard/dashboard-ui";
+import { RESELLER_STATUS_BADGE, RESELLER_STATUS_LABELS } from "../expositores/labels";
 import { NoBrMobilePermission, PersonPhoto } from "./ui";
 
 type Row = Awaited<ReturnType<typeof listMobileResellers>>[number];
@@ -47,6 +48,10 @@ export default async function BrMobilePage() {
                   <Link href="/br-mobile/resultados" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-surface-elevated px-4 text-sm font-semibold text-foreground hover:bg-surface-hover">
                     <ChartColumn aria-hidden="true" className="h-4 w-4" />
                     Resultados
+                  </Link>
+                  <Link href="/br-mobile/patrimonio" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-surface-elevated px-4 text-sm font-semibold text-foreground hover:bg-surface-hover">
+                    <ShieldCheck aria-hidden="true" className="h-4 w-4" />
+                    Patrimônio
                   </Link>
                   <Link href="/br-mobile/caixa" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-surface-elevated px-4 text-sm font-semibold text-foreground hover:bg-surface-hover">
                     <Wallet aria-hidden="true" className="h-4 w-4" />
@@ -105,7 +110,7 @@ export default async function BrMobilePage() {
         </StatTile>
         <StatTile label="Motoboys ativos" value={active} tone="green" icon={UserCheck}>
           <p className="mt-1 text-xs text-text-secondary">
-            {rows.length} no total · {rows.length - active} inativos
+            {rows.length} no total · {rows.length - active} fora de atividade
           </p>
         </StatTile>
         <StatTile label="Nas mochilas" value={formatBRL(sum(rows, "backpack", "value"))} tone="blue" icon={Backpack}>
@@ -145,7 +150,7 @@ export default async function BrMobilePage() {
                     </span>
                     <DueText due={balances?.get(r.id)?.due ?? 0} />
                     <span className="mt-1 flex flex-wrap gap-1">
-                      {r.status !== "ACTIVE" && <Badge variant="neutral">Inativo</Badge>}
+                      {r.status !== "ACTIVE" && <Badge variant={RESELLER_STATUS_BADGE[r.status]}>{RESELLER_STATUS_LABELS[r.status]}</Badge>}
                       {!r.portalEnabled && <Badge variant="warning">Sem acesso liberado</Badge>}
                       {activity.requestsFrom.includes(r.id) && <Badge variant="warning">Pediu reposição</Badge>}
                       {r.waiting > 0 && <Badge variant="warning">{r.waiting} a confirmar</Badge>}

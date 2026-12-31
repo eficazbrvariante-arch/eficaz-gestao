@@ -16,6 +16,7 @@ import {
   PiggyBank,
   Plus,
   RefreshCw,
+  ShieldCheck,
   ShoppingCart,
   Store,
   Tag,
@@ -221,6 +222,7 @@ export default async function ExpositoresPage() {
   const shortcuts: { label: string; hint: string; href: string; icon: LucideIcon; primary?: boolean }[] = [
     { label: "Novo expositor", hint: "Cadastrar", href: "/expositores/novo", icon: Plus, primary: true },
     ...(hasCash ? [{ label: "Caixa", hint: "Dos expositores", href: "/expositores/caixa", icon: Wallet }] : []),
+    ...(user.role === "ADMIN" ? [{ label: "Patrimônio", hint: "Com cada um", href: "/expositores/patrimonio", icon: ShieldCheck }] : []),
     { label: "Mapa", hint: "Ver os pontos", href: "/expositores/mapa", icon: MapIcon },
     ...(isAdmin
       ? [{ label: "Indicadores", hint: "Lucro e retorno", href: "/expositores/indicadores", icon: ChartColumn }]

@@ -31,7 +31,7 @@ async function locked<T>(tenantId: string, resellerId: string, fn: (tx: Tx) => P
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`br-mobile-settle:${tenantId}:${resellerId}`}))`;
         return fn(tx);
       },
-      { timeout: 20_000 }
+      { timeout: 20_000, maxWait: 10_000 }
     );
     return { ok: true, data };
   } catch (error) {

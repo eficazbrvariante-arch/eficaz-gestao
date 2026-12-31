@@ -24,12 +24,15 @@ import {
   type PortalAccessInput,
   type ResellerInput,
 } from "@/lib/validations/display";
+import { RESELLER_STATUS_LABELS } from "./labels";
+import { displayAccountError, statusChangeError } from "@/modules/finance/partner-exit";
 import { recordAudit } from "@/modules/audit/audit-service";
 import { hasDisplayCashAccess } from "@/modules/displays/display-cash-service";
 import { undoDisplayActivity, type UndoTarget } from "@/modules/displays/display-undo";
 import { setCashClosingReviewed } from "@/modules/reseller-portal/closing-review";
 import { formatBRL } from "@/lib/format";
 import {
+  NO_NEW_GOODS,
   loadDisplay,
   payDisplayCommission,
   receiveFromDisplay,
@@ -56,6 +59,8 @@ async function requireDisplayManager() {
 }
 
 const NO_PERMISSION = { error: "Seu perfil não tem permissão para gerenciar expositores." };
+
+const CLOSED_RESELLER = "Este representante está suspenso, em encerramento ou encerrado. Mude a situação dele antes.";
 
 function revalidateDisplays(displayId?: string) {
   revalidatePath("/expositores");
@@ -111,9 +116,11 @@ export async function updateResellerAction(id: string, input: ResellerInput): Pr
 
   const current = await prisma.reseller.findFirst({
     where: { id, tenantId: user.tenantId, channel: "DISPLAY" },
-    select: { addressStreet: true, addressNumber: true, addressCity: true, addressState: true, latitude: true },
+    select: { status: true, addressStreet: true, addressNumber: true, addressCity: true, addressState: true, latitude: true },
   });
   if (!current) return { error: "Revendedor não encontrado." };
+  const blocked = await statusChangeError(user.tenantId, id, current.status, parsed.data.status);
+  if (blocked) return { error: blocked };
   const data = normalizeReseller(parsed.data);
   // Endereço mudou (ou ainda sem ponto): busca de novo — o pino manual é substituído.
   const addressChanged =
@@ -135,6 +142,13 @@ export async function updateResellerAction(id: string, input: ResellerInput): Pr
     else if (addressChanged) location = { latitude: null, longitude: null, geocodedAt: null };
   }
   await prisma.reseller.update({ where: { id }, data: { ...data, ...location } });
+  if (data.status !== current.status) {
+    await recordAudit({
+      tenantId: user.tenantId, userId: user.id, userName: user.name, action: "reseller.status", entity: "reseller", entityId: id,
+      description: `${data.name}: ${RESELLER_STATUS_LABELS[current.status]} → ${RESELLER_STATUS_LABELS[data.status]}`,
+      before: { status: current.status }, after: { status: data.status },
+    });
+  }
   revalidateDisplays();
   revalidatePath(`/expositores/revendedores/${id}`);
   revalidatePath("/expositores/mapa");
@@ -216,9 +230,10 @@ export async function createDisplayAction(input: DisplayInput): Promise<ActionRe
   if (resellerId) {
     const reseller = await prisma.reseller.findFirst({
       where: { id: resellerId, tenantId: user.tenantId, channel: "DISPLAY" },
-      select: { id: true },
+      select: { status: true },
     });
     if (!reseller) return { error: "Revendedor não encontrado." };
+    if (NO_NEW_GOODS.includes(reseller.status)) return { error: CLOSED_RESELLER };
   }
 
   const cost = acquisitionCostFrom(user.role, parsed.data.acquisitionCost);
@@ -238,7 +253,7 @@ export async function createDisplayAction(input: DisplayInput): Promise<ActionRe
   });
   if (resellerId) {
     await prisma.reseller.updateMany({
-      where: { id: resellerId, tenantId: user.tenantId, status: { not: "ACTIVE" } },
+      where: { id: resellerId, tenantId: user.tenantId, status: { in: ["PROSPECT", "NEGOTIATING"] } },
       data: { status: "ACTIVE" },
     });
   }
@@ -268,11 +283,16 @@ export async function updateDisplayAction(id: string, input: DisplayInput): Prom
   if (resellerId) {
     const reseller = await prisma.reseller.findFirst({
       where: { id: resellerId, tenantId: user.tenantId, channel: "DISPLAY" },
-      select: { id: true },
+      select: { status: true },
     });
     if (!reseller) return { error: "Revendedor não encontrado." };
+    if (resellerId !== display.resellerId && NO_NEW_GOODS.includes(reseller.status)) return { error: CLOSED_RESELLER };
   }
   const movedToReseller = resellerId && resellerId !== display.resellerId;
+  if (display.resellerId && resellerId !== display.resellerId) {
+    const problem = await displayAccountError(user.tenantId, display.id);
+    if (problem) return { error: problem };
+  }
   const cost = acquisitionCostFrom(user.role, parsed.data.acquisitionCost);
   if ("error" in cost) return { error: cost.error };
 
@@ -294,7 +314,7 @@ export async function updateDisplayAction(id: string, input: DisplayInput): Prom
   });
   if (movedToReseller) {
     await prisma.reseller.updateMany({
-      where: { id: resellerId, tenantId: user.tenantId, status: { not: "ACTIVE" } },
+      where: { id: resellerId, tenantId: user.tenantId, status: { in: ["PROSPECT", "NEGOTIATING"] } },
       data: { status: "ACTIVE" },
     });
   }
@@ -313,6 +333,8 @@ export async function setDisplayRetiredAction(id: string, retired: boolean): Pro
   if (retired && display.items.length > 0) {
     return { error: "Recolha ou acerte toda a mercadoria antes de aposentar o expositor." };
   }
+  const problem = retired ? await displayAccountError(user.tenantId, id) : null;
+  if (problem) return { error: problem };
   await prisma.display.update({
     where: { id },
     data: retired

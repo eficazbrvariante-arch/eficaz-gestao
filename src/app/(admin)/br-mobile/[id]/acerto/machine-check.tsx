@@ -7,7 +7,7 @@ import { FormBanner } from "@/components/ui/form-banner";
 import { useToast } from "@/components/ui/toast";
 import { Input } from "@/components/ui/input";
 import { confirmMachineSalesAction, markMachineMissingAction } from "../../actions";
-import { ReasonPanel } from "./reason-panel";
+import { ReasonPanel } from "@/components/admin/reason-panel";
 
 type Sale = { id: string; number: number; when: string; method: string; total: number; items: string };
 

@@ -1,6 +1,8 @@
 import { longTransaction } from "@/lib/long-transaction";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
+import type { ResellerStatus } from "@/generated/prisma/enums";
+import { statusChangeError } from "@/modules/finance/partner-exit";
 import { mobileResellerSchema } from "@/lib/validations/br-mobile";
 import { getResellerFinancialPosition, resolveItemTransfers } from "@/modules/displays/display-service";
 import { round2 } from "@/modules/displays/transfer";
@@ -22,6 +24,9 @@ type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
 /** Mercadoria que saiu da loja e ainda não entrou na mochila. */
 export const IN_TRANSIT = ["PENDING", "PROBLEM"] as const;
+
+/** Do envio, o que ainda não entrou na mochila: o que ele já contou não está mais a caminho. */
+export const missingUnits = (item: { quantity: number; receivedQuantity: number | null }) => item.quantity - (item.receivedQuantity ?? 0);
 
 function toRow(data: ReturnType<typeof mobileResellerSchema.parse>) {
   return { ...data, photoUrl: data.photoUrl || null, pixKey: data.pixKey || null, notes: data.notes || null };
@@ -66,17 +71,26 @@ export async function createMobileReseller(tenantId: string, input: unknown): Pr
   });
 }
 
-export async function updateMobileReseller(tenantId: string, id: string, input: unknown): Promise<Result<{ code: string }>> {
+export async function updateMobileReseller(
+  tenantId: string,
+  id: string,
+  input: unknown
+): Promise<Result<{ code: string; statusBefore: ResellerStatus; limitBefore: number }>> {
   const parsed = mobileResellerSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
   return longTransaction(async (tx) => {
     await lockTenant(tx, tenantId);
-    const current = await tx.reseller.findFirst({ where: { id, tenantId, channel: "MOBILE" }, select: { mobileCode: true } });
+    const current = await tx.reseller.findFirst({ where: { id, tenantId, channel: "MOBILE" }, select: { mobileCode: true, status: true, creditLimit: true } });
     if (!current) return { ok: false as const, error: "Motoboy não encontrado." };
     const owner = await cpfOwner(tx, tenantId, parsed.data.document, id);
     if (owner) return { ok: false as const, error: `Este CPF já está no cadastro ${owner.mobileCode}.` };
+    const blocked = await statusChangeError(tenantId, id, current.status, parsed.data.status, tx);
+    if (blocked) return { ok: false as const, error: blocked };
     await tx.reseller.update({ where: { id }, data: toRow(parsed.data) });
-    return { ok: true as const, data: { code: current.mobileCode ?? "" } };
+    return {
+      ok: true as const,
+      data: { code: current.mobileCode ?? "", statusBefore: current.status, limitBefore: Number(current.creditLimit ?? 0) },
+    };
   });
 }
 
@@ -85,9 +99,9 @@ export async function getMobileLimit(tenantId: string, resellerId: string, clien
   const position = await getResellerFinancialPosition(tenantId, resellerId, client);
   const transit = await client.mobileShipmentItem.findMany({
     where: { shipment: { tenantId, resellerId, status: { in: [...IN_TRANSIT] } } },
-    select: { quantity: true, transferPrice: true },
+    select: { quantity: true, receivedQuantity: true, transferPrice: true },
   });
-  const inTransit = round2(transit.reduce((acc, i) => acc + i.quantity * Number(i.transferPrice), 0));
+  const inTransit = round2(transit.reduce((acc, i) => acc + missingUnits(i) * Number(i.transferPrice), 0));
   // Pix e cartão já caíram na conta da loja: das vendas, só pesa o que ele tem a entregar.
   const { due } = await getOpenBalance(tenantId, resellerId, client);
   const used = round2(position.consigned + Math.max(0, due) + inTransit);
@@ -111,7 +125,7 @@ export async function listMobileResellers(tenantId: string) {
     }),
     prisma.mobileShipment.findMany({
       where: { tenantId, status: { in: [...IN_TRANSIT] } },
-      select: { resellerId: true, status: true, items: { select: { quantity: true, unitPrice: true } } },
+      select: { resellerId: true, status: true, items: { select: { quantity: true, receivedQuantity: true, unitPrice: true } } },
     }),
   ]);
   const totalOf = (items: { quantity: number; unitPrice: unknown }[]) => ({
@@ -123,7 +137,7 @@ export async function listMobileResellers(tenantId: string) {
     return {
       ...row,
       backpack: totalOf(displays.flatMap((d) => d.items)),
-      transit: totalOf(mine.flatMap((s) => s.items)),
+      transit: totalOf(mine.flatMap((s) => s.items.map((i) => ({ ...i, quantity: missingUnits(i) })))),
       waiting: mine.filter((s) => s.status === "PENDING").length,
       problems: mine.filter((s) => s.status === "PROBLEM").length,
     };

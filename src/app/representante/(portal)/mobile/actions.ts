@@ -26,10 +26,10 @@ export async function confirmShipmentAction(shipmentId: string): Promise<Result>
   return result.ok ? {} : { error: result.error };
 }
 
-export async function reportShipmentProblemAction(shipmentId: string, note: string): Promise<Result> {
+export async function reportShipmentProblemAction(shipmentId: string, note: string, received: Record<string, number>): Promise<Result> {
   const session = await mobileSession();
   if (!session) return EXPIRED;
-  const result = await reportShipmentProblem(session.tenantId, session.resellerId, String(shipmentId), note);
+  const result = await reportShipmentProblem(session.tenantId, session.resellerId, String(shipmentId), note, received);
   revalidatePath("/representante");
   return result.ok ? {} : { error: result.error };
 }

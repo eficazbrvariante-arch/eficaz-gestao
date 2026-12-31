@@ -20,7 +20,7 @@ export const mobileResellerSchema = z.object({
   pixKey: z.string().trim().max(120, "Chave Pix muito longa").optional(),
   mobileCategory: z.enum(MOBILE_CATEGORIES),
   mobilePayments: z.array(z.enum(PDV_PAYMENT_METHODS)).min(1, "Marque pelo menos uma forma de pagamento"),
-  status: z.enum(["ACTIVE", "INACTIVE"]),
+  status: z.enum(["ACTIVE", "SUSPENDED", "CLOSING", "INACTIVE"]),
   /** Quanto ele pode ter em mercadoria e valores a repassar, pelo repasse. Obrigatório. */
   creditLimit: z.coerce.number("Informe o limite").positive("Informe o limite de mercadoria").max(1_000_000, "Limite muito alto"),
   notes: z.string().trim().max(1000).optional(),
@@ -105,3 +105,29 @@ export const paymentReferenceSchema = z
   .trim()
   .transform((value) => value.replace(/\s+/g, "").toUpperCase())
   .pipe(z.string().min(4, "Número muito curto.").max(64, "Número muito longo.").regex(/^[A-Z0-9.-]+$/, "Use só letras e números."));
+
+/** Quanto chegou de cada produto (id do produto → quantidade). */
+export const receivedCountSchema = z.record(z.string().min(1), z.number().int().min(0).max(999));
+
+export const missingResolutionSchema = z.object({
+  resolution: z.enum(["STOCK", "LOSS"], { message: "Escolha o que aconteceu com a mercadoria." }),
+  note: reasonSchema,
+});
+export type MissingResolutionInput = z.input<typeof missingResolutionSchema>;
+
+export const SHORTAGE_REASONS = ["INVESTIGATING", "UNREGISTERED_SALE", "LOST", "THEFT", "DAMAGED"] as const;
+
+export const stockCheckSchema = z.object({
+  notes: z.string().trim().max(500).optional(),
+  items: z
+    .array(
+      z.object({
+        productId: z.string().min(1),
+        found: z.number("Conte todos os produtos.").int("Use quantidade inteira.").min(0).max(9999),
+        reason: z.enum(SHORTAGE_REASONS).optional(),
+      })
+    )
+    .min(1, "A mochila está vazia.")
+    .refine((items) => new Set(items.map((i) => i.productId)).size === items.length, "Produto repetido na contagem."),
+});
+export type StockCheckInput = z.input<typeof stockCheckSchema>;

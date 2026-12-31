@@ -6,18 +6,20 @@ import { z } from "zod";
 import { requireUser } from "@/lib/session";
 import { canEditBrMobile, canManageBrMobile, canManageBrMobileMoney } from "@/lib/permissions";
 import { formatBRL } from "@/lib/format";
-import type { MobileLossInput, MobileResellerInput, MobileSettlementInput, MobileShipmentInput } from "@/lib/validations/br-mobile";
+import type { MissingResolutionInput, StockCheckInput, MobileLossInput, MobileResellerInput, MobileSettlementInput, MobileShipmentInput } from "@/lib/validations/br-mobile";
 import { displayCashEntrySchema, type DisplayCashEntryInput } from "@/lib/validations/display-cash";
 import { prisma } from "@/lib/prisma";
 import { recordAudit, type AuditAction, type AuditEntry } from "@/modules/audit/audit-service";
 import { createDisplayCashEntry } from "@/modules/displays/display-cash-service";
 import { returnFromDisplay } from "@/modules/displays/display-service";
 import { createMobileReseller, setCatalogCategories, updateMobileReseller } from "@/modules/br-mobile/mobile-service";
+import { saveStockCheck } from "@/modules/br-mobile/stock-check-service";
+import { RESELLER_STATUS_LABELS } from "../expositores/labels";
 import { cancelMobileRestock } from "@/modules/br-mobile/mobile-sales-service";
 import {
   confirmMachineSales, markMachineMissing, registerMobileLoss, restoreMachinePayment, settleMobile, undoMobileSettlement,
 } from "@/modules/br-mobile/settlement-service";
-import { cancelShipment, sendShipment } from "@/modules/br-mobile/shipment-service";
+import { cancelShipment, resolveMissing, sendShipment } from "@/modules/br-mobile/shipment-service";
 
 type ActionResult = { error?: string; success?: string };
 type SessionUser = Awaited<ReturnType<typeof requireUser>>;
@@ -57,9 +59,11 @@ export async function updateMobileResellerAction(id: string, input: MobileResell
   if (!canEditBrMobile(user.role)) return NO_PERMISSION;
   const result = await updateMobileReseller(user.tenantId, id, input);
   if (!result.ok) return { error: result.error };
+  const { code, statusBefore, limitBefore } = result.data;
   await audit(
-    user, "br_mobile.update", "reseller", id,
-    `${result.data.code} — ${input.name.trim()}: ${input.status === "ACTIVE" ? "ativo" : "inativo"}, limite ${formatBRL(Number(input.creditLimit))}`
+    user, statusBefore === input.status ? "br_mobile.update" : "reseller.status", "reseller", id,
+    `${code} — ${input.name.trim()}: ${RESELLER_STATUS_LABELS[input.status].toLowerCase()}, limite ${formatBRL(Number(input.creditLimit))}`,
+    { before: { status: statusBefore, creditLimit: limitBefore }, after: { status: input.status, creditLimit: Number(input.creditLimit) } }
   );
   refresh(id);
   return { success: "Cadastro salvo." };
@@ -94,6 +98,29 @@ export async function cancelShipmentAction(shipmentId: string): Promise<ActionRe
   await audit(user, "br_mobile.shipment_cancel", "mobile_shipment", shipmentId, result.data.description);
   refresh(result.data.resellerId);
   return { success: "Envio cancelado. A mercadoria voltou ao estoque da loja." };
+}
+
+export async function resolveMissingAction(shipmentId: string, input: MissingResolutionInput): Promise<ActionResult> {
+  const user = await requireUser();
+  if (!canManageBrMobileMoney(user.role)) return NO_PERMISSION;
+  const result = await resolveMissing(actorOf(user), shipmentId, input);
+  if (!result.ok) return { error: result.error };
+  await audit(user, "br_mobile.shipment_missing", "mobile_shipment", shipmentId, result.data.description, {
+    reason: input.note.trim(), after: { resolution: input.resolution },
+  });
+  refresh(result.data.resellerId);
+  return { success: "Falta resolvida." };
+}
+
+export async function saveStockCheckAction(resellerId: string, input: StockCheckInput, requestKey?: string): Promise<ActionResult> {
+  const user = await requireUser();
+  if (!canManageBrMobile(user.role)) return NO_PERMISSION;
+  const result = await saveStockCheck(actorOf(user), resellerId, input, requestKey);
+  if (!result.ok) return { error: result.error };
+  await audit(user, "br_mobile.stock_check", "stock_check", result.data.id, result.data.description);
+  refresh(resellerId);
+  const { missing, surplus } = result.data;
+  return { success: missing + surplus === 0 ? "Conferência salva. Tudo bateu." : "Conferência salva com diferença. Resolva cada caso." };
 }
 
 /** Mercadoria que ele trouxe de volta: sai da mochila e entra no estoque da loja. */

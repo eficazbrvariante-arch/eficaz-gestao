@@ -190,7 +190,7 @@ export async function undoDisplayActivity(actor: Actor, displayId: string, targe
         });
         return text;
       },
-      { timeout: 20_000 }
+      { timeout: 20_000, maxWait: 10_000 }
     );
     return { ok: true, description };
   } catch (error) {

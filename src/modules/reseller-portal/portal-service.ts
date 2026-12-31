@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { normalizeUsername } from "@/lib/validations/customer-auth";
-import {
+import { NO_NEW_GOODS,
   getResellerFinancialPosition,
   listPricedProducts,
   suggestedResellerPrice,
@@ -226,6 +226,10 @@ export async function createRestockRequest(
   if (items.length === 0) return { ok: false, error: "Escolha pelo menos um produto." } as const;
   if (items.length > 100) return { ok: false, error: "Pedido grande demais." } as const;
 
+  const reseller = await prisma.reseller.findFirst({ where: { id: resellerId, tenantId }, select: { status: true } });
+  if (!reseller || NO_NEW_GOODS.includes(reseller.status)) {
+    return { ok: false, error: "Seu cadastro não está recebendo mercadoria nova agora. Fale com a Eficaz BR." } as const;
+  }
   // Bloqueio configurado pela loja (acerto vencido / limite de crédito).
   const position = await getResellerFinancialPosition(tenantId, resellerId);
   if (position.restockBlockedReason) {

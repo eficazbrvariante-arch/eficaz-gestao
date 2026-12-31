@@ -112,7 +112,9 @@ export function PersonForm({ id, defaultValues }: { id?: string; defaultValues?:
           <Label htmlFor="mb-status">Situação</Label>
           <Select id="mb-status" {...register("status")}>
             <option value="ACTIVE">Ativo</option>
-            <option value="INACTIVE">Inativo (não entra no sistema)</option>
+            <option value="SUSPENDED">Suspenso (não recebe mercadoria)</option>
+            <option value="CLOSING">Em encerramento (só devolve e acerta)</option>
+            <option value="INACTIVE">Encerrado (não entra no sistema)</option>
           </Select>
         </div>
         <fieldset className="sm:col-span-2">

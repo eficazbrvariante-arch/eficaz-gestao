@@ -24,6 +24,8 @@ import { previewCashClosing } from "@/modules/reseller-portal/pdv-service";
 import { CashClosingList } from "../../cash-closing-list";
 import { PortalAccessForm } from "../../portal-access-form";
 import { RestockRequestList } from "../../restock-request-list";
+import { listDisputes } from "@/modules/finance/sale-dispute";
+import { DisputePanel } from "../../dispute-panel";
 import { NoDisplayPermission } from "../../no-permission";
 import { PriceTableEditor } from "../../price-table-editor";
 import { PortalPinForm } from "../../portal-pin-form";
@@ -62,7 +64,9 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
   const products = await listPricedProducts(user.tenantId, { resellerId: reseller.id });
   const customPrices = products.filter((p) => p.resellerPrice !== null || p.resellerTransfer !== null).length;
   const requests = await listRestockRequests(user.tenantId, { resellerId: reseller.id });
-  const [finance, payments, closings, openCash] = await Promise.all([
+  const isAdmin = user.role === "ADMIN";
+  const [disputes, finance, payments, closings, openCash] = await Promise.all([
+    isAdmin ? listDisputes(user.tenantId, reseller.id) : [],
     getResellerFinancialPosition(user.tenantId, reseller.id),
     listSettlementPayments(user.tenantId, reseller.id, 30),
     listStoreCashClosings(user.tenantId, { resellerId: reseller.id, take: 5 }),
@@ -283,6 +287,16 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
             </EditPanel>
           </div>
         </Card>
+
+        {isAdmin && (
+          <DisputePanel
+            resellerId={reseller.id}
+            rows={disputes.map((d) => ({
+            id: d.id, number: d.number, type: d.type, amount: d.amount, reason: d.reason, when: formatDateTime(d.createdAt),
+            by: d.createdByName, resolution: d.resolution, resolvedBy: d.resolvedByName,
+          }))}
+          />
+        )}
 
         <Card>
           <SectionTitle icon={Store}>Expositores neste ponto ({reseller.displays.length})</SectionTitle>

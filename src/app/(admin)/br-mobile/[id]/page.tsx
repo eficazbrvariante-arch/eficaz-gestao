@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
-import { Backpack, Globe, HandCoins, History, Package, Receipt, Truck, User, Wallet } from "lucide-react";
+import { Backpack, ClipboardCheck, Globe, HandCoins, History, Package, Receipt, Truck, User, Wallet } from "lucide-react";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canEditBrMobile, canManageBrMobile, canManageBrMobileMoney } from "@/lib/permissions";
@@ -14,18 +14,25 @@ import { getBackpack, getMobileLimit, listShippableProducts } from "@/modules/br
 import { getMobileEarnings, getOpenBalance, listMobileRestocks } from "@/modules/br-mobile/mobile-sales-service";
 import { listResellerSales } from "@/modules/reseller-portal/pdv-service";
 import { formatCpf, maskCpf } from "@/modules/br-mobile/mobile-code";
+import { listStockChecks } from "@/modules/br-mobile/stock-check-service";
+import { getExitPendencies } from "@/modules/finance/partner-exit";
 import { listShipments } from "@/modules/br-mobile/shipment-service";
 import { SectionTitle, StatTile } from "../../dashboard/dashboard-ui";
 import { EditPanel } from "../../expositores/edit-panel";
 import { PortalAccessForm } from "../../expositores/portal-access-form";
 import { BackLink, SectionHeader, SummaryList } from "../../expositores/section-ui";
-import { CATEGORY_LABELS, PAYMENT_LABELS, SHIPMENT_STATUS } from "../labels";
+import { RESELLER_STATUS_BADGE, RESELLER_STATUS_LABELS } from "../../expositores/labels";
+import { CATEGORY_LABELS, CHECK_REASONS, PAYMENT_LABELS, SHIPMENT_STATUS } from "../labels";
 import { PersonForm } from "../person-form";
 import { NoBrMobilePermission, PersonPhoto } from "../ui";
+import { MissingForm } from "./missing-form";
+import { StockCheckForm } from "./stock-check-form";
 import { LossForm } from "./loss-form";
 import { ReturnButton } from "./return-button";
 import { CancelShipmentButton } from "./cancel-shipment-button";
 import { ShipmentForm } from "./shipment-form";
+
+const MOBILE_STATUS = ["ACTIVE", "SUSPENDED", "CLOSING", "INACTIVE"] as const;
 
 export default async function MotoboyPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -37,7 +44,10 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
   const person = await prisma.reseller.findFirst({ where: { id, tenantId: user.tenantId, channel: "MOBILE" } });
   if (!person) notFound();
   const active = person.status === "ACTIVE";
-  const [limit, backpack, shipments, products, headerList, sales, earnings, balance, [request]] = await Promise.all([
+  const status = MOBILE_STATUS.find((value) => value === person.status) ?? "ACTIVE";
+  const [checks, pendencies, limit, backpack, shipments, products, headerList, sales, earnings, balance, [request]] = await Promise.all([
+    listStockChecks(user.tenantId, id, 3),
+    person.status === "CLOSING" ? getExitPendencies(user.tenantId, id) : null,
     getMobileLimit(user.tenantId, id),
     getBackpack(user.tenantId, id),
     listShipments(user.tenantId, id),
@@ -53,7 +63,7 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
   const proto = headerList.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
   const access = !person.portalPasswordHash
     ? { label: "Sem acesso criado", variant: "warning" as const }
-    : person.portalEnabled && active
+    : person.portalEnabled && person.status !== "INACTIVE"
       ? { label: "Acesso liberado", variant: "success" as const }
       : { label: "Acesso bloqueado", variant: "neutral" as const };
   const units = backpack.reduce((acc, i) => acc + i.quantity, 0);
@@ -69,7 +79,7 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
               <span className="block text-xl font-bold">{person.name}</span>
               <span className="flex flex-wrap items-center gap-2 text-sm font-normal text-text-secondary">
                 {person.mobileCode}
-                <Badge variant={active ? "success" : "neutral"}>{active ? "Ativo" : "Inativo"}</Badge>
+                <Badge variant={RESELLER_STATUS_BADGE[person.status]}>{RESELLER_STATUS_LABELS[person.status]}</Badge>
               </span>
             </span>
           </span>
@@ -89,6 +99,17 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
           </>
         }
       />
+
+      {pendencies && (
+        <div className="rounded-xl border border-warning/50 bg-warning/10 px-4 py-3 text-sm text-foreground">
+          <p className="font-semibold">{pendencies.length > 0 ? "Para encerrar, falta resolver:" : "Tudo resolvido. Já dá para mudar para Encerrado."}</p>
+          <ul className="list-inside list-disc">
+            {pendencies.map((text) => (
+              <li key={text}>{text}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <section aria-label="Resumo" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatTile label="Na mochila (repasse)" value={formatBRL(limit.backpack)} tone="blue" icon={Backpack}>
@@ -115,7 +136,7 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
             request={request && { id: request.id, sentAt: formatDateTime(request.createdAt), notes: request.notes, items: request.items }}
           />
         ) : (
-          <p className="text-sm text-text-secondary">Este motoboy está inativo. Reative o cadastro para enviar.</p>
+          <p className="text-sm text-text-secondary">Este motoboy está {RESELLER_STATUS_LABELS[person.status].toLowerCase()}. Volte para Ativo no cadastro para enviar.</p>
         )}
       </Card>
 
@@ -175,6 +196,7 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
                     {s.items.map((i) => (
                       <li key={i.productId}>
                         {i.quantity}x {i.name} · {formatBRL(i.price)}
+                        {i.received !== null && i.received < i.quantity && <strong> · chegaram {i.received}</strong>}
                       </li>
                     ))}
                   </ul>
@@ -183,7 +205,14 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
                       <strong>Ele avisou:</strong> {s.problemNote}
                     </p>
                   )}
-                  {(s.status === "PENDING" || s.status === "PROBLEM") && <CancelShipmentButton shipmentId={s.id} units={s.units} />}
+                  {s.resolution && (
+                    <p className="mt-2 text-foreground">
+                      {s.missing} un. {s.resolution.kind === "STOCK" ? "voltaram ao estoque da loja" : "ficaram como perda da loja"}, por {s.resolution.by} em{" "}
+                      {formatDateTime(s.resolution.at)}: {s.resolution.note}
+                    </p>
+                  )}
+                  {s.status === "PROBLEM" && s.counted && seesMoney && <MissingForm shipmentId={s.id} missing={s.missing} />}
+                  {(s.status === "PENDING" || (s.status === "PROBLEM" && !s.counted)) && <CancelShipmentButton shipmentId={s.id} units={s.units} />}
                 </li>
               ))}
             </ul>
@@ -195,11 +224,17 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
             icon={Backpack}
             title="Na mochila agora"
             action={
-              seesMoney &&
               backpack.length > 0 && (
-                <EditPanel title="Registrar perda" description="Produto danificado, perdido ou furtado. Sai da mochila dele." label="Registrar perda">
-                  <LossForm resellerId={id} products={backpack.map(({ productId, name, quantity, transfer }) => ({ productId, name, quantity, transfer }))} />
-                </EditPanel>
+                <span className="flex flex-wrap gap-2">
+                  <EditPanel title="Conferir mochila" description="Conte com ele na frente." label="Conferir mochila" icon={<ClipboardCheck aria-hidden="true" className="h-4 w-4" />}>
+                    <StockCheckForm resellerId={id} products={backpack.map(({ productId, name, quantity }) => ({ productId, name, quantity }))} />
+                  </EditPanel>
+                  {seesMoney && (
+                    <EditPanel title="Registrar perda" description="Produto danificado, perdido ou furtado. Sai da mochila dele." label="Registrar perda">
+                      <LossForm resellerId={id} products={backpack.map(({ productId, name, quantity, transfer }) => ({ productId, name, quantity, transfer }))} />
+                    </EditPanel>
+                  )}
+                </span>
               )
             }
           />
@@ -222,6 +257,27 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
               ))}
             </ul>
           )}
+          {checks.length > 0 && (
+            <div className="mt-4 border-t border-border pt-4 text-sm">
+              <h3 className="font-semibold text-foreground">Últimas conferências</h3>
+              <ul className="divide-y divide-border">
+                {checks.map((c) => (
+                  <li key={c.id} className="py-3">
+                    <p className="text-foreground">
+                      {formatDateTime(c.createdAt)} · {c.createdByName} · {c.differences.length === 0 ? "tudo bateu" : `${c.differences.length} com diferença`}
+                    </p>
+                    {c.differences.map((d) => (
+                      <p key={d.id} className="text-text-secondary">
+                        {d.name}: sistema {d.expected}, contado {d.found} · {CHECK_REASONS[d.classification ?? ""]} · venda {formatBRL(Math.abs(d.retail))}
+                        {seesMoney && ` · custo ${formatBRL(Math.abs(d.cost))}`}
+                      </p>
+                    ))}
+                    {c.notes && <p className="text-text-secondary">{c.notes}</p>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </Card>
 
         <Card>
@@ -242,7 +298,7 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
                       pixKey: person.pixKey ?? "",
                       mobileCategory: person.mobileCategory ?? "MOTOBOY",
                       mobilePayments: PDV_PAYMENT_METHODS.filter((m) => person.mobilePayments.includes(m)),
-                      status: active ? "ACTIVE" : "INACTIVE",
+                      status,
                       creditLimit: Number(person.creditLimit ?? 0),
                       notes: person.notes ?? "",
                     }}

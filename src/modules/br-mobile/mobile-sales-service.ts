@@ -23,7 +23,7 @@ export async function sellFromBackpack(tenantId: string, resellerId: string, inp
 
   const [reseller, repeated] = await Promise.all([
     prisma.reseller.findFirst({
-      where: { id: resellerId, tenantId, channel: "MOBILE", status: "ACTIVE" },
+      where: { id: resellerId, tenantId, channel: "MOBILE", status: { not: "INACTIVE" } },
       select: {
         mobilePayments: true,
         displays: {

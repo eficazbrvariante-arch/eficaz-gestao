@@ -768,6 +768,29 @@ export async function resolveItemTransfers(
   );
 }
 
+/**
+ * Repasse de cada item, na ordem recebida. O mesmo produto pode ter repasses
+ * diferentes em dois expositores da mesma pessoa, então não dá para usar o mapa
+ * por produto. Só consulta as tabelas se algum item estiver sem repasse.
+ */
+export async function listItemTransfers(
+  tx: Tx | typeof prisma,
+  tenantId: string,
+  resellerId: string | null,
+  items: { productId: string; unitPrice: unknown; transferPrice: unknown }[]
+) {
+  const without = items.filter((i) => i.transferPrice === null || i.transferPrice === undefined);
+  const tables = without.length > 0 ? await loadTransferTables(tx, tenantId, resellerId, without.map((i) => i.productId)) : null;
+  return items.map((i) =>
+    resolveTransferPrice({
+      unitPrice: Number(i.unitPrice),
+      itemTransfer: i.transferPrice === null || i.transferPrice === undefined ? null : Number(i.transferPrice),
+      resellerTransfer: tables?.reseller.get(i.productId) ?? null,
+      defaultTransfer: tables?.defaults.get(i.productId) ?? null,
+    })
+  );
+}
+
 /** Vendas do PDV de um expositor que ainda vão entrar no próximo acerto. */
 export async function getPendingPdvSales(tenantId: string, displayId: string) {
   const sales = await prisma.resellerSale.findMany({
@@ -847,7 +870,7 @@ export async function getDisplayBalance(
 }
 
 /** Acertos que ainda contam no saldo: em aberto ou pagos a mais. */
-const countsInBalance = (): Prisma.DisplaySettlementWhereInput => ({
+export const countsInBalance = (): Prisma.DisplaySettlementWhereInput => ({
   OR: [{ paidAt: null }, { paidAmount: { gt: prisma.displaySettlement.fields.netAmount } }],
 });
 
@@ -1037,7 +1060,7 @@ export async function receiveFromDisplay(
           description: `${who}: ${formatBRL(amount)} recebido${remaining > 0 ? `, ainda deve ${formatBRL(remaining)}` : remaining < 0 ? `, Eficaz BR fica devendo ${formatBRL(-remaining)}` : ", nada mais em aberto"}`,
         };
       },
-      { timeout: 20_000 }
+      { timeout: 20_000, maxWait: 10_000 }
     )
   );
 }
@@ -1075,7 +1098,7 @@ export async function payDisplayCommission(
         if (error) throw new DisplayError(error);
         return { description: `${who}: comissão de ${formatBRL(amount)} paga` };
       },
-      { timeout: 20_000 }
+      { timeout: 20_000, maxWait: 10_000 }
     )
   );
 }
@@ -1444,11 +1467,8 @@ export async function getResellerFinancialPosition(
       select: { netAmount: true, paidAmount: true, dueDate: true, paidAt: true },
     }),
   ]);
-  const transfers = await resolveItemTransfers(client, tenantId, resellerId, items);
-  const consigned = items.reduce(
-    (acc, i) => acc + i.quantity * (transfers.get(i.productId) ?? Number(i.unitPrice)),
-    0
-  );
+  const transfers = await listItemTransfers(client, tenantId, resellerId, items);
+  const consigned = items.reduce((acc, i, index) => acc + i.quantity * transfers[index], 0);
   const position = computeFinancialPosition({
     consigned,
     openTransfer: open.reduce((acc, row) => acc + Number(row._sum.transferTotal ?? 0), 0),

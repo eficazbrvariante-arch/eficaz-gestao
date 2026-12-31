@@ -1,10 +1,11 @@
 import { prisma } from "@/lib/prisma";
+import type { MobileShipment, MobileShipmentItem, Prisma } from "@/generated/prisma/client";
 import type { MobileShipmentStatus } from "@/generated/prisma/enums";
 import { formatBRL } from "@/lib/format";
-import { mobileShipmentSchema, shipmentProblemSchema } from "@/lib/validations/br-mobile";
+import { missingResolutionSchema, mobileShipmentSchema, receivedCountSchema, shipmentProblemSchema } from "@/lib/validations/br-mobile";
 import { round2 } from "@/modules/displays/transfer";
 import { mobileCatalogWhere } from "./mobile-catalog";
-import { getMobileLimit } from "./mobile-service";
+import { getMobileLimit, missingUnits } from "./mobile-service";
 
 /**
  * Envio de mercadoria para a mochila. O estoque da loja baixa no envio; a
@@ -110,9 +111,30 @@ export async function sendShipment(actor: Actor, resellerId: string, input: unkn
         }
         return { id: shipment.id, description };
       },
-      { timeout: 20_000 }
+      { timeout: 20_000, maxWait: 10_000 }
     )
   );
+}
+
+/** Entra na mochila, com o preço e o repasse combinados no envio. */
+async function putInBackpack(
+  tx: Prisma.TransactionClient,
+  { tenantId, displayId }: Pick<MobileShipment, "tenantId" | "displayId">,
+  items: Pick<MobileShipmentItem, "productId" | "quantity" | "unitPrice" | "transferPrice">[]
+) {
+  for (const { productId, quantity, unitPrice, transferPrice } of items) {
+    await tx.displayItem.upsert({
+      where: { displayId_productId: { displayId, productId } },
+      create: { tenantId, displayId, productId, quantity, unitPrice, transferPrice },
+      update: { quantity: { increment: quantity }, unitPrice, transferPrice },
+    });
+  }
+  await tx.displayMovement.createMany({
+    data: items.map((i) => ({
+      tenantId, displayId, productId: i.productId, type: "LOAD" as const, quantity: i.quantity,
+      unitPrice: i.unitPrice, transferPrice: i.transferPrice,
+    })),
+  });
 }
 
 /** O motoboy confirma: a mercadoria entra na mochila. */
@@ -126,36 +148,107 @@ export async function confirmShipment(tenantId: string, resellerId: string, ship
         });
         if (moved.count === 0) throw new ShipmentError("Este envio já foi confirmado ou cancelado. Atualize a tela.");
         const shipment = await tx.mobileShipment.findUniqueOrThrow({ where: { id: shipmentId }, include: { items: true } });
-        const { displayId } = shipment;
-        for (const { productId, quantity, unitPrice, transferPrice } of shipment.items) {
-          await tx.displayItem.upsert({
-            where: { displayId_productId: { displayId, productId } },
-            create: { tenantId, displayId, productId, quantity, unitPrice, transferPrice },
-            update: { quantity: { increment: quantity }, unitPrice, transferPrice },
-          });
-        }
-        await tx.displayMovement.createMany({
-          data: shipment.items.map((i) => ({
-            tenantId, displayId, productId: i.productId, type: "LOAD" as const, quantity: i.quantity,
-            unitPrice: i.unitPrice, transferPrice: i.transferPrice,
-          })),
-        });
+        await putInBackpack(tx, shipment, shipment.items);
         return { units: units(shipment.items) };
       },
-      { timeout: 20_000 }
+      { timeout: 20_000, maxWait: 10_000 }
     )
   );
 }
 
-/** Veio diferente: a mercadoria fica parada até a loja cancelar e refazer. */
-export async function reportShipmentProblem(tenantId: string, resellerId: string, shipmentId: string, note: unknown): Promise<Result<null>> {
+/**
+ * Veio diferente. Com a contagem, o que chegou entra na mochila e só o que
+ * faltou fica parado, no nome da loja, até ela resolver (`resolveMissing`).
+ * Sem contagem, o envio inteiro espera a loja cancelar e refazer.
+ */
+export async function reportShipmentProblem(
+  tenantId: string,
+  resellerId: string,
+  shipmentId: string,
+  note: unknown,
+  received?: unknown
+): Promise<Result<{ missing: number }>> {
   const parsed = shipmentProblemSchema.safeParse(note);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Escreva o que veio diferente" };
-  const moved = await prisma.mobileShipment.updateMany({
-    where: { id: shipmentId, tenantId, resellerId, status: "PENDING" },
-    data: { status: "PROBLEM", problemAt: new Date(), problemNote: parsed.data },
-  });
-  return moved.count > 0 ? { ok: true, data: null } : { ok: false, error: "Este envio já foi confirmado ou cancelado. Atualize a tela." };
+  const counts = received === undefined ? null : receivedCountSchema.safeParse(received);
+  if (counts && !counts.success) return { ok: false, error: "Confira a quantidade que chegou de cada produto." };
+  return run(() =>
+    prisma.$transaction(
+      async (tx) => {
+        const now = new Date();
+        const moved = await tx.mobileShipment.updateMany({
+          where: { id: shipmentId, tenantId, resellerId, status: "PENDING" },
+          data: { status: "PROBLEM", problemAt: now, problemNote: parsed.data, ...(counts && { receivedAt: now }) },
+        });
+        if (moved.count === 0) throw new ShipmentError("Este envio já foi confirmado ou cancelado. Atualize a tela.");
+        const shipment = await tx.mobileShipment.findUniqueOrThrow({ where: { id: shipmentId }, include: { items: true } });
+        if (!counts) return { missing: units(shipment.items) };
+        const arrived = shipment.items.map((i) => ({ ...i, receivedQuantity: counts.data[i.productId] ?? -1 }));
+        if (arrived.some((i) => i.receivedQuantity < 0 || i.receivedQuantity > i.quantity)) {
+          throw new ShipmentError("Confira a quantidade que chegou de cada produto.");
+        }
+        const missing = arrived.reduce((acc, i) => acc + missingUnits(i), 0);
+        if (missing === 0) throw new ShipmentError("Você marcou que chegou tudo. Diminua o que faltou ou veio estragado, ou confirme o envio.");
+        for (const i of arrived) {
+          await tx.mobileShipmentItem.update({ where: { id: i.id }, data: { receivedQuantity: i.receivedQuantity } });
+        }
+        await putInBackpack(
+          tx,
+          shipment,
+          arrived.filter((i) => i.receivedQuantity > 0).map((i) => ({ ...i, quantity: i.receivedQuantity }))
+        );
+        return { missing };
+      },
+      { timeout: 20_000, maxWait: 10_000 }
+    )
+  );
+}
+
+/** A loja decide o que faltou: estava na loja (volta ao estoque) ou é perda da loja. Nunca vira cobrança sozinha. */
+export async function resolveMissing(
+  actor: Actor,
+  shipmentId: string,
+  input: unknown
+): Promise<Result<{ resellerId: string; description: string }>> {
+  const parsed = missingResolutionSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  const { resolution, note } = parsed.data;
+  const { tenantId } = actor;
+  return run(() =>
+    prisma.$transaction(
+      async (tx) => {
+        const moved = await tx.mobileShipment.updateMany({
+          where: { id: shipmentId, tenantId, status: "PROBLEM", resolvedAt: null, items: { some: { receivedQuantity: { not: null } } } },
+          data: { status: "RECEIVED", missingResolution: resolution, missingNote: note, resolvedAt: new Date(), resolvedByName: actor.name },
+        });
+        if (moved.count === 0) throw new ShipmentError("Esta falta já foi resolvida. Atualize a tela.");
+        const shipment = await tx.mobileShipment.findUniqueOrThrow({
+          where: { id: shipmentId },
+          include: { items: { orderBy: { productId: "asc" } }, reseller: { select: { mobileCode: true, name: true } } },
+        });
+        const missing = shipment.items.map((i) => ({ productId: i.productId, quantity: missingUnits(i) })).filter((i) => i.quantity > 0);
+        const { mobileCode, name } = shipment.reseller;
+        if (resolution === "STOCK") {
+          for (const i of missing) {
+            await tx.product.update({ where: { id: i.productId }, data: { stockQty: { increment: i.quantity } } });
+          }
+          await tx.stockMovement.createMany({
+            data: missing.map((i) => ({
+              tenantId, productId: i.productId, type: "IN" as const, quantity: i.quantity,
+              reason: `Faltou no envio para a mochila ${mobileCode}`, userId: actor.id,
+            })),
+          });
+        }
+        return {
+          resellerId: shipment.resellerId,
+          description: `${units(missing)} un. que faltaram para ${mobileCode} — ${name}: ${
+            resolution === "STOCK" ? "voltaram ao estoque da loja" : "perda da loja"
+          }`,
+        };
+      },
+      { timeout: 20_000, maxWait: 10_000 }
+    )
+  );
 }
 
 /** A loja cancela o que ainda não entrou na mochila: volta tudo ao estoque. */
@@ -165,10 +258,10 @@ export async function cancelShipment(actor: Actor, shipmentId: string): Promise<
     prisma.$transaction(
       async (tx) => {
         const moved = await tx.mobileShipment.updateMany({
-          where: { id: shipmentId, tenantId, status: { in: ["PENDING", "PROBLEM"] } },
+          where: { id: shipmentId, tenantId, status: { in: ["PENDING", "PROBLEM"] }, items: { every: { receivedQuantity: null } } },
           data: { status: "CANCELED", canceledAt: new Date(), canceledByName: actor.name },
         });
-        if (moved.count === 0) throw new ShipmentError("O motoboy já confirmou este envio, ou ele já foi cancelado.");
+        if (moved.count === 0) throw new ShipmentError("O motoboy já recebeu este envio, ou ele já foi cancelado. Atualize a tela.");
         const shipment = await tx.mobileShipment.findUniqueOrThrow({
           where: { id: shipmentId },
           include: { items: { orderBy: { productId: "asc" } }, reseller: { select: { mobileCode: true, name: true } } },
@@ -185,7 +278,7 @@ export async function cancelShipment(actor: Actor, shipmentId: string): Promise<
         });
         return { resellerId: shipment.resellerId, description: `${units(shipment.items)} un. de ${mobileCode} — ${name}` };
       },
-      { timeout: 20_000 }
+      { timeout: 20_000, maxWait: 10_000 }
     )
   );
 }
@@ -206,8 +299,13 @@ export async function listShipments(tenantId: string, resellerId: string, option
     problemNote: s.problemNote,
     canceledAt: s.canceledAt,
     units: units(s.items),
+    /** Ele contou e faltou: a loja ainda precisa resolver. */
+    counted: s.items.some((i) => i.receivedQuantity !== null),
+    missing: s.items.reduce((acc, i) => acc + missingUnits(i), 0),
+    resolution: s.resolvedAt && { kind: s.missingResolution, note: s.missingNote, by: s.resolvedByName, at: s.resolvedAt },
     items: s.items
       .map((i) => ({
+        received: i.receivedQuantity,
         productId: i.productId, name: i.product.name, quantity: i.quantity, price: Number(i.unitPrice),
         gain: round2(Number(i.unitPrice) - Number(i.transferPrice)),
       }))
