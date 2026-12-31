@@ -6,6 +6,7 @@ import {
   CalendarCheck,
   ClipboardCheck,
   Globe,
+  History,
   Package,
   PiggyBank,
   RefreshCw,
@@ -56,7 +57,9 @@ import {
   ReturnItemButton,
   SettlementForm,
 } from "./stock-forms";
+import { getDisplayHistory } from "@/modules/displays/display-undo";
 import { SalesPanel } from "./sales-panel";
+import { UndoButton } from "./undo-button";
 import { BalancePanel } from "./balance-panel";
 import { ReceiveForm } from "./receive-form";
 import { LoadForm, type LoadPrefill } from "./load-form";
@@ -160,7 +163,10 @@ export default async function ExpositorPage({
         })
       : Promise.resolve(null),
   ]);
-  const balance = await getDisplayBalance(user.tenantId, display.id, pendingPdv);
+  const [balance, history] = await Promise.all([
+    getDisplayBalance(user.tenantId, display.id, pendingPdv),
+    getDisplayHistory(user.tenantId, display.id),
+  ]);
   const prefill: LoadPrefill | undefined = restockRequest
     ? {
         label: `Carga do pedido de reposição de ${formatDate(restockRequest.createdAt)}`,
@@ -231,6 +237,7 @@ export default async function ExpositorPage({
           { href: "#acerto", label: "Visita / acerto", icon: ClipboardCheck },
           { href: "#carga", label: "Fazer carga", icon: Truck },
         ]),
+    { href: "#historico", label: "Histórico / desfazer", icon: History },
   ];
 
   return (
@@ -298,7 +305,7 @@ export default async function ExpositorPage({
           </StatTile>
         </section>
 
-        <nav aria-label="Partes desta página" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <nav aria-label="Partes desta página" className="grid grid-cols-2 gap-2 lg:grid-cols-5">
           {sections.map(({ href, label, icon: Icon }) => (
             <a
               key={href}
@@ -724,6 +731,38 @@ export default async function ExpositorPage({
                 />
               </Card>
             )}
+
+            <Card id="historico" className="scroll-mt-20">
+              <SectionTitle icon={History}>Histórico do que foi feito</SectionTitle>
+              {user.role === "ADMIN" && history.some((h) => h.undo) && (
+                <p className="mb-3 text-sm text-text-secondary">
+                  Errou? Toque em “Desfazer”. Acertos e recebimentos voltam do mais novo para o mais antigo.
+                </p>
+              )}
+              {history.length === 0 ? (
+                <p className="text-sm text-text-secondary">Nada feito ainda.</p>
+              ) : (
+                <CollapsibleList
+                  items={history.map((h) => (
+                    <li key={h.key} className="py-3">
+                      <p className={h.undone ? "font-semibold text-warning" : "font-semibold text-foreground"}>{h.title}</p>
+                      <p className="break-words text-foreground">{h.detail}</p>
+                      <p className="text-xs text-text-secondary">
+                        {formatDateTime(h.at)} · {h.who}
+                      </p>
+                      {h.undo && !retired && user.role === "ADMIN" && (
+                        <UndoButton
+                          displayId={display.id}
+                          target={{ kind: h.undo.kind, id: h.undo.id }}
+                          confirm={h.undo.confirm}
+                          label={`${h.title}, ${h.detail}`}
+                        />
+                      )}
+                    </li>
+                  ))}
+                />
+              )}
+            </Card>
 
             <Card>
               <SectionTitle icon={ArrowLeftRight}>Movimentações</SectionTitle>

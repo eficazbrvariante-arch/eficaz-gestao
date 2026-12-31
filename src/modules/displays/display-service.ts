@@ -25,6 +25,7 @@ import {
   summarizeOccurrences,
   type OccurrenceType,
 } from "./occurrences";
+import { CARD_PAYMENT_NOTE } from "./display-undo";
 
 /**
  * Expositores em consignação.
@@ -541,7 +542,7 @@ async function settleInTx(
     const { left } = await payOpenSettlements(tx, actor, display.id, {
       amount: card,
       method,
-      notes: "Vendas no cartão, já recebidas na máquina da Eficaz BR",
+      notes: CARD_PAYMENT_NOTE,
       first: settlement.id,
     });
     cardExcess = round2(cardExcess + left);

@@ -120,6 +120,9 @@ export function SettlementForm({
   }
 
   function submit() {
+    const missing = missingUnits > 0 ? ` Faltaram ${missingUnits} un. na contagem.` : "";
+    const question = `Registrar o acerto? ${pendingPdv.count} ${pendingPdv.count === 1 ? "venda" : "vendas"} do portal, ${formatBRL(gross)} vendido, parte da Eficaz BR ${formatBRL(transfer)}.${missing}`;
+    if (!window.confirm(question)) return;
     setFeedback({});
     startTransition(async () => {
       const result = await settleDisplayAction(displayId, {

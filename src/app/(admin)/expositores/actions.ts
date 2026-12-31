@@ -1,5 +1,6 @@
 "use server";
 
+import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/session";
@@ -23,6 +24,7 @@ import {
   type ResellerInput,
 } from "@/lib/validations/display";
 import { recordAudit } from "@/modules/audit/audit-service";
+import { undoDisplayActivity, type UndoTarget } from "@/modules/displays/display-undo";
 import { setCashClosingReviewed } from "@/modules/reseller-portal/closing-review";
 import { formatBRL } from "@/lib/format";
 import {
@@ -495,6 +497,23 @@ export async function receiveSettlementAction(
   revalidatePath("/expositores/caixa");
   revalidatePath("/expositores/revendedores/[id]", "page");
   return { success: result.data.settled ? "Acerto quitado." : "Parcela registrada." };
+}
+
+const undoSchema = z.object({ kind: z.enum(["SETTLEMENT", "RECEIPT", "MOVEMENT"]), id: z.string().min(1).max(40) });
+
+/** Desfaz um acerto, recebimento, carga ou recolhimento. Só Admin. A auditoria é gravada junto, no serviço. */
+export async function undoDisplayActivityAction(displayId: string, target: UndoTarget): Promise<ActionResult> {
+  const user = await requireDisplayManager();
+  if (user?.role !== "ADMIN") return NO_PERMISSION;
+  const parsed = undoSchema.safeParse(target);
+  if (!parsed.success) return { error: "Dados inválidos." };
+  const result = await undoDisplayActivity(user, displayId, parsed.data);
+  if (!result.ok) return { error: result.error };
+  revalidateDisplays(displayId);
+  revalidatePath("/expositores/caixa");
+  revalidatePath("/expositores/revendedores/[id]", "page");
+  revalidatePath("/estoque");
+  return { success: "Desfeito. Ficou anotado no histórico." };
 }
 
 // ---------------------------------------------------------------- Tabelas de preço
