@@ -83,7 +83,9 @@ export default async function RepresentanteAdminPage() {
           label="A repassar à Eficaz BR"
           value={formatBRL(data.pending.total)}
           hint={
-            data.pending.settledUnpaid > 0
+            data.pending.credit > 0
+              ? `A Eficaz BR te deve ${formatBRL(data.pending.credit)} de comissão`
+              : data.pending.settledUnpaid > 0
               ? `${formatBRL(data.pending.unsettledTransfer)} de vendas + ${formatBRL(data.pending.settledUnpaid)} de acertos em aberto`
               : `${data.pending.unsettledSales} venda(s) ainda sem acerto`
           }

@@ -32,7 +32,7 @@ import { LocationPicker } from "../../location-picker";
 import {
   DISPLAY_STATUS_BADGE,
   DISPLAY_STATUS_LABELS,
-  PAYMENT_LABELS,
+  paidWithLabel,
   RESELLER_STATUS_BADGE,
   RESELLER_STATUS_LABELS,
 } from "../../labels";
@@ -347,7 +347,7 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
                   <span className="text-right">
                     <span className="font-semibold tabular-nums text-foreground">{formatBRL(Number(s.netAmount))}</span>{" "}
                     {s.paidAt ? (
-                      <Badge variant="success">{PAYMENT_LABELS[s.paymentMethod ?? ""] ?? "Ok"}</Badge>
+                      <Badge variant="success">{s.paymentMethod ? paidWithLabel(s.paymentMethod) : "Ok"}</Badge>
                     ) : (
                       <Badge variant="warning">A receber</Badge>
                     )}
@@ -374,7 +374,8 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
                     {formatBRL(p.settlementAmount)}){p.userName ? ` · ${p.userName}` : ""}
                   </span>
                   <span className="font-semibold tabular-nums text-foreground">
-                    {formatBRL(p.amount)} · {PAYMENT_LABELS[p.paymentMethod] ?? p.paymentMethod}
+                    {p.amount < 0 && "Comissão paga: "}
+                    {formatBRL(Math.abs(p.amount))} · {paidWithLabel(p.paymentMethod)}
                   </span>
                 </li>
               ))}

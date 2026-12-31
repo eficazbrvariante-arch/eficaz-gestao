@@ -31,9 +31,9 @@ export function BalancePanel({
   /** Formulário de recebimento. */
   children?: ReactNode;
 }) {
-  const { balance: total, openTransfer, card, pendingSettlements, overdueAmount } = balance;
+  const { balance: total, openTransfer, card, credit, pendingSettlements, overdueAmount } = balance;
   const owes = total > 0;
-  const hasDetail = openTransfer > 0 || card > 0 || pendingSettlements > 0;
+  const hasDetail = openTransfer > 0 || card > 0 || pendingSettlements > 0 || credit > 0;
   return (
     <section
       aria-label="Saldo com a Eficaz BR"
@@ -59,6 +59,9 @@ export function BalancePanel({
             <Row label="Acertos feitos e ainda não pagos" value={`${pendingSales > 0 ? "+ " : ""}${formatBRL(pendingSettlements)}`} />
           )}
           {card > 0 && <Row label="Cartão que já caiu na máquina da Eficaz BR" value={`− ${formatBRL(card)}`} />}
+          {credit > 0 && (
+            <Row label="Ele já entregou a mais (comissão a pagar)" value={`− ${formatBRL(credit)}`} />
+          )}
           {overdueAmount > 0 && (
             <Row label="Dos acertos, já venceu" value={formatBRL(overdueAmount)} className="font-medium text-danger" />
           )}

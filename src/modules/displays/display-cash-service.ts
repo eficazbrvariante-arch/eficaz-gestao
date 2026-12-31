@@ -42,20 +42,38 @@ async function sumByType(db: Prisma.TransactionClient, where: Prisma.DisplayCash
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
+/**
+ * Trava o caixa até o fim da transação e confere se tem o dinheiro: duas saídas
+ * ao mesmo tempo não tiram mais do que tem. Devolve o motivo, se não der.
+ */
+async function lockCashFor(tx: Prisma.TransactionClient, tenantId: string, amount: number) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`display-cash:${tenantId}`}))`;
+  const totals = await sumByType(tx, { tenantId, paymentMethod: "CASH" });
+  const balance = round2(totals.in - totals.out);
+  return amount > balance ? `O valor passa do que tem no caixa (${formatBRL(balance)}).` : null;
+}
+
+/** Comissão paga ao expositor. Roda na mesma transação do pagamento; devolve o erro, se não der. */
+export async function recordDisplayCashPayout(
+  tx: Prisma.TransactionClient,
+  actor: Actor,
+  input: { amount: number; paymentMethod: PaymentMethod; description: string }
+) {
+  const error = input.paymentMethod === "CASH" ? await lockCashFor(tx, actor.tenantId, input.amount) : null;
+  if (error) return error;
+  await tx.displayCashEntry.create({
+    data: { tenantId: actor.tenantId, type: "OUT", userId: actor.id, userName: actor.name, ...input },
+  });
+  return null;
+}
+
 export async function createDisplayCashEntry(
   actor: Actor,
   input: DisplayCashEntryInput
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   return prisma.$transaction(async (tx) => {
-    // Uma retirada por vez: duas ao mesmo tempo não tiram mais do que tem.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`display-cash:${actor.tenantId}`}))`;
-    if (input.type === "OUT") {
-      const totals = await sumByType(tx, { tenantId: actor.tenantId, paymentMethod: "CASH" });
-      const balance = round2(totals.in - totals.out);
-      if (input.amount > balance) {
-        return { ok: false, error: `O valor passa do que tem no caixa (${formatBRL(balance)}).` };
-      }
-    }
+    const error = input.type === "OUT" ? await lockCashFor(tx, actor.tenantId, input.amount) : null;
+    if (error) return { ok: false, error };
     await tx.displayCashEntry.create({
       data: { tenantId: actor.tenantId, userId: actor.id, userName: actor.name, ...input },
     });

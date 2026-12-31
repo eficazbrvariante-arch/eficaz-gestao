@@ -153,6 +153,13 @@ export const settlementPaymentSchema = z.object({
 export const receiveFromDisplaySchema = z.object({
   paymentMethod: z.enum(SETTLEMENT_PAYMENT_METHODS, "Escolha a forma de pagamento."),
   amount: z.number("Informe o valor recebido.").min(0.01, "Informe o valor recebido.").max(9_999_999, "Valor muito alto."),
+  /** Saldo que a tela mostrou, para aceitar valor acima da dívida. */
+  confirmedBalance: z.number().optional(),
+});
+
+export const payCommissionSchema = z.object({
+  paymentMethod: z.enum(["CASH", "PIX"], "Escolha dinheiro ou Pix."),
+  amount: z.number("Valor inválido.").min(0.01, "Valor inválido."),
 });
 
 export const portalAccessSchema = z.object({

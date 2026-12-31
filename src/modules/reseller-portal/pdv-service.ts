@@ -553,7 +553,7 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
   // Dia 1 do mês no fuso da loja — nunca no relógio do servidor (UTC na Vercel).
   const monthStart = monthRange(currentMonthStartISO()).start;
 
-  const [displays, realized, monthRealized, unsettled, unpaidSettlements, settlements, requests] =
+  const [displays, realized, monthRealized, unsettled, unpaidSettlements, settlements, requests, credits] =
     await Promise.all([
       prisma.display.findMany({
         where: { tenantId, resellerId, status: { not: "RETIRED" } },
@@ -597,6 +597,11 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
         take: 10,
         include: { items: { include: { product: { select: { name: true } } } } },
       }),
+      // Acertos pagos a mais: comissão que a Eficaz BR ainda deve a ele.
+      prisma.displaySettlement.findMany({
+        where: { tenantId, resellerId, paidAmount: { gt: prisma.displaySettlement.fields.netAmount } },
+        select: { netAmount: true, paidAmount: true },
+      }),
     ]);
 
   const allItems = displays.flatMap((d) => d.items);
@@ -623,6 +628,7 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
 
   const stock = summarizeLines(displayRows.flatMap((d) => d.items));
   // Acertos pendentes menos as parcelas já pagas.
+  const credit = round2(credits.reduce((acc, s) => acc + Number(s.paidAmount) - Number(s.netAmount), 0));
   const settledUnpaid = round2(Number(unpaidSettlements._sum.netAmount ?? 0) - Number(unpaidSettlements._sum.paidAmount ?? 0));
   const realizedTotal = Number(realized._sum.total ?? 0);
   const realizedTransfer = Number(realized._sum.transferTotal ?? 0);
@@ -644,7 +650,9 @@ export async function getResellerAdminOverview(tenantId: string, resellerId: str
       unsettledSales: unsettled._count,
       /** Acertos feitos pela loja e ainda não pagos. */
       settledUnpaid: settledUnpaid,
-      total: round2(Number(unsettled._sum.transferTotal ?? 0) + settledUnpaid),
+      total: Math.max(0, round2(Number(unsettled._sum.transferTotal ?? 0) + settledUnpaid - credit)),
+      /** Comissão que a Eficaz BR ainda deve a ele. */
+      credit: Math.max(0, round2(credit - Number(unsettled._sum.transferTotal ?? 0) - settledUnpaid)),
     },
     settlements: settlements.map((s) => ({
       id: s.id,

@@ -3,7 +3,7 @@ import { getResellerAdminOverview } from "@/modules/reseller-portal/pdv-service"
 import { PortalCard, PortalPageTitle, PortalStat } from "../../../portal-shell";
 import { adminGate } from "../admin-gate";
 
-const PAYMENT: Record<string, string> = { CASH: "Dinheiro", PIX: "Pix", DEBIT: "Débito", CREDIT: "Crédito" };
+const PAYMENT: Record<string, string> = { CASH: "Dinheiro", PIX: "Pix", DEBIT: "Débito", CREDIT: "Crédito", STORE_CREDIT: "Saldo que você tinha" };
 
 export default async function RepresentanteAcertosPage() {
   const { session, gate } = await adminGate();
@@ -27,6 +27,7 @@ export default async function RepresentanteAcertosPage() {
         <PortalStat
           label="Total a repassar"
           value={formatBRL(data.pending.total)}
+          hint={data.pending.credit > 0 ? `A Eficaz BR te deve ${formatBRL(data.pending.credit)} de comissão` : undefined}
           tone={data.pending.total > 0 ? "warn" : "default"}
         />
       </div>

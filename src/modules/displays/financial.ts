@@ -21,6 +21,11 @@ export function settlementOutstanding(s: Pick<SettlementBalance, "netAmount" | "
   return round2(Math.max(0, s.netAmount - s.paidAmount));
 }
 
+/** O que ele entregou além da parte da Eficaz BR neste acerto: saldo a favor dele. */
+export function settlementCredit(s: Pick<SettlementBalance, "netAmount" | "paidAmount">) {
+  return round2(Math.max(0, s.paidAmount - s.netAmount));
+}
+
 export function computeFinancialPosition(input: {
   consigned: number;
   openTransfer: number;
@@ -98,6 +103,7 @@ export function computeDisplayBalance(input: {
   openTransfer: number;
   /** Débito + crédito das vendas ainda sem acerto. */
   card: number;
+  /** Acertos em aberto e os pagos a mais (saldo a favor dele). */
   settlements: SettlementBalance[];
   now?: Date;
 }) {
@@ -109,12 +115,14 @@ export function computeDisplayBalance(input: {
     now: input.now,
   });
   const card = round2(input.card);
+  const credit = round2(input.settlements.reduce((acc, s) => acc + settlementCredit(s), 0));
   return {
     openTransfer: position.openTransfer,
     pendingSettlements: position.pendingSettlements,
     overdueAmount: position.overdueAmount,
     card,
-    balance: round2(position.exposure - card),
+    credit,
+    balance: round2(position.exposure - card - credit),
   };
 }
 

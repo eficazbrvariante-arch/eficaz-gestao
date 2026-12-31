@@ -13,7 +13,18 @@ import { receiveFromDisplayAction } from "../actions";
 import { PAYMENT_LABELS } from "../labels";
 
 /** Receber do expositor: escolhe a forma, escreve o valor e entra no Caixa dos Expositores. */
-export function ReceiveForm({ displayId, owed, pendingSales }: { displayId: string; owed: number; pendingSales: number }) {
+export function ReceiveForm({
+  displayId,
+  owed,
+  pendingSales,
+  maxAmount,
+}: {
+  displayId: string;
+  owed: number;
+  pendingSales: number;
+  /** Mais do que isto ele não tem para entregar: a dívida mais a comissão. */
+  maxAmount: number;
+}) {
   const router = useRouter();
   const [method, setMethod] = useState("CASH");
   const [text, setText] = useState("");
@@ -21,14 +32,23 @@ export function ReceiveForm({ displayId, owed, pendingSales }: { displayId: stri
   const [isPending, startTransition] = useTransition();
 
   const amount = text.trim() ? parseMoneyInput(text) : null;
-  const valid = amount !== null && amount > 0 && amount <= owed;
+  const tooMuch = amount !== null && amount > maxAmount;
+  const valid = amount !== null && amount > 0 && !tooMuch;
+  const excess = valid ? round2(amount - owed) : 0;
 
   function submit() {
     if (!valid) return;
+    if (
+      excess > 0 &&
+      !window.confirm(
+        `Receber ${formatBRL(amount)}? Ele deve ${formatBRL(Math.max(0, owed))}. A Eficaz BR fica devendo ${formatBRL(excess)} de comissão a ele.`
+      )
+    )
+      return;
     setFeedback({});
     startTransition(async () => {
       try {
-        const result = await receiveFromDisplayAction(displayId, { paymentMethod: method, amount });
+        const result = await receiveFromDisplayAction(displayId, { paymentMethod: method, amount, confirmedBalance: owed });
         setFeedback(result);
         if (result.success) {
           setText("");
@@ -40,7 +60,8 @@ export function ReceiveForm({ displayId, owed, pendingSales }: { displayId: stri
     });
   }
 
-  if (owed <= 0 && !feedback.success) return null;
+  const open = maxAmount > 0 && (owed > 0 || pendingSales > 0);
+  if (!open && !feedback.success) return null;
 
   return (
     <div className="mt-4 border-t border-border pt-4">
@@ -49,7 +70,7 @@ export function ReceiveForm({ displayId, owed, pendingSales }: { displayId: stri
         <FormBanner message={feedback.error} variant="error" />
         <FormBanner message={feedback.success} variant="success" />
       </div>
-      {owed > 0 && (
+      {open && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -84,8 +105,10 @@ export function ReceiveForm({ displayId, owed, pendingSales }: { displayId: stri
             </Button>
           </div>
           <p className="mt-2 text-sm text-text-secondary" aria-live="polite">
-            {amount !== null && amount > owed
-              ? `O valor passa do que ele deve (${formatBRL(owed)}).`
+            {tooMuch
+              ? `O valor passa de tudo o que ele vendeu e ainda não entregou (${formatBRL(maxAmount)}).`
+              : excess > 0
+              ? `Entra tudo no Caixa dos Expositores. A Eficaz BR fica devendo ${formatBRL(excess)} de comissão a ele.`
               : valid && amount < owed
                 ? `Ele continua devendo ${formatBRL(round2(owed - amount))}.`
                 : "Entra no Caixa dos Expositores."}

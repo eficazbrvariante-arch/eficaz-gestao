@@ -49,6 +49,7 @@ import {
   DISPLAY_STATUS_LABELS,
   MOVEMENT_LABELS,
   PAYMENT_LABELS,
+  paidWithLabel,
 } from "../labels";
 import { OCCURRENCE_LABELS } from "@/modules/displays/occurrences";
 import {
@@ -63,6 +64,8 @@ import { getDisplayHistory } from "@/modules/displays/display-undo";
 import { SalesPanel } from "./sales-panel";
 import { UndoButton } from "./undo-button";
 import { BalancePanel } from "./balance-panel";
+import { hasDisplayCashAccess } from "@/modules/displays/display-cash-service";
+import { PayCommissionForm } from "./pay-commission-form";
 import { ReceiveForm } from "./receive-form";
 import { LoadForm, type LoadPrefill } from "./load-form";
 
@@ -166,11 +169,15 @@ export default async function ExpositorPage({
       : Promise.resolve(null),
   ]);
   const customPeriod = parseCustomPeriod(query.de, query.ate);
-  const [balance, history, customSales] = await Promise.all([
+  const [balance, history, customSales, canPayCommission] = await Promise.all([
     getDisplayBalance(user.tenantId, display.id, pendingPdv),
     getDisplayHistory(user.tenantId, display.id),
     customPeriod ? getDisplaySalesBetween(user.tenantId, display.id, customPeriod) : null,
+    hasDisplayCashAccess(user),
   ]);
+  // O dinheiro e o Pix que ainda estão com ele: a dívida mais a comissão do que está em aberto.
+  const openCommission = display.settlements.reduce((acc, s) => acc + (s.paidAt ? 0 : Number(s.commissionAmount)), pendingPdv.gain);
+  const maxReceivable = Math.max(0, Math.round((balance.balance + openCommission) * 100) / 100);
   const prefill: LoadPrefill | undefined = restockRequest
     ? {
         label: `Carga do pedido de reposição de ${formatDate(restockRequest.createdAt)}`,
@@ -270,7 +277,15 @@ export default async function ExpositorPage({
         />
 
         <BalancePanel balance={balance} pendingSales={pendingPdv.count} sold={pendingPdv.total} commission={pendingPdv.gain}>
-          <ReceiveForm displayId={display.id} owed={balance.balance} pendingSales={pendingPdv.count} />
+          <ReceiveForm
+            displayId={display.id}
+            owed={balance.balance}
+            pendingSales={pendingPdv.count}
+            maxAmount={maxReceivable}
+          />
+          {canPayCommission && (
+            <PayCommissionForm displayId={display.id} amount={Math.max(0, -balance.balance)} pendingSales={pendingPdv.count} />
+          )}
         </BalancePanel>
 
         <section aria-label="Resumo do expositor" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -522,7 +537,7 @@ export default async function ExpositorPage({
             {!retired && (
               <Card id="acerto" className="scroll-mt-20">
                 <SectionTitle icon={ClipboardCheck}>Visita / acerto</SectionTitle>
-                <SettlementForm displayId={display.id} items={items} pendingPdv={pendingPdv} />
+                <SettlementForm displayId={display.id} items={items} pendingPdv={pendingPdv} credit={balance.credit} />
               </Card>
             )}
 
@@ -612,7 +627,7 @@ export default async function ExpositorPage({
                           <td className="py-2 text-right">
                             {s.paidAt ? (
                               <Badge variant="success">
-                                {s.paymentMethod ? PAYMENT_LABELS[s.paymentMethod] : "Sem valor"} ·{" "}
+                                {s.paymentMethod ? paidWithLabel(s.paymentMethod) : "Sem valor"} ·{" "}
                                 {formatDate(s.paidAt)}
                               </Badge>
                             ) : (

@@ -10,7 +10,7 @@ import { round2 } from "./transfer";
  * Desfazer volta tudo o que a ação mudou, na mesma transação, e deixa escrito na
  * auditoria. Acerto e recebimento só se desfazem do mais novo para o mais antigo:
  * um usa o resultado do outro. O Caixa dos Expositores nunca perde lançamento:
- * o recebimento desfeito entra como retirada.
+ * o recebimento desfeito entra como retirada, e a comissão desfeita como entrada.
  */
 
 type Tx = Prisma.TransactionClient;
@@ -32,6 +32,10 @@ class UndoError extends Error {}
 
 /** Mesma observação que o acerto grava ao abater o cartão da máquina da loja. */
 export const CARD_PAYMENT_NOTE = "Vendas no cartão, já recebidas na máquina da Eficaz BR";
+/** Saldo a favor dele que passou de um acerto para o seguinte. */
+export const CREDIT_PAYMENT_NOTE = "Saldo a favor do expositor, usado no acerto seguinte";
+/** Parcelas que o próprio acerto grava: não são recebimento e voltam junto com ele. */
+const AUTO_NOTES = [CARD_PAYMENT_NOTE, CREDIT_PAYMENT_NOTE];
 const UNDO_ACTION = "display.undo";
 const METHOD: Partial<Record<PaymentMethod, string>> = { CASH: "dinheiro", PIX: "Pix", DEBIT: "débito", CREDIT: "crédito" };
 const methodLabel = (method: PaymentMethod) => METHOD[method] ?? "outra forma";
@@ -48,6 +52,7 @@ export function groupReceipts(payments: Payment[]): Receipt[] {
       last &&
       last.userId === p.userId &&
       last.method === p.paymentMethod &&
+      last.amount < 0 === p.amount < 0 &&
       p.at.getTime() - last.at.getTime() <= 5_000 &&
       last.payments.every((other) => other.settlementId !== p.settlementId);
     if (together) {
@@ -62,7 +67,7 @@ export function groupReceipts(payments: Payment[]): Receipt[] {
 
 async function listReceipts(db: Tx, tenantId: string, displayId: string) {
   const rows = await db.settlementPayment.findMany({
-    where: { tenantId, settlement: { displayId }, OR: [{ notes: null }, { notes: { not: CARD_PAYMENT_NOTE } }] },
+    where: { tenantId, settlement: { displayId }, OR: [{ notes: null }, { notes: { notIn: AUTO_NOTES } }] },
     include: { user: { select: { name: true } } },
     orderBy: { createdAt: "asc" },
   });
@@ -119,13 +124,16 @@ export async function getDisplayHistory(tenantId: string, displayId: string): Pr
       key: `r-${r.id}`,
       at: r.at,
       who: r.userName,
-      title: "Valor recebido",
-      detail: `${formatBRL(r.amount)} em ${methodLabel(r.method)}`,
+      title: r.amount < 0 ? "Comissão paga" : "Valor recebido",
+      detail: `${formatBRL(Math.abs(r.amount))} em ${methodLabel(r.method)}`,
       ...(r.at.getTime() === newest && {
         undo: {
           kind: "RECEIPT" as const,
           id: r.id,
-          confirm: `Desfazer este recebimento? ${formatBRL(r.amount)} em ${methodLabel(r.method)} sai do Caixa dos Expositores e volta a ser dívida do expositor.`,
+          confirm:
+            r.amount < 0
+              ? `Desfazer este pagamento? ${formatBRL(-r.amount)} em ${methodLabel(r.method)} volta para o Caixa dos Expositores e a Eficaz BR volta a dever ao expositor.`
+              : `Desfazer este recebimento? ${formatBRL(r.amount)} em ${methodLabel(r.method)} sai do Caixa dos Expositores e a conta dele volta como estava.`,
         },
       }),
     })),
@@ -193,14 +201,18 @@ type DisplayRef = { id: string; code: string };
 const CHANGED = "Este registro mudou agora há pouco. Atualize a tela.";
 const NEWEST_FIRST = "Desfaça primeiro o que foi feito depois disso.";
 
-/** Tira um valor já abatido de um acerto, que volta a ficar em aberto. */
+/** Tira um valor já abatido de um acerto, que volta a ficar em aberto se faltar. */
 async function takeBack(tx: Tx, payment: { id: string; settlementId: string; amount: number }) {
   const removed = await tx.settlementPayment.deleteMany({ where: { id: payment.id } });
   if (removed.count !== 1) throw new UndoError(CHANGED);
-  await tx.displaySettlement.update({
+  const after = await tx.displaySettlement.update({
     where: { id: payment.settlementId },
-    data: { paidAmount: { decrement: payment.amount }, paidAt: null, paymentMethod: null },
+    data: { paidAmount: { decrement: payment.amount } },
+    select: { netAmount: true, paidAmount: true },
   });
+  if (Number(after.paidAmount) < Number(after.netAmount)) {
+    await tx.displaySettlement.update({ where: { id: payment.settlementId }, data: { paidAt: null, paymentMethod: null } });
+  }
 }
 
 async function giveToDisplay(tx: Tx, displayId: string, productId: string, quantity: number) {
@@ -240,21 +252,21 @@ async function undoSettlement(tx: Tx, actor: Actor, display: DisplayRef, id: str
   const unregistered = s.occurrences.filter((o) => o.type === "UNREGISTERED_SALE").reduce((acc, o) => acc + o.quantity, 0);
   if (unregistered !== s.unregisteredItems) throw new UndoError("Este acerto é antigo e não guardou os detalhes para desfazer.");
 
-  // O cartão das vendas abateu este acerto e, se sobrou, os mais antigos: devolve cada parte.
+  // O cartão das vendas e o saldo anterior abateram este acerto; o cartão que sobrou, os mais antigos: devolve cada parte.
   const cardTotal = round2(s.pdvSales.filter((v) => v.paymentMethod === "DEBIT" || v.paymentMethod === "CREDIT").reduce((acc, v) => acc + Number(v.total), 0));
-  const cardPayments = (
+  const autoPayments = (
     await tx.settlementPayment.findMany({
       where: {
-        tenantId, notes: CARD_PAYMENT_NOTE, settlement: { displayId: display.id },
+        tenantId, notes: { in: AUTO_NOTES }, settlement: { displayId: display.id },
         OR: [{ settlementId: id }, ...(olderCount > 0 ? [{ createdAt: { gte: s.createdAt } }] : [])],
       },
     })
-  ).map((p) => ({ id: p.id, settlementId: p.settlementId, amount: Number(p.amount) }));
-  const cardPaid = round2(cardPayments.reduce((acc, p) => acc + p.amount, 0));
+  ).map((p) => ({ id: p.id, settlementId: p.settlementId, amount: Number(p.amount), notes: p.notes }));
+  const cardPaid = round2(autoPayments.filter((p) => p.notes === CARD_PAYMENT_NOTE).reduce((acc, p) => acc + p.amount, 0));
   if (cardPaid > cardTotal || (cardPaid < cardTotal && !s.notes?.includes("Cartão passou do que ele devia"))) {
     throw new UndoError("Não consegui separar o cartão deste acerto com segurança. Nada foi mudado.");
   }
-  for (const p of cardPayments) await takeBack(tx, p);
+  for (const p of autoPayments) await takeBack(tx, p);
 
   for (const o of s.occurrences) {
     if (o.type === "RETURNED") {
@@ -267,7 +279,7 @@ async function undoSettlement(tx: Tx, actor: Actor, display: DisplayRef, id: str
   await tx.displayMovement.deleteMany({ where: { settlementId: id, resellerSaleId: null } });
   await tx.displayMovement.updateMany({ where: { settlementId: id }, data: { settlementId: null } });
   await tx.resellerSale.updateMany({ where: { settlementId: id }, data: { settlementId: null } });
-  const removed = await tx.displaySettlement.deleteMany({ where: { id, paidAmount: round2(Number(s.paidAmount) - cardPayments.filter((p) => p.settlementId === id).reduce((acc, p) => acc + p.amount, 0)) } });
+  const removed = await tx.displaySettlement.deleteMany({ where: { id, paidAmount: round2(Number(s.paidAmount) - autoPayments.filter((p) => p.settlementId === id).reduce((acc, p) => acc + p.amount, 0)) } });
   if (removed.count !== 1) throw new UndoError(CHANGED);
 
   const sales = s.pdvSales.map((v) => v.number).sort((a, b) => a - b).join(", ");
@@ -283,19 +295,21 @@ async function undoReceipt(tx: Tx, actor: Actor, display: DisplayRef, id: string
   const newer = await tx.displaySettlement.count({ where: { tenantId, displayId: display.id, createdAt: { gt: receipt.at } } });
   if (receipts[0].id !== id || newer > 0) throw new UndoError(NEWEST_FIRST);
 
-  // Só desfaz o que entrou no Caixa dos Expositores com este mesmo valor.
+  const payout = receipt.amount < 0;
+  const amount = Math.abs(receipt.amount);
+  // Só desfaz o que passou pelo Caixa dos Expositores com este mesmo valor.
   const entry = receipt.userId
     ? await tx.displayCashEntry.findFirst({
         where: {
-          tenantId, type: "IN", amount: receipt.amount, paymentMethod: receipt.method, userId: receipt.userId,
+          tenantId, type: payout ? "OUT" : "IN", amount, paymentMethod: receipt.method, userId: receipt.userId,
           createdAt: { gte: new Date(receipt.at.getTime() - 60_000), lte: new Date(receipt.at.getTime() + 60_000) },
         },
       })
     : null;
   if (!entry || receipt.payments.some((p) => p.cashMovementId)) {
-    throw new UndoError("Este recebimento não entrou no Caixa dos Expositores. Não dá para desfazer por aqui.");
+    throw new UndoError("Este valor não passou pelo Caixa dos Expositores. Não dá para desfazer por aqui.");
   }
-  if (receipt.method === "CASH") {
+  if (receipt.method === "CASH" && !payout) {
     // Mesma trava das retiradas: o caixa não fica negativo.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`display-cash:${tenantId}`}))`;
     const rows = await tx.displayCashEntry.groupBy({ by: ["type"], where: { tenantId, paymentMethod: "CASH" }, _sum: { amount: true } });
@@ -308,11 +322,13 @@ async function undoReceipt(tx: Tx, actor: Actor, display: DisplayRef, id: string
   for (const p of receipt.payments) await takeBack(tx, p);
   await tx.displayCashEntry.create({
     data: {
-      tenantId, type: "OUT", amount: receipt.amount, paymentMethod: receipt.method,
-      description: `Recebimento desfeito: expositor ${display.code}`, settlementId: null, userId: actor.id, userName: actor.name,
+      tenantId, type: payout ? "IN" : "OUT", amount, paymentMethod: receipt.method,
+      description: `${payout ? "Comissão desfeita" : "Recebimento desfeito"}: expositor ${display.code}`, settlementId: null, userId: actor.id, userName: actor.name,
     },
   });
-  return `Recebimento de ${formatBRL(receipt.amount)} em ${methodLabel(receipt.method)} desfeito. Voltou a ser dívida do expositor.`;
+  return payout
+    ? `Comissão de ${formatBRL(amount)} em ${methodLabel(receipt.method)} desfeita. A Eficaz BR voltou a dever ao expositor.`
+    : `Recebimento de ${formatBRL(amount)} em ${methodLabel(receipt.method)} desfeito. A conta do expositor voltou como estava.`;
 }
 
 async function undoMovement(tx: Tx, actor: Actor, display: DisplayRef, id: string) {
