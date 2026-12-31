@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
-import { currentMonthStartISO, monthRange, todayRange } from "@/lib/format";
+import { addDaysISO, currentMonthStartISO, monthRange, periodRange, todayISO, todayRange } from "@/lib/format";
 import { mobileRestockSchema, mobileSaleSchema } from "@/lib/validations/br-mobile";
 import { round2 } from "@/modules/displays/transfer";
 import { createResellerSale, getResellerReceipt } from "@/modules/reseller-portal/pdv-service";
@@ -183,6 +183,23 @@ export async function listMobileRestocks(tenantId: string, resellerId: string, o
 
 // ---------------------------------------------------------------- Painel da loja
 
+/** Últimos dias com venda somada por dia, no fuso da loja. Dia sem venda vem zerado. */
+export async function getMobileTrend(tenantId: string, days = 7) {
+  const today = todayISO();
+  const from = addDaysISO(today, 1 - days);
+  const { start, end } = periodRange(from, today);
+  const sales = await prisma.resellerSale.findMany({
+    where: { tenantId, reseller: { channel: "MOBILE" }, status: "COMPLETED", createdAt: { gte: start, lt: end } },
+    select: { createdAt: true, total: true },
+  });
+  return Array.from({ length: days }, (_, index) => {
+    const date = addDaysISO(from, index);
+    const mine = sales.filter((s) => todayISO(s.createdAt) === date);
+    return { date, count: mine.length, total: round2(mine.reduce((acc, s) => acc + Number(s.total), 0)) };
+  });
+}
+export type TrendDay = Awaited<ReturnType<typeof getMobileTrend>>[number];
+
 /** Resumo de todos os motoboys para a tela principal do BR Mobile. */
 export async function getMobileActivity(tenantId: string) {
   const channel = { channel: "MOBILE" as const };
@@ -192,7 +209,22 @@ export async function getMobileActivity(tenantId: string) {
       _sum: { total: true },
       _count: true,
     });
-  const [today, month, requests] = await Promise.all([
+  const [ranking, unchecked, disputes, today, month, requests] = await Promise.all([
+    prisma.resellerSale.groupBy({
+      by: ["resellerId"],
+      where: { tenantId, reseller: channel, status: "COMPLETED", createdAt: { gte: monthRange(currentMonthStartISO()).start } },
+      _sum: { total: true },
+      _count: true,
+      orderBy: { _sum: { total: "desc" } },
+      take: 5,
+    }),
+    // Pix e cartão que a loja ainda não achou na maquininha.
+    prisma.resellerSale.aggregate({
+      where: { tenantId, reseller: channel, status: "COMPLETED", paymentMethod: { not: "CASH" }, settlementId: null, machineCheckedAt: null },
+      _sum: { total: true },
+      _count: true,
+    }),
+    prisma.saleDispute.count({ where: { tenantId, resolvedAt: null, sale: { reseller: channel } } }),
     sales(todayRange()),
     sales(monthRange(currentMonthStartISO())),
     prisma.restockRequest.findMany({
@@ -204,5 +236,9 @@ export async function getMobileActivity(tenantId: string) {
     today: { sales: today._count, total: Number(today._sum.total ?? 0) },
     month: { sales: month._count, total: Number(month._sum.total ?? 0) },
     requestsFrom: requests.map((r) => r.resellerId),
+    unchecked: { sales: unchecked._count, total: Number(unchecked._sum.total ?? 0) },
+    openDisputes: disputes,
+    /** Quem mais vendeu no mês. */
+    ranking: ranking.map((r) => ({ resellerId: r.resellerId, sales: r._count, total: Number(r._sum.total ?? 0) })),
   };
 }

@@ -92,7 +92,7 @@ export default async function RevendedorPage({ params }: { params: Promise<{ id:
       : { label: "Acesso bloqueado", variant: "warning" as const };
 
   return (
-    <div className="space-y-4">
+    <div data-mve="R9" className="space-y-4">
       <PageHeader
         title={
           <span className="flex flex-wrap items-center gap-2">

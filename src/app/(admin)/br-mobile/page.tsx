@@ -1,5 +1,8 @@
 import Link from "next/link";
-import { Backpack, ChartColumn, ChevronRight, HandCoins, PackagePlus, Plus, Receipt, ShieldCheck, Tag, TriangleAlert, Truck, UserCheck, Users, Wallet } from "lucide-react";
+import {
+  Backpack, Bell, ChartColumn, ChevronRight, HandCoins, PackagePlus, Plus, Receipt, ShieldCheck, Tag, TriangleAlert, Trophy, Truck, UserCheck, Users,
+  Wallet, Zap, type LucideIcon,
+} from "lucide-react";
 import { requireUser } from "@/lib/session";
 import { canEditBrMobile, canManageBrMobile, canManageBrMobileMoney } from "@/lib/permissions";
 import { formatBRL } from "@/lib/format";
@@ -7,9 +10,13 @@ import { clsx } from "@/lib/clsx";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { getMobileActivity, getOpenBalances } from "@/modules/br-mobile/mobile-sales-service";
+import { prisma } from "@/lib/prisma";
+import { getCashBoxBalance } from "@/modules/displays/display-cash-service";
+import { getMobileActivity, getMobileTrend, getOpenBalances } from "@/modules/br-mobile/mobile-sales-service";
 import { listCatalogCategories, listMobileResellers } from "@/modules/br-mobile/mobile-service";
-import { SectionTitle, StatTile } from "../dashboard/dashboard-ui";
+import { AlertsPanel, type DashboardAlert } from "../dashboard/alerts-panel";
+import { RankBadge, SectionTitle, StatTile } from "../dashboard/dashboard-ui";
+import { TrendChart } from "./trend-chart";
 import { RESELLER_STATUS_BADGE, RESELLER_STATUS_LABELS } from "../expositores/labels";
 import { NoBrMobilePermission, PersonPhoto } from "./ui";
 
@@ -20,63 +27,75 @@ export default async function BrMobilePage() {
   const user = await requireUser();
   if (!canManageBrMobile(user.role)) return <NoBrMobilePermission />;
   const canEdit = canEditBrMobile(user.role);
-  const [rows, categories, activity] = await Promise.all([
+  const seesMoney = canManageBrMobileMoney(user.role);
+  const [trend, cashBox, rows, categories, activity] = await Promise.all([
+    getMobileTrend(user.tenantId),
+    seesMoney ? getCashBoxBalance(prisma, user.tenantId, "MOBILE") : 0,
     listMobileResellers(user.tenantId),
     listCatalogCategories(user.tenantId),
     getMobileActivity(user.tenantId),
   ]);
   const requests = activity.requestsFrom.length;
-  const seesMoney = canManageBrMobileMoney(user.role);
   const balances = seesMoney ? await getOpenBalances(user.tenantId, rows.map((r) => r.id)) : null;
   const dues = [...(balances?.values() ?? [])].map((b) => b.due);
   const toReceive = dues.reduce((acc, due) => acc + Math.max(0, due), 0);
   const toPay = dues.reduce((acc, due) => acc + Math.max(0, -due), 0);
   const active = rows.filter((r) => r.status === "ACTIVE").length;
-  const problems = rows.reduce((acc, r) => acc + r.problems, 0);
   const catalogSize = categories.filter((c) => c.mobileCatalog).length;
+  const waiting = rows.reduce((acc, r) => acc + r.waiting, 0);
+  const nameOf = new Map(rows.map((r) => [r.id, r.name]));
+
+  const alerts: DashboardAlert[] = [];
+  for (const r of rows.filter((r) => r.problems > 0)) {
+    alerts.push({ key: `problema-${r.id}`, tone: "danger", title: `Envio com problema: ${r.name}`, detail: "Veio diferente. Decida o que faltou.", href: `/br-mobile/${r.id}` });
+  }
+  for (const id of new Set(activity.requestsFrom)) {
+    alerts.push({ key: `pedido-${id}`, tone: "warning", title: `Pedido de reposição: ${nameOf.get(id) ?? "motoboy"}`, href: `/br-mobile/${id}` });
+  }
+  if (waiting > 0) {
+    alerts.push({ key: "esperando", tone: "warning", title: waiting === 1 ? "1 envio esperando ele confirmar" : `${waiting} envios esperando eles confirmarem` });
+  }
+  if (seesMoney && activity.unchecked.sales > 0) {
+    alerts.push({
+      key: "maquininha", tone: "warning", title: `Conferir na maquininha: ${activity.unchecked.sales} venda(s)`,
+      detail: `${formatBRL(activity.unchecked.total)} em Pix e cartão. Confira no acerto de cada um.`,
+    });
+  }
+  if (seesMoney && activity.openDisputes > 0) {
+    alerts.push({ key: "estornos", tone: "warning", title: `Estornos ou contestações sem decisão: ${activity.openDisputes}` });
+  }
+
+  const shortcuts: { label: string; href: string; icon: LucideIcon; primary?: boolean }[] = [
+    ...(canEdit ? [{ label: "Novo motoboy", href: "/br-mobile/novo", icon: Plus, primary: true }] : []),
+    ...(seesMoney
+      ? [
+          { label: "Caixa dos Motoboys", href: "/br-mobile/caixa", icon: Wallet },
+          { label: "Resultados", href: "/br-mobile/resultados", icon: ChartColumn },
+          { label: "Patrimônio", href: "/br-mobile/patrimonio", icon: ShieldCheck },
+        ]
+      : []),
+    ...(canEdit ? [{ label: "Catálogo", href: "/br-mobile/catalogo", icon: Tag }] : []),
+  ];
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="BR Mobile — Motoboys"
-        description="A loja que vai até você."
-        actions={
-          canEdit && (
-            <>
-              {seesMoney && (
-                <>
-                  <Link href="/br-mobile/resultados" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-surface-elevated px-4 text-sm font-semibold text-foreground hover:bg-surface-hover">
-                    <ChartColumn aria-hidden="true" className="h-4 w-4" />
-                    Resultados
-                  </Link>
-                  <Link href="/br-mobile/patrimonio" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-surface-elevated px-4 text-sm font-semibold text-foreground hover:bg-surface-hover">
-                    <ShieldCheck aria-hidden="true" className="h-4 w-4" />
-                    Patrimônio
-                  </Link>
-                  <Link href="/br-mobile/caixa" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-surface-elevated px-4 text-sm font-semibold text-foreground hover:bg-surface-hover">
-                    <Wallet aria-hidden="true" className="h-4 w-4" />
-                    Caixa dos Motoboys
-                  </Link>
-                </>
-              )}
-              <Link
-                href="/br-mobile/catalogo"
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-surface-elevated px-4 text-sm font-semibold text-foreground hover:bg-surface-hover"
-              >
-                <Tag aria-hidden="true" className="h-4 w-4" />
-                Catálogo
-              </Link>
+      <div data-mve="M1">
+        <PageHeader
+          title="BR Mobile — Motoboys"
+          description="A loja que vai até você."
+          actions={
+            canEdit && (
               <Link
                 href="/br-mobile/novo"
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-brand-contrast hover:bg-brand-hover"
+                className="hidden min-h-11 items-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-brand-contrast hover:bg-brand-hover md:flex"
               >
                 <Plus aria-hidden="true" className="h-4 w-4" />
                 Novo motoboy
               </Link>
-            </>
-          )
-        }
-      />
+            )
+          }
+        />
+      </div>
 
       {catalogSize === 0 && (
         <p className="flex items-start gap-2 rounded-xl border border-warning/50 bg-warning/10 px-4 py-3 text-sm text-foreground">
@@ -94,38 +113,110 @@ export default async function BrMobilePage() {
         </p>
       )}
 
-      <section aria-label="Resumo" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <section data-mve="M2" aria-label="Indicadores" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatTile label="Vendas hoje" value={seesMoney ? formatBRL(activity.today.total) : activity.today.sales} tone="green" icon={Receipt}>
-          <p className="mt-1 text-xs text-text-secondary">
-            {seesMoney ? `${activity.today.sales} hoje · ${formatBRL(activity.month.total)} no mês` : `${activity.month.sales} no mês`}
-          </p>
+          <p className="mt-1 text-xs text-text-secondary">{activity.today.sales === 1 ? "1 venda" : `${activity.today.sales} vendas`}</p>
         </StatTile>
-        {balances && (
-          <StatTile label="A receber deles" value={formatBRL(toReceive)} tone={toReceive > 0 ? "amber" : "teal"} icon={HandCoins}>
-            <p className="mt-1 text-xs text-text-secondary">A pagar a eles: {formatBRL(toPay)}</p>
-          </StatTile>
-        )}
-        <StatTile label="Pedidos de reposição" value={requests} tone={requests > 0 ? "amber" : "teal"} icon={PackagePlus}>
-          <p className="mt-1 text-xs text-text-secondary">{requests > 0 ? "Aguardando você" : "Nenhum em aberto"}</p>
+        <StatTile label="Vendas no mês" value={seesMoney ? formatBRL(activity.month.total) : activity.month.sales} tone="blue" icon={ChartColumn}>
+          <p className="mt-1 text-xs text-text-secondary">{activity.month.sales === 1 ? "1 venda" : `${activity.month.sales} vendas`}</p>
         </StatTile>
-        <StatTile label="Motoboys ativos" value={active} tone="green" icon={UserCheck}>
+        <StatTile label="Motoboys ativos" value={active} tone="teal" icon={UserCheck}>
           <p className="mt-1 text-xs text-text-secondary">
             {rows.length} no total · {rows.length - active} fora de atividade
           </p>
         </StatTile>
-        <StatTile label="Nas mochilas" value={formatBRL(sum(rows, "backpack", "value"))} tone="blue" icon={Backpack}>
-          <p className="mt-1 text-xs text-text-secondary">{sum(rows, "backpack", "units")} un. · preço de venda</p>
-        </StatTile>
-        <StatTile label="A caminho" value={formatBRL(sum(rows, "transit", "value"))} tone="amber" icon={Truck}>
-          <p className="mt-1 text-xs text-text-secondary">{sum(rows, "transit", "units")} un. sem confirmação</p>
-        </StatTile>
-        <StatTile label="Envios com problema" value={problems} tone={problems > 0 ? "red" : "teal"} icon={TriangleAlert}>
-          <p className="mt-1 text-xs text-text-secondary">{problems > 0 ? "Precisa de você" : "Tudo certo"}</p>
+        <StatTile label="Pedidos de reposição" value={requests} tone={requests > 0 ? "amber" : "teal"} icon={PackagePlus}>
+          <p className="mt-1 text-xs text-text-secondary">{requests > 0 ? "Aguardando você" : "Nenhum em aberto"}</p>
         </StatTile>
       </section>
 
-      <Card>
-        <SectionTitle icon={Users}>Motoboys</SectionTitle>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
+        <Card data-mve="M5">
+          <SectionTitle icon={Bell}>Avisos e pendências{alerts.length > 0 && ` (${alerts.length})`}</SectionTitle>
+          <AlertsPanel alerts={alerts} />
+        </Card>
+
+        {shortcuts.length > 0 && (
+          <Card data-mve="M3">
+            <SectionTitle icon={Zap}>Acessos rápidos</SectionTitle>
+            <nav aria-label="Acessos rápidos dos motoboys" className="grid grid-cols-2 gap-2">
+              {shortcuts.map((s) => (
+                <Link
+                  key={s.href}
+                  href={s.href}
+                  className={clsx(
+                    "flex min-h-14 items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold",
+                    s.primary
+                      ? "border-brand bg-brand text-brand-contrast hover:bg-brand-hover"
+                      : "border-border bg-surface-elevated text-foreground hover:border-border-active hover:bg-surface-hover"
+                  )}
+                >
+                  <s.icon aria-hidden="true" className="h-5 w-5 shrink-0" />
+                  {s.label}
+                </Link>
+              ))}
+            </nav>
+          </Card>
+        )}
+
+        {balances && (
+          <Card data-mve="M6">
+            <SectionTitle icon={HandCoins}>Financeiro</SectionTitle>
+            <dl className="space-y-2 text-sm">
+              {(
+                [
+                  ["Eles entregam à loja", toReceive],
+                  ["A loja paga a eles", toPay],
+                  ["Dinheiro no Caixa dos Motoboys", cashBox],
+                  ["Pix e cartão a conferir", activity.unchecked.total],
+                ] as const
+              ).map(([label, value]) => (
+                <div key={label} className="flex items-baseline justify-between gap-3 rounded-lg bg-surface-elevated px-3 py-2">
+                  <dt className="text-foreground">{label}</dt>
+                  <dd className="shrink-0 text-base font-bold tabular-nums text-foreground">{formatBRL(value)}</dd>
+                </div>
+              ))}
+            </dl>
+          </Card>
+        )}
+
+        <Card data-mve="M4">
+          <SectionTitle icon={Trophy}>Quem mais vendeu no mês</SectionTitle>
+          {activity.ranking.length === 0 ? (
+            <p className="text-sm text-text-secondary">Nenhuma venda neste mês ainda.</p>
+          ) : (
+            <ol className="space-y-3 text-sm">
+              {activity.ranking.map((r, index) => (
+                <li key={r.resellerId} className="flex items-center gap-3">
+                  <RankBadge position={index + 1} />
+                  <Link href={`/br-mobile/${r.resellerId}`} className="min-w-0 flex-1 truncate text-foreground hover:underline">
+                    {nameOf.get(r.resellerId)}
+                  </Link>
+                  <span className="shrink-0 font-semibold tabular-nums text-foreground">
+                    {seesMoney ? formatBRL(r.total) : r.sales === 1 ? "1 venda" : `${r.sales} vendas`}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Card>
+
+        <Card data-mve="M8" className="xl:col-span-2">
+          <SectionTitle icon={ChartColumn}>Vendas nos últimos 7 dias</SectionTitle>
+          <TrendChart days={trend} showMoney={seesMoney} />
+        </Card>
+      </div>
+
+      <Card data-mve="M7">
+        <SectionTitle icon={Users}>Motoboys e mochilas</SectionTitle>
+        <div className="mb-4 grid grid-cols-2 gap-3">
+          <StatTile label="Nas mochilas" value={formatBRL(sum(rows, "backpack", "value"))} tone="blue" icon={Backpack}>
+            <p className="mt-1 text-xs text-text-secondary">{sum(rows, "backpack", "units")} un. · preço de venda</p>
+          </StatTile>
+          <StatTile label="A caminho" value={formatBRL(sum(rows, "transit", "value"))} tone="amber" icon={Truck}>
+            <p className="mt-1 text-xs text-text-secondary">{sum(rows, "transit", "units")} un. sem confirmação</p>
+          </StatTile>
+        </div>
         {rows.length === 0 ? (
           <p className="text-sm text-text-secondary">Nenhum motoboy cadastrado ainda.</p>
         ) : (

@@ -236,21 +236,23 @@ export default async function ExpositoresPage() {
   return (
     <CostVisibilityProvider>
       <div className="space-y-4">
-        <PageHeader
-          title="Expositores"
-          description="Mercadoria em consignação nos pontos parceiros: carga, visita, acerto e recebimento."
-          actions={
-            <Link
-              href="/expositores/novo"
-              className="hidden min-h-10 items-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-brand-contrast hover:bg-brand-hover md:flex"
-            >
-              <Plus aria-hidden="true" className="h-4 w-4" />
-              Novo expositor
-            </Link>
-          }
-        />
+        <div data-mve="R1">
+          <PageHeader
+            title="Expositores"
+            description="Mercadoria em consignação nos pontos parceiros: carga, visita, acerto e recebimento."
+            actions={
+              <Link
+                href="/expositores/novo"
+                className="hidden min-h-10 items-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-brand-contrast hover:bg-brand-hover md:flex"
+              >
+                <Plus aria-hidden="true" className="h-4 w-4" />
+                Novo expositor
+              </Link>
+            }
+          />
+        </div>
 
-        <section aria-label="Indicadores principais">
+        <section data-mve="R2" aria-label="Indicadores principais">
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
             {stats.map((stat, index) => (
               <div key={stat.label} className={clsx("grid", index === 0 && "col-span-2 md:col-span-1")}>
@@ -268,7 +270,7 @@ export default async function ExpositoresPage() {
         </section>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
-          <Card className={clsx(toVisit.length > 0 && "border-amber-400/70")}>
+          <Card data-mve="R6" className={clsx(toVisit.length > 0 && "border-amber-400/70")}>
             <SectionTitle icon={Store}>Situação dos expositores</SectionTitle>
             <div
               className={clsx(
@@ -346,12 +348,12 @@ export default async function ExpositoresPage() {
             )}
           </Card>
 
-          <Card>
+          <Card data-mve="R5">
             <SectionTitle icon={Bell}>Avisos e pendências{alerts.length > 0 && ` (${alerts.length})`}</SectionTitle>
             <AlertsPanel alerts={alerts} />
           </Card>
 
-          <Card className="lg:col-span-2 xl:col-span-1">
+          <Card data-mve="R3" className="lg:col-span-2 xl:col-span-1">
             <SectionTitle icon={Zap}>Acessos rápidos</SectionTitle>
             <nav aria-label="Acessos rápidos de Expositores" className="grid grid-cols-2 gap-2 lg:grid-cols-4 xl:grid-cols-2">
               {shortcuts.map(({ label, hint, href, icon: Icon, primary }) => (
@@ -374,7 +376,7 @@ export default async function ExpositoresPage() {
           </Card>
         </div>
 
-        <section aria-labelledby="todos-expositores">
+        <section data-mve="R7" aria-labelledby="todos-expositores">
           <h2 id="todos-expositores" className="mb-3 flex items-center gap-2 text-base font-semibold text-foreground">
             <Store aria-hidden="true" className="h-5 w-5 shrink-0 text-brand" />
             Todos os expositores ({displays.length})
@@ -508,7 +510,7 @@ export default async function ExpositoresPage() {
 
         <div className={clsx("grid grid-cols-1 gap-4 lg:grid-cols-2", indicators && "xl:grid-cols-3")}>
           {indicators && (
-            <Card>
+            <Card data-mve="R4">
               <SectionTitle icon={Trophy}>Quem mais vendeu no mês</SectionTitle>
               {ranking.length === 0 ? (
                 <p className="text-sm text-text-secondary">Nenhuma venda nos expositores neste mês ainda.</p>
@@ -539,7 +541,7 @@ export default async function ExpositoresPage() {
             </Card>
           )}
 
-          <Card>
+          <Card data-mve="R8">
             <SectionTitle icon={Users}>Revendedores</SectionTitle>
             <div className="grid grid-cols-2 gap-2">
               {(Object.keys(RESELLER_STATUS_LABELS) as (keyof typeof RESELLER_STATUS_LABELS)[]).map((status) => (
