@@ -4,6 +4,11 @@ import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { formatBRL, formatDateTime, formatISODate, periodRange, todayISO } from "@/lib/format";
 import { canCancelSale, canManageRepairOrders, canReviseSale, canSell, canViewAllSales } from "@/lib/permissions";
+import { MAX_SEARCH_LENGTH, parseSaleSearch } from "@/modules/sales/sale-search";
+import { SALE_SEARCH_LIMIT, searchSaleIds } from "@/modules/sales/sale-search-service";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { PeriodPicker } from "../relatorios/report-nav";
 
 const STATUS_FILTERS = [
@@ -28,9 +33,9 @@ const SELLER_RECENT_LIMIT = 30;
 export default async function VendasPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; cashRegisterId?: string; de?: string; ate?: string }>;
+  searchParams: Promise<{ status?: string; cashRegisterId?: string; de?: string; ate?: string; q?: string | string[] }>;
 }) {
-  const { status, cashRegisterId, de, ate } = await searchParams;
+  const { status, cashRegisterId, de, ate, q: rawQ } = await searchParams;
   const user = await requireUser();
 
   const seeAll = canViewAllSales(user.role);
@@ -87,6 +92,17 @@ export default async function VendasPage({
   // pagamento de OS não tem o conceito de "venda cancelada".
   const showOsRows = canManageRepairOrders(user.role) && status !== "CANCELLED";
 
+  // Busca em todos os dias: só Admin/Gerente. Para os outros o `q` da URL é
+  // ignorado, e continua valendo só o caixa aberto.
+  const q = seeAll && !isSpecificRegisterView && typeof rawQ === "string" ? rawQ.trim().slice(0, MAX_SEARCH_LENGTH) : "";
+  const searchTerm = parseSaleSearch(q);
+  const found = searchTerm
+    ? await searchSaleIds(user.tenantId, searchTerm, {
+        status: status === "COMPLETED" || status === "CANCELLED" ? status : undefined,
+        includeOs: showOsRows,
+      })
+    : null;
+
   // Colaborador (quem não é Admin/Gerente) só enxerga as últimas
   // `SELLER_RECENT_LIMIT` vendas do caixa aberto. Admin/Gerente seguem com até 100.
   const rowLimit = seeAll ? 100 : SELLER_RECENT_LIMIT;
@@ -97,7 +113,11 @@ export default async function VendasPage({
         tenantId: user.tenantId,
         ...(filterCashRegisterId ? { cashRegisterId: filterCashRegisterId } : {}),
         ...(status === "COMPLETED" || status === "CANCELLED" ? { status } : {}),
-        ...(isSpecificRegisterView ? {} : { createdAt: { gte: start, lt: end } }),
+        ...(found
+          ? { id: { in: found.saleIds } }
+          : isSpecificRegisterView
+            ? {}
+            : { createdAt: { gte: start, lt: end } }),
       },
       include: {
         customer: { select: { name: true } },
@@ -120,7 +140,11 @@ export default async function VendasPage({
           where: {
             tenantId: user.tenantId,
             ...(filterCashRegisterId ? { cashRegisterId: filterCashRegisterId } : {}),
-            ...(isSpecificRegisterView ? {} : { createdAt: { gte: start, lt: end } }),
+            ...(found
+              ? { id: { in: found.osPaymentIds } }
+              : isSpecificRegisterView
+                ? {}
+                : { createdAt: { gte: start, lt: end } }),
             repairOrder: { status: { not: "CANCELLED" } },
           },
           include: {
@@ -211,7 +235,9 @@ export default async function VendasPage({
         <div>
           <h1 className="text-xl font-semibold text-foreground">Vendas</h1>
           <p className="text-sm text-text-muted">
-            {isSpecificRegisterView
+            {found
+              ? "Busca em todos os dias."
+              : isSpecificRegisterView
               ? "Vendas deste caixa."
               : `${!seeAll ? `Últimas ${SELLER_RECENT_LIMIT} vendas do caixa aberto` : "Histórico de vendas"} · ${formatISODate(period.from)}${period.from !== period.to ? ` a ${formatISODate(period.to)}` : ""}`}
           </p>
@@ -243,7 +269,50 @@ export default async function VendasPage({
         </div>
       )}
 
-      {!isSpecificRegisterView && (
+      {seeAll && !isSpecificRegisterView && (
+        <form action="/vendas" role="search" className="mb-4 rounded-xl border border-border bg-surface p-4 shadow-sm">
+          {status && <input type="hidden" name="status" value={status} />}
+          <Label htmlFor="busca-vendas">Buscar venda em todos os dias</Label>
+          <div className="flex flex-wrap gap-2">
+            {/* A `key` faz o campo acompanhar a URL ao limpar a busca. */}
+            <Input
+              key={q}
+              id="busca-vendas"
+              name="q"
+              type="search"
+              defaultValue={q}
+              maxLength={MAX_SEARCH_LENGTH}
+              autoComplete="off"
+              placeholder="Ex.: 11703, Maria, película"
+              aria-describedby="busca-vendas-ajuda"
+              className="min-h-11 min-w-0 flex-1 basis-56"
+            />
+            <Button type="submit" fullWidth={false} className="min-h-11 px-6">
+              Buscar
+            </Button>
+            {found && (
+              <Link
+                href={status ? `/vendas?status=${encodeURIComponent(status)}` : "/vendas"}
+                className="flex min-h-11 items-center rounded-md border border-border px-4 text-sm font-medium text-foreground hover:bg-surface-hover"
+              >
+                Limpar busca
+              </Link>
+            )}
+          </div>
+          <p id="busca-vendas-ajuda" className="mt-2 text-xs text-text-secondary">
+            Número da venda, cliente, telefone, CPF, produto, vendedor ou valor (ex.: 50,00).
+          </p>
+          {found && (
+            <p role="status" className="mt-3 text-sm font-semibold text-foreground">
+              {found.hasMore
+                ? `Muitos resultados: mostrando só os mais novos (até ${SALE_SEARCH_LIMIT}). Digite mais alguma coisa para achar a venda certa.`
+                : `${rows.length} ${rows.length === 1 ? "resultado" : "resultados"} para “${q}”.`}
+            </p>
+          )}
+        </form>
+      )}
+
+      {!isSpecificRegisterView && !found && (
         <PeriodPicker period={period} extraParams={{ status }} />
       )}
 
@@ -253,7 +322,9 @@ export default async function VendasPage({
           const query = new URLSearchParams();
           if (filter.value) query.set("status", filter.value);
           if (viewedRegister) query.set("cashRegisterId", viewedRegister.id);
-          if (!isSpecificRegisterView) {
+          if (found) {
+            query.set("q", q);
+          } else if (!isSpecificRegisterView) {
             query.set("de", period.from);
             query.set("ate", period.to);
           }
@@ -349,7 +420,9 @@ export default async function VendasPage({
             {rows.length === 0 && (
               <tr>
                 <td colSpan={showOsRows ? 9 : 8} className="px-4 py-6 text-center text-slate-400">
-                  {isSpecificRegisterView
+                  {found
+                    ? "Nenhuma venda encontrada."
+                    : isSpecificRegisterView
                     ? "Nenhuma venda registrada ainda."
                     : "Nenhuma venda encontrada nesse período."}
                 </td>
