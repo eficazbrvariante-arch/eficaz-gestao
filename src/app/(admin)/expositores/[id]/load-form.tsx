@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { QrCode, Search, Trash2 } from "lucide-react";
 import { clsx } from "@/lib/clsx";
+import { useRequestKey } from "@/lib/use-request-key";
 import { formatBRL } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -159,6 +160,7 @@ export function LoadForm({
   prefill?: LoadPrefill;
 }) {
   const router = useRouter();
+  const { key, renew } = useRequestKey();
   const searchRef = useRef<HTMLInputElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const [term, setTerm] = useState("");
@@ -268,12 +270,12 @@ export function LoadForm({
             saveAsResellerPrice &&
             (c.price !== c.line.product.resellerPrice || c.transfer !== c.line.product.resellerTransfer),
         };
-        let result = await loadDisplayAction(displayId, { ...payload, overrideBlock: override === true });
+        let result = await loadDisplayAction(displayId, { ...payload, overrideBlock: override === true }, `${key}:${payload.productId}`);
         if (result.error?.startsWith("Reposição bloqueada") && canOverrideBlock && override === null) {
           override = window.confirm(`${result.error}
 
 Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
-          if (override) result = await loadDisplayAction(displayId, { ...payload, overrideBlock: true });
+          if (override) result = await loadDisplayAction(displayId, { ...payload, overrideBlock: true }, `${key}:${payload.productId}`);
         }
         if (result.error) {
           failed.push(c.line);
@@ -283,6 +285,7 @@ Liberar esta carga mesmo assim? Fica registrado na auditoria.`);
         }
       }
       setLines(failed);
+      renew();
       if (failed.length === 0) setRestockRequestId(undefined);
       setFeedback({
         success: sent > 0 ? `${sent} produto(s) enviados para o expositor.` : undefined,

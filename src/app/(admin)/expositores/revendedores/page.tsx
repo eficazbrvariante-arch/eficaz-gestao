@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ChevronRight, Handshake, MapPin, MessageCircle, Plus, Sparkles, Store, UserCheck, UserX, Users, type LucideIcon } from "lucide-react";
+import { ChevronRight, CirclePause, Handshake, Hourglass, MapPin, MessageCircle, Plus, Sparkles, Store, UserCheck, UserX, Users, type LucideIcon } from "lucide-react";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageDisplays } from "@/lib/permissions";
@@ -18,6 +18,8 @@ const STATUS_LOOK: Record<Status, { icon: LucideIcon; ink: string }> = {
   PROSPECT: { icon: Sparkles, ink: "text-sky-300" },
   NEGOTIATING: { icon: Handshake, ink: "text-amber-300" },
   ACTIVE: { icon: UserCheck, ink: "text-green-300" },
+  SUSPENDED: { icon: CirclePause, ink: "text-red-300" },
+  CLOSING: { icon: Hourglass, ink: "text-amber-300" },
   INACTIVE: { icon: UserX, ink: "text-text-secondary" },
 };
 

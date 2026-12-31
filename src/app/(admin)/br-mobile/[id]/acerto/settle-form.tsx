@@ -29,7 +29,7 @@ export function SettleForm({ resellerId, due, pixKey }: { resellerId: string; du
     if (value === null || (size > 0 && value <= 0)) return setError("Informe o valor.");
     if (rest < 0) return setError(`O valor passa do que falta acertar (${formatBRL(size)}).`);
     const what = size === 0 ? "Fechar esta conta zerada?" : paying ? `Você já pagou ${formatBRL(value)} a ele?` : `Você já recebeu ${formatBRL(value)} dele?`;
-    if (!window.confirm(`${what} O acerto não pode ser desfeito.`)) return;
+    if (!window.confirm(what)) return;
     setError(undefined);
     startTransition(async () => {
       const result = await settleMobileAction(resellerId, { expectedDue: due, amount: value, paymentMethod: method, notes });

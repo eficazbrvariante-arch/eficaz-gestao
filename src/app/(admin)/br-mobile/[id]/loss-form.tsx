@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRequestKey } from "@/lib/use-request-key";
 import { formatBRL } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { FormBanner } from "@/components/ui/form-banner";
@@ -15,6 +16,7 @@ type Type = "LOST" | "THEFT" | "DAMAGED";
 /** Formulário de perda, furto ou avaria de um produto da mochila. */
 export function LossForm({ resellerId, products }: { resellerId: string; products: { productId: string; name: string; quantity: number; transfer: number }[] }) {
   const panelSaved = useEditPanel();
+  const { key } = useRequestKey();
   const [productId, setProductId] = useState(products[0]?.productId ?? "");
   const [type, setType] = useState<Type>("DAMAGED");
   const [quantity, setQuantity] = useState("1");
@@ -29,7 +31,7 @@ export function LossForm({ resellerId, products }: { resellerId: string; product
     if (!charge) return setError("Escolha quem fica com o prejuízo.");
     setError(undefined);
     startTransition(async () => {
-      const result = await registerLossAction(resellerId, { productId, type, quantity: Number(quantity), chargeReseller: charge === "RESELLER", reason });
+      const result = await registerLossAction(resellerId, { productId, type, quantity: Number(quantity), chargeReseller: charge === "RESELLER", reason }, key);
       setError(result.error);
       if (result.success) panelSaved?.({ message: result.success });
     });

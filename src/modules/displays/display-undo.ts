@@ -179,9 +179,11 @@ export async function undoDisplayActivity(actor: Actor, displayId: string, targe
         if (!display) throw new UndoError("Expositor não encontrado.");
         if (display.status === "RETIRED") throw new UndoError("Este expositor está aposentado. Reative antes de desfazer.");
         const run = { SETTLEMENT: undoSettlement, RECEIPT: undoReceipt, MOVEMENT: undoMovement }[target.kind];
+        const before = target.kind === "SETTLEMENT" ? await settlementSnapshot(tx, actor.tenantId, target.id) : undefined;
         const text = await run(tx, actor, display, target.id);
         await tx.auditLog.create({
           data: {
+            before,
             tenantId: actor.tenantId, userId: actor.id, userName: actor.name,
             action: UNDO_ACTION, entity: "display", entityId: display.id, description: text,
           },
@@ -195,6 +197,19 @@ export async function undoDisplayActivity(actor: Actor, displayId: string, targe
     if (error instanceof UndoError) return { ok: false, error: error.message };
     throw error;
   }
+}
+
+/** Cópia do acerto original, com vendas, parcelas e ocorrências: o registro nunca se perde. */
+async function settlementSnapshot(tx: Tx, tenantId: string, id: string) {
+  const s = await tx.displaySettlement.findFirst({
+    where: { id, tenantId },
+    include: {
+      payments: true,
+      occurrences: { omit: { responsible: true } },
+      pdvSales: { select: { id: true, number: true, total: true, transferTotal: true, paymentMethod: true } },
+    },
+  });
+  return s ? (JSON.parse(JSON.stringify(s)) as Prisma.InputJsonObject) : undefined;
 }
 
 type DisplayRef = { id: string; code: string };

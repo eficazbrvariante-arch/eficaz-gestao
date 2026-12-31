@@ -70,7 +70,7 @@ export async function sellFromBackpack(tenantId: string, resellerId: string, inp
  */
 export async function getOpenBalances(tenantId: string, resellerIds: string[], client: Tx | typeof prisma = prisma) {
   const backpack = { channel: "MOBILE" as const, resellerId: { in: resellerIds } };
-  const [sales, losses, last] = await Promise.all([
+  const [sales, losses, adjustments, last] = await Promise.all([
     client.resellerSale.groupBy({
       by: ["resellerId", "paymentMethod"],
       where: { tenantId, resellerId: { in: resellerIds }, status: "COMPLETED", settlementId: null },
@@ -80,8 +80,13 @@ export async function getOpenBalances(tenantId: string, resellerIds: string[], c
       where: { tenantId, settlementId: null, chargedToReseller: true, display: backpack },
       select: { chargedAmount: true, display: { select: { resellerId: true } } },
     }),
+    client.partnerAdjustment.groupBy({
+      by: ["resellerId"],
+      where: { tenantId, resellerId: { in: resellerIds }, settlementId: null },
+      _sum: { amount: true },
+    }),
     client.displaySettlement.findMany({
-      where: { tenantId, display: backpack },
+      where: { tenantId, display: backpack, undoneAt: null },
       orderBy: { createdAt: "desc" },
       distinct: ["displayId"],
       select: { netAmount: true, paidAmount: true, display: { select: { resellerId: true } } },
@@ -102,7 +107,9 @@ export async function getOpenBalances(tenantId: string, resellerIds: string[], c
             })),
           {
             losses: losses.filter((l) => l.display.resellerId === id).reduce((acc, l) => acc + Number(l.chargedAmount), 0),
-            previous: previous ? Number(previous.netAmount) - Number(previous.paidAmount) : 0,
+            previous:
+              (previous ? Number(previous.netAmount) - Number(previous.paidAmount) : 0) +
+              Number(adjustments.find((a) => a.resellerId === id)?._sum.amount ?? 0),
           }
         ),
       ] as const;

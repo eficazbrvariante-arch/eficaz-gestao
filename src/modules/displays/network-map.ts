@@ -17,7 +17,7 @@ export const PIN_COLORS: Record<PinColor, { hex: string; label: string }> = {
 };
 
 export function pinColor(input: {
-  status: "PROSPECT" | "NEGOTIATING" | "ACTIVE" | "INACTIVE";
+  status: "PROSPECT" | "NEGOTIATING" | "ACTIVE" | "SUSPENDED" | "CLOSING" | "INACTIVE";
   overdue: boolean;
   overLimit: boolean;
   restockSuggested: boolean;

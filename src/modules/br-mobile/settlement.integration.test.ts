@@ -85,10 +85,10 @@ describe("maquininha", () => {
   it("o que não caiu vira dinheiro que ele entrega, uma vez só", async () => {
     const card = await sell("CREDIT");
     expect(await due()).toBe(-11);
-    const results = await Promise.all([markMachineMissing(actor, a, card), confirmMachineSales(actor, a, [card])]);
+    const results = await Promise.all([markMachineMissing(actor, a, card, "não está no extrato"), confirmMachineSales(actor, a, [card])]);
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     await prisma.resellerSale.update({ where: { id: card }, data: { paymentMethod: "CREDIT", machineCheckedAt: null, machineMissing: false } });
-    expect(await markMachineMissing(actor, a, card)).toMatchObject({ ok: true, data: { total: 20 } });
+    expect(await markMachineMissing(actor, a, card, "não está no extrato")).toMatchObject({ ok: true, data: { total: 20 } });
     expect(await due()).toBe(9);
   });
 });

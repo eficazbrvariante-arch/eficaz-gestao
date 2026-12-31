@@ -5,13 +5,16 @@ import { formatBRL } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { FormBanner } from "@/components/ui/form-banner";
 import { useToast } from "@/components/ui/toast";
+import { Input } from "@/components/ui/input";
 import { confirmMachineSalesAction, markMachineMissingAction } from "../../actions";
+import { ReasonPanel } from "./reason-panel";
 
 type Sale = { id: string; number: number; when: string; method: string; total: number; items: string };
 
 /** Passo 1 do acerto: achar cada Pix e cartão na maquininha da loja. */
 export function MachineCheck({ resellerId, sales }: { resellerId: string; sales: Sale[] }) {
   const showToast = useToast();
+  const [references, setReferences] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
   const [isPending, startTransition] = useTransition();
   const total = sales.reduce((acc, s) => acc + s.total, 0);
@@ -22,11 +25,6 @@ export function MachineCheck({ resellerId, sales }: { resellerId: string; sales:
       setError(result.error);
       if (result.success) showToast(result.success);
     });
-
-  function missing(sale: Sale) {
-    const text = `A venda nº ${sale.number} não caiu na maquininha? Ela passa para dinheiro e ele vai ter que entregar ${formatBRL(sale.total)}.`;
-    if (window.confirm(text)) run(() => markMachineMissingAction(resellerId, sale.id));
-  }
 
   return (
     <div className="space-y-3">
@@ -46,20 +44,32 @@ export function MachineCheck({ resellerId, sales }: { resellerId: string; sales:
                 nº {s.number} · {s.items}
               </span>
             </span>
-            <span className="flex flex-wrap gap-2">
-              <Button type="button" variant="secondary" fullWidth={false} className="min-h-11" disabled={isPending} onClick={() => run(() => confirmMachineSalesAction(resellerId, [s.id]))}>
-                Caiu
-              </Button>
+            <span className="flex w-full flex-wrap items-end gap-2">
+              <Input
+                aria-label={`Número do pagamento da venda nº ${s.number} (se quiser)`}
+                placeholder="NSU ou código do Pix (se quiser)"
+                maxLength={64}
+                className="min-h-11 min-w-0 flex-1 basis-48"
+                value={references[s.id] ?? ""}
+                onChange={(e) => setReferences((all) => ({ ...all, [s.id]: e.target.value }))}
+              />
               <Button
                 type="button"
                 variant="secondary"
                 fullWidth={false}
-                className="min-h-11 border-danger/60"
+                className="min-h-11"
                 disabled={isPending}
-                onClick={() => missing(s)}
+                onClick={() => run(() => confirmMachineSalesAction(resellerId, [s.id], references[s.id]))}
               >
-                Não caiu
+                Caiu
               </Button>
+              <ReasonPanel
+                label="Não caiu"
+                warning={`A venda nº ${s.number} passa para dinheiro e ele vai ter que entregar ${formatBRL(s.total)}. A forma original (${s.method}) fica guardada.`}
+                confirmLabel="Não caiu, passar para dinheiro"
+                disabled={isPending}
+                action={({ reason }) => markMachineMissingAction(resellerId, s.id, reason)}
+              />
             </span>
           </li>
         ))}

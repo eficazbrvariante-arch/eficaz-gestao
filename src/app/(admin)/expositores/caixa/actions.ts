@@ -8,7 +8,8 @@ import { recordAudit } from "@/modules/audit/audit-service";
 import { createDisplayCashEntry, hasDisplayCashAccess } from "@/modules/displays/display-cash-service";
 
 export async function createDisplayCashEntryAction(
-  input: DisplayCashEntryInput
+  input: DisplayCashEntryInput,
+  requestKey?: string
 ): Promise<{ error?: string; success?: string }> {
   const user = await requireUser();
   if (!(await hasDisplayCashAccess(user))) return { error: "Você não tem acesso ao Caixa dos Expositores." };
@@ -16,7 +17,7 @@ export async function createDisplayCashEntryAction(
   const parsed = displayCashEntrySchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
-  const result = await createDisplayCashEntry(user, parsed.data);
+  const result = await createDisplayCashEntry(user, parsed.data, "DISPLAY", requestKey);
   if (!result.ok) return { error: result.error };
 
   const label = parsed.data.type === "OUT" ? "Retirada" : "Entrada";

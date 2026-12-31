@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 
 /**
  * Registro das ações sensíveis do painel.
@@ -112,6 +113,14 @@ export type AuditAction =
   | "br_mobile.machine_missing"
   | "br_mobile.loss"
   | "br_mobile.settlement"
+  | "br_mobile.settlement_undo"
+  | "br_mobile.payment_found"
+  | "br_mobile.shipment_missing"
+  | "br_mobile.stock_check"
+  | "reseller.status"
+  | "reseller_sale.dispute"
+  | "reseller_sale.dispute_close"
+  | "settings.machine_fees"
   | "br_mobile.cash_entry";
 
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
@@ -127,6 +136,14 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "br_mobile.machine_missing": "Venda do motoboy não achada na maquininha (BR Mobile)",
   "br_mobile.loss": "Perda na mochila registrada (BR Mobile)",
   "br_mobile.settlement": "Acerto feito com o motoboy (BR Mobile)",
+  "br_mobile.settlement_undo": "Acerto com o motoboy desfeito (BR Mobile)",
+  "br_mobile.payment_found": "Pagamento do motoboy achado depois (BR Mobile)",
+  "br_mobile.shipment_missing": "Mercadoria que faltou no envio resolvida (BR Mobile)",
+  "br_mobile.stock_check": "Mochila conferida (BR Mobile)",
+  "reseller.status": "Situação do representante ou motoboy alterada",
+  "reseller_sale.dispute": "Estorno, contestação ou devolução registrada",
+  "reseller_sale.dispute_close": "Estorno, contestação ou devolução encerrada",
+  "settings.machine_fees": "Taxas da maquininha alteradas",
   "br_mobile.cash_entry": "Lançamento no Caixa dos Motoboys (BR Mobile)",
   "sale.cancel": "Venda cancelada",
   "sale.revise": "Venda editada no caixa aberto (pagamento ou produto)",
@@ -230,6 +247,10 @@ export type AuditEntry = {
   entity: string;
   entityId?: string | null;
   description: string;
+  reason?: string | null;
+  /** Valores antes e depois. Nunca senha, PIN ou dado pessoal. */
+  before?: Prisma.InputJsonObject;
+  after?: Prisma.InputJsonObject;
 };
 
 export async function recordAudit(entry: AuditEntry) {
@@ -243,6 +264,9 @@ export async function recordAudit(entry: AuditEntry) {
         entity: entry.entity,
         entityId: entry.entityId ?? null,
         description: entry.description,
+        reason: entry.reason ?? null,
+        before: entry.before,
+        after: entry.after,
       },
     });
   } catch {

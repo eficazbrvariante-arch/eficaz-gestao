@@ -13,6 +13,10 @@ datasource db {
 
 model Tenant {
   id                            String               @id @default(cuid())
+  /// Taxa da maquininha em %, estimada. Nula = não informada. Sempre custo da Eficaz BR.
+  machineFeePix                  Decimal? @db.Decimal(5, 2)
+  machineFeeDebit                Decimal? @db.Decimal(5, 2)
+  machineFeeCredit               Decimal? @db.Decimal(5, 2)
   name                          String
   tradeName                     String?
   document                      String?
@@ -153,6 +157,10 @@ model Tenant {
   orders                         Order[]
   deliveryZones                  DeliveryZone[]
   auditLogs                      AuditLog[]
+  operationKeys                  OperationKey[]
+  saleDisputes                   SaleDispute[]
+  partnerAdjustments             PartnerAdjustment[]
+  stockChecks                    StockCheck[]
   pdvNotices                     PdvNotice[]
   pushSubscriptions              PushSubscription[]
   repairOrders                   RepairOrder[]
@@ -367,6 +375,10 @@ model AuditLog {
   entityId    String?
   /// Descrição pronta para leitura, montada no momento da ação.
   description String
+  reason      String?
+  /// Valores antes e depois, sem senha nem dado pessoal.
+  before      Json?
+  after       Json?
   createdAt   DateTime @default(now())
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -2872,6 +2884,10 @@ enum ResellerStatus {
   NEGOTIATING
   ACTIVE
   INACTIVE
+  /// Suspenso: não recebe mercadoria, mas continua registrando o que vender.
+  SUSPENDED
+  /// Em encerramento: devolvendo a mercadoria e acertando a conta.
+  CLOSING
 }
 
 /// DISPLAY: ponto com expositor. MOBILE: representante móvel (BR Mobile), que
@@ -2959,6 +2975,8 @@ model Reseller {
   cashClosings    ResellerCashClosing[]
   customers       ResellerCustomer[]
   mobileShipments MobileShipment[]
+  adjustments     PartnerAdjustment[]
+  stockChecks     StockCheck[]
 
   @@unique([tenantId, mobileCode])
   @@index([tenantId, status])
@@ -3190,6 +3208,10 @@ model DisplaySettlement {
   /// depois disso o dinheiro entra em `DisplayCashEntry`.
   cashMovementId    String?
   notes             String?
+  /// Desfeito: o registro original fica, mas deixa de contar na conta.
+  undoneAt          DateTime?
+  undoneByName      String?
+  undoReason        String?
   userId            String
   createdAt         DateTime       @default(now())
 
@@ -3201,9 +3223,11 @@ model DisplaySettlement {
   pdvSales    ResellerSale[]
   occurrences DisplayOccurrence[]
   payments    SettlementPayment[]
+  adjustments PartnerAdjustment[]
 
   @@index([tenantId, createdAt])
   @@index([displayId, createdAt])
+  @@index([resellerId, createdAt])
   @@map("display_settlements")
 }
 
@@ -3448,6 +3472,13 @@ model ResellerSale {
   machineCheckedByName String?
   /// Não caiu na maquininha: a loja passou a venda para dinheiro, que ele entrega.
   machineMissing       Boolean       @default(false)
+  /// Referência da maquininha (NSU, autorização ou código do Pix). Não se repete na empresa.
+  paymentReference      String?
+  /// Forma informada na venda, quando a loja mudou depois. Nunca é apagada.
+  originalPaymentMethod PaymentMethod?
+  paymentChangeReason   String?
+  paymentChangedByName  String?
+  paymentChangedAt      DateTime?
   createdAt       DateTime           @default(now())
 
   tenant     Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -3458,9 +3489,13 @@ model ResellerSale {
   settlement DisplaySettlement?   @relation(fields: [settlementId], references: [id], onDelete: SetNull)
   items      ResellerSaleItem[]
   movements  DisplayMovement[]
+  disputes   SaleDispute[]
+  adjustments PartnerAdjustment[]
 
   @@unique([resellerId, number])
   @@unique([resellerId, clientRequestId])
+  @@unique([tenantId, paymentReference])
+  @@index([resellerId, settlementId])
   @@index([tenantId, createdAt])
   @@index([displayId, settlementId])
   @@index([customerId])
@@ -3633,6 +3668,11 @@ model MobileShipment {
   receivedAt      DateTime?
   problemAt       DateTime?
   canceledAt      DateTime?
+  /// O que foi feito com a mercadoria que faltou: STOCK (voltou à loja) ou LOSS (perda da loja).
+  missingResolution String?
+  missingNote       String?
+  resolvedAt        DateTime?
+  resolvedByName    String?
 
   tenant   Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   reseller Reseller             @relation(fields: [resellerId], references: [id], onDelete: Cascade)
@@ -3650,6 +3690,8 @@ model MobileShipmentItem {
   shipmentId    String
   productId     String
   quantity      Int
+  /// Quanto chegou de fato. Nulo = ainda não contado.
+  receivedQuantity Int?
   unitPrice     Decimal @db.Decimal(10, 2)
   transferPrice Decimal @db.Decimal(10, 2)
 
@@ -3658,4 +3700,101 @@ model MobileShipmentItem {
 
   @@unique([shipmentId, productId])
   @@map("mobile_shipment_items")
+}
+
+/// Envio já gravado: a mesma chave não grava duas vezes (clique duplo, internet que cai).
+model OperationKey {
+  id        String   @id @default(cuid())
+  tenantId  String
+  key       String
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, key])
+  @@map("operation_keys")
+}
+
+/// Estorno, contestação ou devolução depois da venda. Só registra: não mexe em
+/// estoque, comissão nem conta de quem vendeu.
+model SaleDispute {
+  id             String    @id @default(cuid())
+  tenantId       String
+  saleId         String
+  /// REFUND, CHARGEBACK ou RETURN.
+  type           String
+  amount         Decimal   @db.Decimal(12, 2)
+  reason         String
+  resolution     String?
+  createdById    String
+  createdByName  String
+  resolvedByName String?
+  resolvedAt     DateTime?
+  createdAt      DateTime  @default(now())
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sale   ResellerSale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, resolvedAt])
+  @@index([saleId])
+  @@map("sale_disputes")
+}
+
+/// Ajuste na conta do motoboy, com motivo. Positivo = ele deve mais; negativo = a loja deve a ele.
+model PartnerAdjustment {
+  id            String   @id @default(cuid())
+  tenantId      String
+  resellerId    String
+  saleId        String?
+  settlementId  String?
+  amount        Decimal  @db.Decimal(12, 2)
+  reason        String
+  createdById   String
+  createdByName String
+  createdAt     DateTime @default(now())
+
+  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reseller   Reseller           @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+  sale       ResellerSale?      @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  settlement DisplaySettlement? @relation(fields: [settlementId], references: [id], onDelete: SetNull)
+
+  @@unique([saleId])
+  @@index([resellerId, settlementId])
+  @@map("partner_adjustments")
+}
+
+/// Contagem da mochila. Guarda a foto do dia; não mexe em estoque nem cobra ninguém.
+model StockCheck {
+  id            String   @id @default(cuid())
+  tenantId      String
+  resellerId    String
+  notes         String?
+  createdById   String
+  createdByName String
+  createdAt     DateTime @default(now())
+
+  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reseller Reseller         @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+  items    StockCheckItem[]
+
+  @@index([resellerId, createdAt])
+  @@map("stock_checks")
+}
+
+model StockCheckItem {
+  id             String  @id @default(cuid())
+  checkId        String
+  productId      String
+  name           String
+  expected       Int
+  found          Int
+  costPrice      Decimal @db.Decimal(10, 2)
+  unitPrice      Decimal @db.Decimal(10, 2)
+  /// INVESTIGATING, UNREGISTERED_SALE, LOST, THEFT, DAMAGED ou SURPLUS. Nula = bateu.
+  classification String?
+
+  check StockCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
+
+  @@index([checkId])
+  @@map("stock_check_items")
 }

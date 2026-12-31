@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRequestKey } from "@/lib/use-request-key";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,9 +14,10 @@ export function DisplayCashEntryForm({
   action,
 }: {
   /** Cada caixa manda a sua: Expositores ou Motoboys. */
-  action: (input: DisplayCashEntryInput) => Promise<{ error?: string; success?: string }>;
+  action: (input: DisplayCashEntryInput, requestKey?: string) => Promise<{ error?: string; success?: string }>;
 }) {
   const router = useRouter();
+  const { key, renew } = useRequestKey();
   const [type, setType] = useState<"OUT" | "IN">("OUT");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
@@ -31,11 +33,12 @@ export function DisplayCashEntryForm({
     }
     startTransition(async () => {
       try {
-        const result = await action({ type, amount: value, description });
+        const result = await action({ type, amount: value, description }, key);
         if (result.error) {
           setFeedback({ ok: false, text: result.error });
           return;
         }
+        renew();
         setAmount("");
         setDescription("");
         setFeedback({ ok: true, text: result.success ?? "Registrado." });

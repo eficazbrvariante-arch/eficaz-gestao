@@ -94,7 +94,7 @@ export default async function MobileClosingPage() {
         <section>
           <h2 className="mb-3 text-lg font-bold">Acertos com a loja</h2>
           <ul className="space-y-3">
-            {settlements.map((s) => (
+            {settlements.filter((s) => !s.undone).map((s) => (
               <li key={s.id} className="rounded-2xl border border-border bg-surface p-4">
                 <p className="text-sm text-text-secondary">{formatDateTime(s.createdAt)}</p>
                 <p className="text-lg font-bold">

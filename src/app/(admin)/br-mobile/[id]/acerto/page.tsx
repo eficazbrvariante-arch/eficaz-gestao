@@ -5,15 +5,17 @@ import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canManageBrMobileMoney } from "@/lib/permissions";
 import { formatBRL, formatDateTime } from "@/lib/format";
+import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { getOpenBalance } from "@/modules/br-mobile/mobile-sales-service";
-import { listMobileLosses, listMobileSettlements, listUncheckedSales } from "@/modules/br-mobile/settlement-service";
+import { listMissingSales, listMobileLosses, listMobileSettlements, listUncheckedSales } from "@/modules/br-mobile/settlement-service";
 import { SectionTitle } from "../../../dashboard/dashboard-ui";
 import { BackLink } from "../../../expositores/section-ui";
 import { PAYMENT_LABELS } from "../../labels";
 import { NoBrMobilePermission } from "../../ui";
 import { MachineCheck } from "./machine-check";
+import { PaymentFound, UndoSettlement } from "./reason-panel";
 import { SettleForm } from "./settle-form";
 
 export default async function MobileSettlementPage({ params }: { params: Promise<{ id: string }> }) {
@@ -25,7 +27,8 @@ export default async function MobileSettlementPage({ params }: { params: Promise
     select: { name: true, mobileCode: true, pixKey: true },
   });
   if (!person) notFound();
-  const [balance, unchecked, settlements, losses, openSales] = await Promise.all([
+  const [missing, balance, unchecked, settlements, losses, openSales] = await Promise.all([
+    listMissingSales(user.tenantId, id),
     getOpenBalance(user.tenantId, id),
     listUncheckedSales(user.tenantId, id),
     listMobileSettlements(user.tenantId, id),
@@ -58,6 +61,31 @@ export default async function MobileSettlementPage({ params }: { params: Promise
                 when: formatDateTime(s.createdAt), method: PAYMENT_LABELS[s.paymentMethod] ?? s.paymentMethod,
               }))}
             />
+          )}
+          {missing.length > 0 && (
+            <div className="mt-4 border-t border-border pt-4">
+              <h3 className="text-sm font-semibold text-foreground">Não caíram e passaram para dinheiro</h3>
+              <ul className="divide-y divide-border text-sm">
+                {missing.map((s) => (
+                  <li key={s.id} className="space-y-2 py-3">
+                    <p className="text-foreground">
+                      <strong>{formatBRL(s.total)}</strong> · nº {s.number} · era {PAYMENT_LABELS[s.originalPaymentMethod ?? ""] ?? "outra forma"} ·{" "}
+                      {formatDateTime(s.createdAt)}
+                    </p>
+                    <p className="text-text-secondary">{s.paymentChangeReason}</p>
+                    <PaymentFound
+                      resellerId={id}
+                      saleId={s.id}
+                      warning={
+                        s.settled
+                          ? `Ele já entregou ${formatBRL(s.total)} em dinheiro por esta venda. A loja passa a dever esse valor a ele, no próximo acerto.`
+                          : "A venda volta para a forma original e ele não precisa mais entregar esse dinheiro."
+                      }
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </Card>
 
@@ -100,13 +128,19 @@ export default async function MobileSettlementPage({ params }: { params: Promise
                   <p className="flex flex-wrap items-center gap-2 font-semibold text-foreground">
                     <HandCoins aria-hidden="true" className="h-4 w-4 text-brand" />
                     {s.paid === 0 ? "Conta zerada" : s.paid > 0 ? `Ele entregou ${formatBRL(s.paid)}` : `A loja pagou ${formatBRL(-s.paid)}`}
+                    {s.undone && <Badge variant="neutral">Desfeito</Badge>}
                     {s.paymentMethod && ` · ${PAYMENT_LABELS[s.paymentMethod] ?? s.paymentMethod}`}
                   </p>
                   <p className="text-text-secondary">
                     Vendido {formatBRL(s.sold)} · ganho dele {formatBRL(s.gain)}
                     {s.losses > 0 && ` · perdas ${formatBRL(s.losses)}`}
                   </p>
-                  {s.rest !== 0 && (
+                  {s.undone && (
+                    <p className="text-foreground">
+                      Desfeito por {s.undone.by} em {formatDateTime(s.undone.at)}. Motivo: {s.undone.reason}
+                    </p>
+                  )}
+                  {!s.undone && s.rest !== 0 && (
                     <p className="text-warning">
                       {s.rest > 0 ? "Ele ficou devendo" : "A loja ficou devendo"} {formatBRL(Math.abs(s.rest))}, que passou para o acerto seguinte.
                     </p>
@@ -115,6 +149,21 @@ export default async function MobileSettlementPage({ params }: { params: Promise
                   <p className="text-xs text-text-secondary">
                     {formatDateTime(s.createdAt)} · {s.userName}
                   </p>
+                  {s.canUndo && (
+                    <div className="mt-2">
+                      <UndoSettlement
+                        resellerId={id}
+                        settlementId={s.id}
+                        warning={`As vendas deste acerto voltam a ficar em aberto${
+                          s.paid > 0
+                            ? ` e ${formatBRL(s.paid)} saem do Caixa dos Motoboys`
+                            : s.paid < 0
+                              ? ` e ${formatBRL(-s.paid)} voltam para o Caixa dos Motoboys`
+                              : ""
+                        }. O registro original continua no histórico.`}
+                      />
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

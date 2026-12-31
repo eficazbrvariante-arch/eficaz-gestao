@@ -4,13 +4,17 @@ export const RESELLER_STATUS_LABELS = {
   PROSPECT: "Possível revendedor",
   NEGOTIATING: "Em negociação",
   ACTIVE: "Ativo",
-  INACTIVE: "Inativo",
+  SUSPENDED: "Suspenso",
+  CLOSING: "Em encerramento",
+  INACTIVE: "Encerrado",
 } as const;
 
 export const RESELLER_STATUS_BADGE: Record<keyof typeof RESELLER_STATUS_LABELS, BadgeVariant> = {
   PROSPECT: "info",
   NEGOTIATING: "warning",
   ACTIVE: "success",
+  SUSPENDED: "danger",
+  CLOSING: "warning",
   INACTIVE: "neutral",
 };
 

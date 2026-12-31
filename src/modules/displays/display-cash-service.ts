@@ -1,3 +1,4 @@
+import { ALREADY_DONE, claimOperation } from "@/modules/finance/operation-key";
 import { longTransaction } from "@/lib/long-transaction";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
@@ -85,11 +86,14 @@ export async function recordDisplayCashPayout(
 export async function createDisplayCashEntry(
   actor: Actor,
   input: DisplayCashEntryInput,
-  channel: ResellerChannel = "DISPLAY"
+  channel: ResellerChannel = "DISPLAY",
+  requestKey?: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   return longTransaction(async (tx) => {
     const error = input.type === "OUT" ? await lockCashFor(tx, actor.tenantId, channel, input.amount) : null;
     if (error) return { ok: false, error };
+    // Só depois das recusas: aqui o erro não desfaz a transação, e a chave ficaria presa.
+    if (!(await claimOperation(tx, actor.tenantId, requestKey))) return { ok: false, error: ALREADY_DONE };
     await tx.displayCashEntry.create({
       data: { tenantId: actor.tenantId, channel, userId: actor.id, userName: actor.name, ...input },
     });

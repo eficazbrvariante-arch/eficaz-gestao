@@ -335,12 +335,13 @@ export async function loadDisplayAction(
     saveAsResellerPrice?: boolean;
     overrideBlock?: boolean;
     restockRequestId?: string;
-  }
+  },
+  requestKey?: string
 ): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
   // Só o Admin libera carga de revendedor bloqueado (inadimplência / limite) — fica na auditoria.
-  const result = await loadDisplay(user, displayId, input, { canOverrideBlock: user.role === "ADMIN" });
+  const result = await loadDisplay(user, displayId, input, { canOverrideBlock: user.role === "ADMIN", requestKey });
   if (!result.ok) return { error: result.error };
   await recordAudit({
     tenantId: user.tenantId,
@@ -405,11 +406,12 @@ export async function updateDisplayItemPriceAction(
 
 export async function returnFromDisplayAction(
   displayId: string,
-  input: { productId: string; quantity: number }
+  input: { productId: string; quantity: number },
+  requestKey?: string
 ): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
-  const result = await returnFromDisplay(user, displayId, input);
+  const result = await returnFromDisplay(user, displayId, input, requestKey);
   if (!result.ok) return { error: result.error };
   await recordAudit({
     tenantId: user.tenantId,
@@ -427,11 +429,12 @@ export async function returnFromDisplayAction(
 
 export async function settleDisplayAction(
   displayId: string,
-  input: DisplaySettlementInput
+  input: DisplaySettlementInput,
+  requestKey?: string
 ): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
-  const result = await settleDisplay(user, displayId, input);
+  const result = await settleDisplay(user, displayId, input, requestKey);
   if (!result.ok) return { error: result.error };
   await recordAudit({
     tenantId: user.tenantId,
@@ -501,7 +504,8 @@ export async function payDisplayCommissionAction(
 
 export async function receiveSettlementAction(
   settlementId: string,
-  input: { paymentMethod: string; amount?: number | string; notes?: string }
+  input: { paymentMethod: string; amount?: number | string; notes?: string },
+  requestKey?: string
 ): Promise<ActionResult> {
   const user = await requireDisplayManager();
   if (!user) return NO_PERMISSION;
@@ -510,6 +514,7 @@ export async function receiveSettlementAction(
   const result = await receiveSettlement(user, settlementId, parsed.data.paymentMethod, {
     amount: parsed.data.amount,
     notes: parsed.data.notes || null,
+    requestKey,
   });
   if (!result.ok) return { error: result.error };
   await recordAudit({

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRequestKey } from "@/lib/use-request-key";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { returnFromBackpackAction } from "../actions";
@@ -10,6 +11,7 @@ const BUTTON =
 
 export function ReturnButton({ resellerId, productId, name, max }: { resellerId: string; productId: string; name: string; max: number }) {
   const showToast = useToast();
+  const { key, renew } = useRequestKey();
   const [open, setOpen] = useState(false);
   const [quantity, setQuantity] = useState("1");
   const [error, setError] = useState<string>();
@@ -27,9 +29,10 @@ export function ReturnButton({ resellerId, productId, name, max }: { resellerId:
     const value = Number(quantity);
     if (!Number.isInteger(value) || value < 1 || value > max) return setError(`Informe de 1 a ${max}.`);
     startTransition(async () => {
-      const result = await returnFromBackpackAction(resellerId, productId, value);
+      const result = await returnFromBackpackAction(resellerId, productId, value, key);
       setError(result.error);
       if (result.success) {
+        renew();
         showToast(result.success);
         setOpen(false);
         setQuantity("1");

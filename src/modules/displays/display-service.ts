@@ -1,8 +1,9 @@
 import { isHeldByPartner } from "@/modules/finance/partner-balance";
+import { ALREADY_DONE, claimOperation } from "@/modules/finance/operation-key";
 import { longTransaction } from "@/lib/long-transaction";
 import { prisma } from "@/lib/prisma";
 import { currentMonthStartISO, formatBRL, monthRange, periodRange } from "@/lib/format";
-import type { PaymentMethod } from "@/generated/prisma/enums";
+import type { PaymentMethod, ResellerStatus } from "@/generated/prisma/enums";
 import type { DisplaySettlement, Prisma } from "@/generated/prisma/client";
 import {
   displayItemPriceSchema,
@@ -58,6 +59,10 @@ export async function suggestNextDisplayCode(tenantId: string) {
   return `EXP-${String(max + 1).padStart(3, "0")}`;
 }
 
+/** Suspenso, em encerramento ou encerrado: não recebe mercadoria nova. */
+export const NO_NEW_GOODS: ResellerStatus[] = ["SUSPENDED", "CLOSING", "INACTIVE"];
+export const NO_NEW_GOODS_ERROR = "Este representante está suspenso ou sendo encerrado. Ele não recebe mercadoria nova.";
+
 async function findDisplay(tx: Tx, tenantId: string, displayId: string) {
   const display = await tx.display.findFirst({
     where: { id: displayId, tenantId },
@@ -66,6 +71,7 @@ async function findDisplay(tx: Tx, tenantId: string, displayId: string) {
         select: {
           id: true,
           name: true,
+          status: true,
           paymentTermDays: true,
           blockRestockWhenOverdue: true,
           blockRestockWhenOverLimit: true,
@@ -92,7 +98,7 @@ export async function loadDisplay(
   actor: Actor,
   displayId: string,
   input: unknown,
-  options: { canOverrideBlock?: boolean } = {}
+  options: { canOverrideBlock?: boolean; requestKey?: string } = {}
 ) {
   const parsed = displayLoadSchema.safeParse(input);
   if (!parsed.success) {
@@ -106,6 +112,8 @@ export async function loadDisplay(
       const display = await findDisplay(tx, actor.tenantId, displayId);
       // Mochila só recebe por envio confirmado (ver `br-mobile/shipment-service.ts`).
       if (display.channel === "MOBILE") throw new DisplayError("Mochila recebe mercadoria pelo BR Mobile.");
+      if (display.reseller && NO_NEW_GOODS.includes(display.reseller.status)) throw new DisplayError(NO_NEW_GOODS_ERROR);
+      if (!(await claimOperation(tx, actor.tenantId, options.requestKey))) throw new DisplayError(ALREADY_DONE);
       // Bloqueio configurável (inadimplência / limite): só o Admin libera, confirmando.
       let overridden: string | null = null;
       if (display.reseller && (display.reseller.blockRestockWhenOverdue || display.reseller.blockRestockWhenOverLimit)) {
@@ -281,7 +289,7 @@ export async function updateDisplayItemPrice(actor: Actor, displayId: string, in
 }
 
 /** Recolhimento: volta do expositor para o estoque da loja. */
-export async function returnFromDisplay(actor: Actor, displayId: string, input: unknown) {
+export async function returnFromDisplay(actor: Actor, displayId: string, input: unknown, requestKey?: string) {
   const parsed = displayReturnSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." } as const;
@@ -295,16 +303,19 @@ export async function returnFromDisplay(actor: Actor, displayId: string, input: 
         where: { displayId_productId: { displayId: display.id, productId } },
         include: { product: { select: { name: true } } },
       });
-      if (!item || item.quantity < quantity) {
+      if (!(await claimOperation(tx, actor.tenantId, requestKey))) throw new DisplayError(ALREADY_DONE);
+      // Condicional: venda e recolhimento juntos nunca deixam o saldo negativo.
+      const taken = item
+        ? await tx.displayItem.updateMany({
+            where: { id: item.id, quantity: { gte: quantity } },
+            data: { quantity: { decrement: quantity } },
+          })
+        : { count: 0 };
+      if (!item || taken.count === 0) {
         throw new DisplayError(
           `O expositor só tem ${item?.quantity ?? 0} un. deste produto para recolher.`
         );
       }
-
-      await tx.displayItem.update({
-        where: { id: item.id },
-        data: { quantity: { decrement: quantity } },
-      });
       await tx.product.update({
         where: { id: productId },
         data: { stockQty: { increment: quantity } },
@@ -350,14 +361,20 @@ export async function returnFromDisplay(actor: Actor, displayId: string, input: 
 export async function settleDisplay(
   actor: Actor,
   displayId: string,
-  input: DisplaySettlementInput
+  input: DisplaySettlementInput,
+  requestKey?: string
 ) {
   const parsed = displaySettlementSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." } as const;
   }
 
-  return run(() => longTransaction((tx) => settleInTx(tx, actor, displayId, parsed.data)));
+  return run(() =>
+    longTransaction(async (tx) => {
+      if (!(await claimOperation(tx, actor.tenantId, requestKey))) throw new DisplayError(ALREADY_DONE);
+      return settleInTx(tx, actor, displayId, parsed.data);
+    })
+  );
 }
 
 /** O acerto em si, para rodar também dentro do recebimento (`receiveFromDisplay`). */
@@ -587,10 +604,12 @@ async function settleInTx(
     }
   }
   for (const u of missingItems) {
-    await tx.displayItem.update({
-      where: { id: u.item.id },
+    // Condicional no saldo contado: uma venda no mesmo instante refaz a conta.
+    const counted = await tx.displayItem.updateMany({
+      where: { id: u.item.id, quantity: u.item.quantity },
       data: { quantity: { decrement: u.quantity } },
     });
+    if (counted.count === 0) throw new DisplayError(`${u.item.product.name}: o saldo mudou durante o acerto. Conte de novo.`);
   }
   // Ocorrências: registro com motivo, fotos e responsável; perdas viram
   // movimento LOSS; devolução volta ao estoque da loja (movimento RETURN).
@@ -1066,7 +1085,7 @@ export async function receiveSettlement(
   actor: Actor,
   settlementId: string,
   paymentMethod: PaymentMethod,
-  options: { amount?: number; notes?: string | null } = {}
+  options: { amount?: number; notes?: string | null; requestKey?: string } = {}
 ) {
   return run(() =>
     longTransaction(async (tx) => {
@@ -1077,6 +1096,7 @@ export async function receiveSettlement(
       // Acerto de motoboy tem tela e caixa próprios (BR Mobile).
       if (!settlement || settlement.display.channel === "MOBILE") throw new DisplayError("Acerto não encontrado.");
       if (settlement.paidAt) throw new DisplayError("Este acerto já foi recebido.");
+      if (!(await claimOperation(tx, actor.tenantId, options.requestKey))) throw new DisplayError(ALREADY_DONE);
 
       const netAmount = Number(settlement.netAmount);
       const paidBefore = Number(settlement.paidAmount);
@@ -1222,7 +1242,7 @@ export async function getDisplaysOverview(tenantId: string) {
       monthItems: monthSales._sum.itemsSold ?? 0,
     },
     resellerCounts: Object.fromEntries(resellerCounts.map((r) => [r.status, r._count])) as Partial<
-      Record<"PROSPECT" | "NEGOTIATING" | "ACTIVE" | "INACTIVE", number>
+      Record<ResellerStatus, number>
     >,
   };
 }

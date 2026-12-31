@@ -2,6 +2,7 @@
 
 import { Fragment, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useRequestKey } from "@/lib/use-request-key";
 import { formatBRL } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -73,6 +74,7 @@ export function SettlementForm({
   credit: number;
 }) {
   const router = useRouter();
+  const { key, renew } = useRequestKey();
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState("");
   const [explain, setExplain] = useState<Record<string, Explanation>>({});
@@ -146,9 +148,10 @@ export function SettlementForm({
               }))
           ),
         notes,
-      });
+      }, key);
       setFeedback(result);
       if (result.success) {
+        renew();
         setCounts({});
         setExplain({});
         setNotes("");
@@ -299,6 +302,7 @@ export function ReturnItemButton({
   max: number;
 }) {
   const router = useRouter();
+  const { key, renew } = useRequestKey();
   const [isPending, startTransition] = useTransition();
 
   function onClick() {
@@ -310,8 +314,9 @@ export function ReturnItemButton({
       return;
     }
     startTransition(async () => {
-      const result = await returnFromDisplayAction(displayId, { productId, quantity });
+      const result = await returnFromDisplayAction(displayId, { productId, quantity }, key);
       if (result.error) window.alert(result.error);
+      else renew();
       router.refresh();
     });
   }
@@ -520,6 +525,7 @@ export function ReceiveSettlementForm({
   outstanding?: number;
 }) {
   const router = useRouter();
+  const { key, renew } = useRequestKey();
   const [method, setMethod] = useState("PIX");
   const [amount, setAmount] = useState("");
   const [error, setError] = useState<string>();
@@ -533,9 +539,10 @@ export function ReceiveSettlementForm({
       return;
     }
     startTransition(async () => {
-      const result = await receiveSettlementAction(settlementId, { paymentMethod: method, amount: value });
+      const result = await receiveSettlementAction(settlementId, { paymentMethod: method, amount: value }, key);
       if (result.error) setError(result.error);
       else {
+        renew();
         setAmount("");
         router.refresh();
       }

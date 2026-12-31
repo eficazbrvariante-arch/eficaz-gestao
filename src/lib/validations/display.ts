@@ -3,7 +3,7 @@ import { passwordSchema, usernameSchema } from "./customer-auth";
 
 const optionalText = z.string().trim().optional().or(z.literal(""));
 
-export const RESELLER_STATUSES = ["PROSPECT", "NEGOTIATING", "ACTIVE", "INACTIVE"] as const;
+export const RESELLER_STATUSES = ["PROSPECT", "NEGOTIATING", "ACTIVE", "SUSPENDED", "CLOSING", "INACTIVE"] as const;
 
 export const resellerSchema = z.object({
   name: z.string().trim().min(2, "Informe o nome do revendedor"),

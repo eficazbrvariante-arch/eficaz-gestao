@@ -95,3 +95,13 @@ export const shipmentProblemSchema = z
   .trim()
   .min(3, "Escreva o que veio diferente")
   .max(300, "Escreva em até 300 letras");
+
+/** Motivo de uma correção financeira: fica no histórico. */
+export const reasonSchema = z.string("Escreva o motivo.").trim().min(5, "Escreva o motivo, com pelo menos 5 letras.").max(300, "Escreva em até 300 letras.");
+
+/** NSU, autorização ou código do Pix (EndToEnd), como está no extrato da maquininha. */
+export const paymentReferenceSchema = z
+  .string("Informe o número do pagamento.")
+  .trim()
+  .transform((value) => value.replace(/\s+/g, "").toUpperCase())
+  .pipe(z.string().min(4, "Número muito curto.").max(64, "Número muito longo.").regex(/^[A-Z0-9.-]+$/, "Use só letras e números."));

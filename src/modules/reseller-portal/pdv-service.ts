@@ -365,12 +365,14 @@ export async function cancelResellerSale(tenantId: string, resellerId: string, s
       if (sale.status === "CANCELED") throw new PdvError("Esta venda já foi cancelada.");
       if (sale.settlementId) throw new PdvError("Esta venda já entrou num acerto com a loja.");
       if (sale.closingId) throw new PdvError("Esta venda já entrou num fechamento de caixa.");
+      // A loja já achou este pagamento na maquininha: cancelar deixaria dinheiro sem venda.
+      if (sale.machineCheckedAt) throw new PdvError("A loja já conferiu esta venda. Fale com a loja para cancelar.");
       if (localDay(sale.createdAt) !== localDay(new Date())) {
         throw new PdvError("Só dá para cancelar vendas de hoje.");
       }
 
       const updated = await tx.resellerSale.updateMany({
-        where: { id: sale.id, status: "COMPLETED", settlementId: null, closingId: null },
+        where: { id: sale.id, status: "COMPLETED", settlementId: null, closingId: null, machineCheckedAt: null },
         data: { status: "CANCELED", canceledAt: new Date(), cancelReason: reason.trim() || null },
       });
       if (updated.count === 0) throw new PdvError("Esta venda mudou agora há pouco. Atualize a tela.");
