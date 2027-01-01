@@ -65,7 +65,7 @@ export function ShipmentForm({
     setLines(
       current.items.flatMap((i) => {
         const product = products.find((p) => p.id === i.productId);
-        return product ? [newLine(product, Math.min(i.quantity, product.stock))] : [];
+        return product && product.stock > 0 ? [newLine(product, Math.min(i.quantity, product.stock))] : [];
       })
     );
   }
@@ -111,17 +111,20 @@ export function ShipmentForm({
       <div className="space-y-4">
         {requestCard}
         <FormBanner message={error} variant="error" />
-        <p className="text-sm text-text-secondary">Nenhum produto do catálogo do BR Mobile com estoque na loja.</p>
+        <p className="text-sm text-text-secondary">Nenhum produto ativo na loja.</p>
       </div>
     );
   }
 
-  const q = normalize(term.trim());
-  const found = products.filter(
-    (p) =>
-      !lines.some((l) => l.product.id === p.id) &&
-      (!q || normalize(`${p.name} ${p.category} ${p.code ?? ""}`).includes(q) || (p.barcode ?? "").includes(q))
-  );
+  const words = normalize(term).split(/\s+/).filter(Boolean);
+  const found = products
+    .filter((p) => {
+      if (lines.some((l) => l.product.id === p.id)) return false;
+      const text = normalize(`${p.name} ${p.category} ${p.code ?? ""} ${p.barcode ?? ""}`);
+      // Sem busca, só o que dá para enviar; buscando, o sem estoque aparece com o motivo.
+      return words.length === 0 ? p.stock > 0 : words.every((word) => text.includes(word));
+    })
+    .sort((a, b) => Number(b.stock > 0) - Number(a.stock > 0));
   const checked = lines.map(check);
   const total = checked.reduce((acc, c) => acc + (c.error ? 0 : c.quantity * c.transfer), 0);
   const gain = checked.reduce((acc, c) => acc + (c.error ? 0 : c.quantity * unitGain(c.price, c.transfer)), 0);
@@ -167,7 +170,7 @@ export function ShipmentForm({
       {lines.length === 0 && <FormBanner message={error} variant="error" />}
       <div>
         <Label htmlFor="mb-search">Buscar produto</Label>
-        <Input id="mb-search" value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Nome, código ou categoria" autoComplete="off" />
+        <Input id="mb-search" value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Nome, código ou categoria (todos os produtos da loja)" autoComplete="off" />
       </div>
       <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {found.slice(0, SHOWN).map((p) => (
@@ -175,7 +178,8 @@ export function ShipmentForm({
             <button
               type="button"
               onClick={() => add(p)}
-              className="flex min-h-16 w-full items-center gap-3 rounded-xl border border-border bg-surface-elevated p-2 text-left hover:border-border-active hover:bg-surface-hover"
+              disabled={p.stock === 0}
+              className="flex min-h-16 w-full items-center gap-3 rounded-xl border border-border bg-surface-elevated p-2 text-left enabled:hover:border-border-active enabled:hover:bg-surface-hover disabled:cursor-not-allowed"
             >
               {p.imageUrl && (
                 // eslint-disable-next-line @next/next/no-img-element -- domínio da imagem não é conhecido em build time
@@ -184,10 +188,10 @@ export function ShipmentForm({
               <span className="min-w-0 flex-1 text-sm">
                 <span className="line-clamp-2 font-semibold text-foreground">{p.name}</span>
                 <span className="block text-text-secondary">
-                  {formatBRL(p.price)} · {p.stock} na loja
+                  {formatBRL(p.price)} · {p.stock === 0 ? <strong className="text-warning">sem estoque na loja</strong> : `${p.stock} na loja`}
                 </span>
               </span>
-              <Plus aria-hidden="true" className="h-5 w-5 shrink-0 text-brand" />
+              {p.stock > 0 && <Plus aria-hidden="true" className="h-5 w-5 shrink-0 text-brand" />}
             </button>
           </li>
         ))}

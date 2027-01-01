@@ -113,6 +113,28 @@ export async function updateResellerCustomer(
 }
 
 /**
+ * Liga (ou tira, com `null`) o cliente de uma venda já feita. Venda e cliente
+ * precisam ser do mesmo representante; venda cancelada não muda.
+ */
+export async function setSaleCustomer(
+  tenantId: string,
+  resellerId: string,
+  saleId: string,
+  customerId: string | null
+): Promise<Result<{ firstName: string | null }>> {
+  const customer = customerId
+    ? await prisma.resellerCustomer.findFirst({ where: { id: customerId, tenantId, resellerId }, select: { id: true, name: true } })
+    : null;
+  if (customerId && !customer) return { ok: false, error: "Cliente não encontrado. Busque pelo telefone de novo." };
+  const { count } = await prisma.resellerSale.updateMany({
+    where: { id: saleId, tenantId, resellerId, status: "COMPLETED" },
+    data: { customerId: customer?.id ?? null },
+  });
+  if (count === 0) return { ok: false, error: "Esta venda não foi encontrada ou está cancelada." };
+  return { ok: true, data: { firstName: customer?.name.trim().split(" ")[0] ?? null } };
+}
+
+/**
  * Exclui o cliente a pedido dele (LGPD). As vendas continuam no histórico,
  * sem o vínculo com a pessoa.
  */

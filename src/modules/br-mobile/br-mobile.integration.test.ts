@@ -7,7 +7,8 @@ import { prisma } from "@/lib/prisma";
 import { currentMonthStartISO, monthRange } from "@/lib/format";
 import { getDisplayCashOverview } from "@/modules/displays/display-cash-service";
 import { getDisplayIndicators, getDisplaySalesPeriods, getDisplaysOverview, loadDisplay, returnFromDisplay, settleDisplay } from "@/modules/displays/display-service";
-import { createMobileReseller, getBackpack, getMobileLimit, listMobileResellers, listShippableProducts, setCatalogCategories, updateMobileReseller } from "./mobile-service";
+import { createMobileReseller, getBackpack, getMobileLimit, listMobileResellers, listRestockProducts, listShippableProducts, setCatalogCategories, updateMobileReseller } from "./mobile-service";
+import { createResellerCustomer, findCustomerByPhone, getResellerCustomer, listResellerCustomers, setSaleCustomer } from "@/modules/reseller-portal/customer-service";
 import { cancelResellerSale, createCashClosing } from "@/modules/reseller-portal/pdv-service";
 import { listStoreCashClosings } from "@/modules/reseller-portal/closing-review";
 import { cancelMobileRestock, getMobileActivity, getMobileEarnings, getOpenBalance, listMobileRestocks, requestMobileRestock, sellFromBackpack } from "./mobile-sales-service";
@@ -85,9 +86,20 @@ describe("cadastro e catálogo", () => {
     expect(await updateMobileReseller(tenantId, b, person("52998224725"))).toMatchObject({ ok: false });
     expect(await updateMobileReseller("outra-empresa", a, person("52998224725"))).toMatchObject({ ok: false });
   });
-  it("só envia produto das categorias marcadas, contando as de dentro", async () => {
-    expect((await listShippableProducts(tenantId, a)).map((p) => p.id)).toEqual([cable]);
-    expect(await send(1, a, film)).toMatchObject({ ok: false });
+  it("a loja envia qualquer produto ativo; o motoboy só pede os das categorias marcadas", async () => {
+    const create = (data: object) => prisma.product.create({ data: { tenantId, name: "QA", salePrice: 5, ...data } });
+    const loose = await create({ name: "A Sem categoria", stockQty: 2 });
+    const off = await create({ name: "B Inativo", stockQty: 2, active: false });
+    expect((await listShippableProducts(tenantId, a)).map((p) => p.id)).toEqual([loose.id, cable, film]);
+    expect((await listRestockProducts(tenantId)).map((p) => p.id)).toEqual([cable]);
+    expect(await send(1, a, film)).toMatchObject({ ok: true });
+    expect(await send(1, a, loose.id)).toMatchObject({ ok: true });
+    expect(await send(1, a, off.id)).toMatchObject({ ok: false });
+    expect(await requestMobileRestock(tenantId, a, { items: [{ productId: film, quantity: 1 }] })).toMatchObject({ ok: false });
+    await prisma.mobileShipment.deleteMany({ where: { tenantId } });
+    await prisma.stockMovement.deleteMany({ where: { tenantId, productId: { in: [loose.id, off.id] } } });
+    await prisma.product.deleteMany({ where: { id: { in: [loose.id, off.id] } } });
+    await prisma.product.update({ where: { id: film }, data: { stockQty: 9 } });
   });
 });
 
@@ -209,6 +221,46 @@ describe("venda pelo celular", () => {
     // Fechar não quita: o dinheiro continua a entregar. E não aparece em Expositores.
     expect(await getOpenBalance(tenantId, a)).toMatchObject({ due: 9 });
     expect(await listStoreCashClosings(tenantId)).toEqual([]);
+  });
+});
+
+describe("clientes", () => {
+  const customer = { name: "Maria da Silva", phone: "(11) 98888-7777", acceptsWhatsapp: true, consent: true as const };
+  async function sold(resellerId: string) {
+    const sent = await send(2, resellerId);
+    if (!sent.ok) throw new Error(sent.error);
+    await confirmShipment(tenantId, resellerId, sent.data.id);
+    const sale = await sellFromBackpack(tenantId, resellerId, { clientRequestId: `cliente-${++request}`, paymentMethod: "CASH", expectedTotal: 20, items: [{ productId: cable, quantity: 1 }] });
+    if (!sale.ok) throw new Error(sale.error);
+    return sale.data.id;
+  }
+
+  it("cada motoboy tem os seus: o mesmo telefone vira um cliente em cada um, e um não vê o do outro", async () => {
+    const [saleA, saleB] = [await sold(a), await sold(b)];
+    const [mine, other] = [await createResellerCustomer(tenantId, a, customer), await createResellerCustomer(tenantId, b, { ...customer, name: "Maria do Outro" })];
+    if (!mine.ok || !other.ok) throw new Error("cadastro do cliente falhou");
+    expect(mine.data.id).not.toBe(other.data.id);
+
+    expect(await setSaleCustomer(tenantId, a, saleA, mine.data.id)).toEqual({ ok: true, data: { firstName: "Maria" } });
+    // Cliente do outro, venda do outro e outra loja: nada muda.
+    expect((await setSaleCustomer(tenantId, a, saleA, other.data.id)).ok).toBe(false);
+    expect((await setSaleCustomer(tenantId, a, saleB, mine.data.id)).ok).toBe(false);
+    expect((await setSaleCustomer("outra-loja", a, saleA, null)).ok).toBe(false);
+    expect(await getResellerCustomer(tenantId, a, other.data.id)).toBeNull();
+    expect(await findCustomerByPhone(tenantId, a, "11988887777")).toEqual({ id: mine.data.id, name: "Maria da Silva" });
+    expect((await listResellerCustomers(tenantId, a)).map((c) => [c.name, c.purchases, c.totalSpent])).toEqual([["Maria da Silva", 1, 20]]);
+    expect((await listResellerCustomers(tenantId, b)).map((c) => [c.name, c.purchases])).toEqual([["Maria do Outro", 0]]);
+
+    expect(await setSaleCustomer(tenantId, a, saleA, null)).toEqual({ ok: true, data: { firstName: null } });
+    expect((await listResellerCustomers(tenantId, a))[0].purchases).toBe(0);
+  });
+
+  it("sem a autorização do cliente não cadastra, e venda cancelada não recebe cliente", async () => {
+    expect((await createResellerCustomer(tenantId, a, { ...customer, phone: "11977776666", consent: false as never })).ok).toBe(false);
+    const sale = await sold(a);
+    await cancelResellerSale(tenantId, a, sale, "QA");
+    const mine = await findCustomerByPhone(tenantId, a, customer.phone);
+    expect((await setSaleCustomer(tenantId, a, sale, mine!.id)).ok).toBe(false);
   });
 });
 

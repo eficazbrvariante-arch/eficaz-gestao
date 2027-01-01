@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { Textarea } from "@/components/ui/textarea";
 import type { RestockProduct } from "@/modules/br-mobile/mobile-service";
 import { requestRestockAction } from "../actions";
-import { QuantityStepper } from "../quantity-stepper";
+import { ProductGrid } from "../product-grid";
 
 export function RestockForm({ products }: { products: (RestockProduct & { mine: number })[] }) {
   const [quantities, setQuantities] = useState<Record<string, number>>({});
@@ -30,27 +30,19 @@ export function RestockForm({ products }: { products: (RestockProduct & { mine: 
   return (
     <div className="space-y-4">
       <p>Escolha o que você precisa. A loja confere e manda para a sua mochila.</p>
-      <ul className="space-y-3">
-        {products.map((p) => (
-          <li key={p.id} className="flex items-center gap-3 rounded-2xl border border-border bg-surface p-3">
-            {p.imageUrl && (
-              // eslint-disable-next-line @next/next/no-img-element -- domínio da imagem não é conhecido em build time
-              <img src={p.imageUrl} alt="" className="h-14 w-14 shrink-0 rounded-xl bg-white object-contain" />
-            )}
-            <div className="min-w-0 flex-1">
-              <p className="font-bold leading-tight">{p.name}</p>
-              <p className="text-sm text-text-secondary">Você tem {p.mine}</p>
-              {!p.available && <p className="text-sm font-semibold text-warning">Em falta na loja</p>}
-            </div>
-            <QuantityStepper
-              name={p.name}
-              value={quantities[p.id] ?? 0}
-              max={99}
-              onChange={(value) => setQuantities((q) => ({ ...q, [p.id]: value }))}
-            />
-          </li>
-        ))}
-      </ul>
+      <ProductGrid
+        products={products}
+        quantities={quantities}
+        max={() => 99}
+        onChange={(id, value) => setQuantities((q) => ({ ...q, [id]: value }))}
+      >
+        {(p) => (
+          <>
+            <span className="block text-sm text-text-secondary">Você tem {p.mine}</span>
+            {!p.available && <span className="block text-sm font-semibold text-warning">Em falta na loja</span>}
+          </>
+        )}
+      </ProductGrid>
       <div>
         <label htmlFor="restock-notes" className="mb-1 block font-semibold">
           Recado para a loja (se quiser)

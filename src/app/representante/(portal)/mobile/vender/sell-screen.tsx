@@ -8,7 +8,8 @@ import type { MobileSaleInput } from "@/lib/validations/br-mobile";
 import type { ResellerReceipt } from "@/modules/reseller-portal/pdv-service";
 import { SaleReceipt } from "../../sale-receipt";
 import { mobileSaleAction } from "../actions";
-import { QuantityStepper } from "../quantity-stepper";
+import { SaleCustomer } from "../sale-customer";
+import { ProductGrid } from "../product-grid";
 
 type Product = { productId: string; name: string; imageUrl: string | null; stock: number; price: number };
 type Method = MobileSaleInput["paymentMethod"];
@@ -69,7 +70,17 @@ export function SellScreen({ products, payments }: { products: Product[]; paymen
     });
   }
 
-  if (receipt) return <SaleReceipt receipt={receipt} onNewSale={newSale} savedNote="Já saiu da sua mochila." />;
+  if (receipt) {
+    return (
+      <SaleReceipt receipt={receipt} onNewSale={newSale} savedNote="Já saiu da sua mochila.">
+        <SaleCustomer
+          saleId={receipt.id}
+          firstName={receipt.customerFirstName}
+          onChange={(customerFirstName) => setReceipt({ ...receipt, customerFirstName })}
+        />
+      </SaleReceipt>
+    );
+  }
 
   if (products.length === 0) {
     return (
@@ -156,31 +167,20 @@ export function SellScreen({ products, payments }: { products: Product[]; paymen
   return (
     <div className="space-y-4 pb-24">
       <h1 className="text-2xl font-bold">Nova venda</h1>
-      <ul className="space-y-3">
-        {products.map((p) => (
-          <li key={p.productId} className="rounded-2xl border border-border bg-surface p-3">
-            <div className="flex items-center gap-3">
-              {p.imageUrl && (
-                // eslint-disable-next-line @next/next/no-img-element -- domínio da imagem não é conhecido em build time
-                <img src={p.imageUrl} alt="" className="h-16 w-16 shrink-0 rounded-xl bg-white object-contain" />
-              )}
-              <p className="min-w-0 flex-1 font-bold leading-tight">{p.name}</p>
-            </div>
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <p>
-                <span className="block text-lg font-black tabular-nums">{formatBRL(p.price)}</span>
-                <span className="text-sm text-text-secondary">Você tem {p.stock}</span>
-              </p>
-              <QuantityStepper
-                name={p.name}
-                value={Math.min(quantities[p.productId] ?? 0, p.stock)}
-                max={p.stock}
-                onChange={(value) => setQuantities((q) => ({ ...q, [p.productId]: value }))}
-              />
-            </div>
-          </li>
-        ))}
-      </ul>
+      <p className="text-text-secondary">Toque no produto para colocar na venda.</p>
+      <ProductGrid
+        products={products.map((p) => ({ ...p, id: p.productId }))}
+        quantities={quantities}
+        max={(p) => p.stock}
+        onChange={(id, value) => setQuantities((q) => ({ ...q, [id]: value }))}
+      >
+        {(p) => (
+          <>
+            <span className="block text-lg font-black tabular-nums">{formatBRL(p.price)}</span>
+            <span className="block text-sm text-text-secondary">Você tem {p.stock}</span>
+          </>
+        )}
+      </ProductGrid>
       {units > 0 && (
         <div className="fixed inset-x-0 bottom-[calc(73px+env(safe-area-inset-bottom))] z-10 border-t border-border bg-sidebar p-3">
           <button

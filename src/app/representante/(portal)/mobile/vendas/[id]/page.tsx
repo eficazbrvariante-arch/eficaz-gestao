@@ -6,6 +6,7 @@ import { todayRange } from "@/lib/format";
 import { getResellerReceipt } from "@/modules/reseller-portal/pdv-service";
 import { SaleReceipt } from "../../../sale-receipt";
 import { cancelMobileSaleAction } from "../../actions";
+import { SaleCustomer } from "../../sale-customer";
 import { ConfirmButton } from "../../confirm-button";
 import { requireMobileSession } from "../../session";
 
@@ -32,7 +33,9 @@ export default async function MobileSalePage({ params }: { params: Promise<{ id:
         <ArrowLeft aria-hidden="true" className="h-5 w-5" />
         Minhas vendas
       </Link>
-      <SaleReceipt receipt={receipt} />
+      <SaleReceipt receipt={receipt}>
+        {receipt.status === "COMPLETED" && <SaleCustomer saleId={receipt.id} firstName={receipt.customerFirstName} />}
+      </SaleReceipt>
       <div className="print:hidden">
         {canCancel ? (
           <ConfirmButton

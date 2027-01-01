@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { CheckCircle2, MessageCircle, Printer, Share2 } from "lucide-react";
 import { formatBRL, formatDateTime } from "@/lib/format";
 import type { ResellerReceipt } from "@/modules/reseller-portal/pdv-service";
@@ -54,10 +54,13 @@ export function SaleReceipt({
   receipt,
   onNewSale,
   savedNote = "O estoque do expositor já foi atualizado.",
+  children,
 }: {
   receipt: ResellerReceipt;
   onNewSale?: () => void;
   savedNote?: string;
+  /** Entre o aviso e o comprovante (ex.: cadastrar o cliente). */
+  children?: ReactNode;
 }) {
   const [shareOpen, setShareOpen] = useState(false);
   const [phone, setPhone] = useState("");
@@ -75,6 +78,8 @@ export function SaleReceipt({
           </div>
         </div>
       )}
+
+      {children && <div className="mb-4 print:hidden">{children}</div>}
 
       <div className="rounded-2xl border border-neutral-200 bg-white p-6 font-mono text-sm text-neutral-900 shadow-sm print:border-0 print:p-0 print:shadow-none">
         <div className="mb-3 text-center">

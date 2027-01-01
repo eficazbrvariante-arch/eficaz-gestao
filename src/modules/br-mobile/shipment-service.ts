@@ -4,7 +4,7 @@ import type { MobileShipmentStatus } from "@/generated/prisma/enums";
 import { formatBRL } from "@/lib/format";
 import { missingResolutionSchema, mobileShipmentSchema, receivedCountSchema, shipmentProblemSchema } from "@/lib/validations/br-mobile";
 import { round2 } from "@/modules/displays/transfer";
-import { mobileCatalogWhere } from "./mobile-catalog";
+import { shippableWhere } from "./mobile-catalog";
 import { getMobileLimit, missingUnits } from "./mobile-service";
 
 /**
@@ -69,7 +69,7 @@ export async function sendShipment(actor: Actor, resellerId: string, input: unkn
         const products = new Map(
           (
             await tx.product.findMany({
-              where: { ...mobileCatalogWhere(tenantId), id: { in: items.map((i) => i.productId) } },
+              where: { ...shippableWhere(tenantId), id: { in: items.map((i) => i.productId) } },
               select: { id: true, name: true, stockQty: true },
             })
           ).map((p) => [p.id, p])
@@ -77,7 +77,7 @@ export async function sendShipment(actor: Actor, resellerId: string, input: unkn
         // Sempre na mesma ordem, para dois envios simultâneos não se travarem.
         for (const item of [...items].sort((a, b) => a.productId.localeCompare(b.productId))) {
           const product = products.get(item.productId);
-          if (!product) throw new ShipmentError("Um dos produtos não está no catálogo do BR Mobile.");
+          if (!product) throw new ShipmentError("Um dos produtos não está mais ativo na loja. Atualize a página.");
           const updated = await tx.product.updateMany({
             where: { id: product.id, tenantId, stockQty: { gte: item.quantity } },
             data: { stockQty: { decrement: item.quantity } },

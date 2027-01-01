@@ -17,7 +17,7 @@ export default async function CatalogoPage() {
     <div className="space-y-4">
       <PageHeader
         title="Catálogo do BR Mobile"
-        description="Marque as categorias que podem ir para as mochilas. Desmarcar não tira o que já está com o motoboy."
+        description="Marque as categorias que os motoboys podem pedir na Reposição. No envio, a loja escolhe qualquer produto."
         actions={<BackLink href="/br-mobile" />}
       />
       <Card className="max-w-3xl">

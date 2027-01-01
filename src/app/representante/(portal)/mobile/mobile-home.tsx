@@ -4,6 +4,7 @@ import { formatBRL } from "@/lib/format";
 import { getMobileEarnings } from "@/modules/br-mobile/mobile-sales-service";
 import { getBackpack } from "@/modules/br-mobile/mobile-service";
 import { listShipments } from "@/modules/br-mobile/shipment-service";
+import { BackpackGrid } from "./backpack-grid";
 import { ShipmentCard } from "./shipment-card";
 
 const salesText = (count: number) => (count === 0 ? "Nenhuma venda ainda" : count === 1 ? "1 venda" : `${count} vendas`);
@@ -77,25 +78,7 @@ export async function MobileHome({ tenantId, resellerId, name }: { tenantId: str
         {backpack.length === 0 ? (
           <p className="rounded-2xl border border-border bg-surface p-5 text-text-secondary">Sua mochila está vazia.</p>
         ) : (
-          <ul className="space-y-3">
-            {backpack.map((i) => (
-              <li key={i.productId} className="flex items-center gap-3 rounded-2xl border border-border bg-surface p-3">
-                {i.imageUrl && (
-                  // eslint-disable-next-line @next/next/no-img-element -- domínio da imagem não é conhecido em build time
-                  <img src={i.imageUrl} alt="" className="h-16 w-16 shrink-0 rounded-xl bg-white object-contain" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="font-bold leading-tight">{i.name}</p>
-                  <p className="text-sm">Vende por {formatBRL(i.price)}</p>
-                  <p className="text-sm font-bold text-brand">Você ganha {formatBRL(i.gain)}</p>
-                </div>
-                <p className="shrink-0 text-center">
-                  <span className="block text-2xl font-black tabular-nums">{i.quantity}</span>
-                  <span className="text-xs text-text-secondary">un.</span>
-                </p>
-              </li>
-            ))}
-          </ul>
+          <BackpackGrid items={backpack.map(({ productId, name, imageUrl, quantity, price, gain }) => ({ id: productId, name, imageUrl, quantity, price, gain }))} />
         )}
       </section>
     </div>

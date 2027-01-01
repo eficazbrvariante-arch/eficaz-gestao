@@ -1,10 +1,19 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import type { MobileRestockInput, MobileSaleInput } from "@/lib/validations/br-mobile";
+import { normalizeCustomerPhone, type ResellerCustomerInput } from "@/lib/validations/display";
 import { recordAudit } from "@/modules/audit/audit-service";
 import { cancelMobileRestock, requestMobileRestock, sellFromBackpack } from "@/modules/br-mobile/mobile-sales-service";
 import { cancelResellerSale, createCashClosing, type ResellerReceipt } from "@/modules/reseller-portal/pdv-service";
+import {
+  createResellerCustomer,
+  deleteResellerCustomer,
+  findCustomerByPhone,
+  setSaleCustomer,
+  updateResellerCustomer,
+} from "@/modules/reseller-portal/customer-service";
 import { getResellerSession } from "@/modules/reseller-portal/portal-session";
 import { confirmShipment, reportShipmentProblem } from "@/modules/br-mobile/shipment-service";
 
@@ -58,6 +67,55 @@ export async function cancelMobileSaleAction(saleId: string): Promise<Result> {
   });
   revalidatePath("/representante", "layout");
   return {};
+}
+
+// ---------------------------------------------------------------- Clientes (cada motoboy só os dele)
+
+export async function findMobileCustomerAction(phone: string): Promise<{ error?: string; customer?: { id: string; name: string } | null }> {
+  const session = await mobileSession();
+  if (!session) return EXPIRED;
+  if (!normalizeCustomerPhone(String(phone ?? ""))) return { error: "Telefone com DDD, ex.: (11) 98765-4321" };
+  return { customer: await findCustomerByPhone(session.tenantId, session.resellerId, String(phone)) };
+}
+
+/** Sem `customerId`, cadastra; com ele, corrige os dados. */
+export async function saveMobileCustomerAction(
+  customerId: string | null,
+  input: ResellerCustomerInput
+): Promise<{ error?: string; customer?: { id: string; name: string } }> {
+  const session = await mobileSession();
+  if (!session) return EXPIRED;
+  const result = customerId
+    ? await updateResellerCustomer(session.tenantId, session.resellerId, String(customerId), input)
+    : await createResellerCustomer(session.tenantId, session.resellerId, input);
+  if (!result.ok) return { error: result.error };
+  revalidatePath("/representante/mobile/clientes", "layout");
+  return { customer: { id: result.data.id, name: result.data.name } };
+}
+
+export async function setSaleCustomerAction(saleId: string, customerId: string | null): Promise<{ error?: string; firstName?: string | null }> {
+  const session = await mobileSession();
+  if (!session) return EXPIRED;
+  const result = await setSaleCustomer(session.tenantId, session.resellerId, String(saleId), customerId === null ? null : String(customerId));
+  if (!result.ok) return { error: result.error };
+  revalidatePath("/representante", "layout");
+  return result.data;
+}
+
+/** Exclusão a pedido do cliente: apaga os dados pessoais; as vendas ficam, sem o nome. */
+export async function deleteMobileCustomerAction(customerId: string): Promise<Result> {
+  const session = await mobileSession();
+  if (!session) return EXPIRED;
+  const result = await deleteResellerCustomer(session.tenantId, session.resellerId, String(customerId));
+  if (!result.ok) return { error: result.error };
+  await recordAudit({
+    tenantId: session.tenantId, userId: null, userName: `${session.name} (motoboy)`,
+    action: "reseller_customer.delete", entity: "ResellerCustomer", entityId: String(customerId),
+    // Sem nome nem telefone: a auditoria não guarda o dado apagado.
+    description: "Excluiu um cliente do cadastro dele (as vendas continuam, sem o nome).",
+  });
+  revalidatePath("/representante", "layout");
+  redirect("/representante/mobile/clientes");
 }
 
 // ---------------------------------------------------------------- Fechamento e reposição

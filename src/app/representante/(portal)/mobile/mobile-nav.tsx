@@ -2,15 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { House, PackagePlus, Receipt, ShoppingCart, Wallet } from "lucide-react";
+import { House, PackagePlus, Receipt, ShoppingCart, UsersRound, Wallet } from "lucide-react";
 import { clsx } from "@/lib/clsx";
 
 const ITEMS = [
   { href: "/representante", label: "Início", icon: House },
   { href: "/representante/mobile/vendas", label: "Vendas", icon: Receipt },
   { href: "/representante/mobile/vender", label: "Vender", icon: ShoppingCart },
+  { href: "/representante/mobile/clientes", label: "Clientes", icon: UsersRound },
   { href: "/representante/mobile/reposicao", label: "Reposição", icon: PackagePlus },
-  { href: "/representante/mobile/fechamento", label: "Fechamento", icon: Wallet },
+  { href: "/representante/mobile/fechamento", label: "Fechar", icon: Wallet },
 ] as const;
 
 /** Menu fixo embaixo, ao alcance do polegar. */
@@ -18,7 +19,7 @@ export function MobileNav() {
   const pathname = usePathname();
   return (
     <nav aria-label="Menu" className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-sidebar pb-[env(safe-area-inset-bottom)] print:hidden">
-      <ul className="mx-auto flex max-w-xl gap-1 px-2 py-2">
+      <ul className="mx-auto flex max-w-xl px-1 py-2">
         {ITEMS.map(({ href, label, icon: Icon }) => {
           const active = pathname === href;
           return (

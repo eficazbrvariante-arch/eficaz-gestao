@@ -6,7 +6,7 @@ import { statusChangeError } from "@/modules/finance/partner-exit";
 import { mobileResellerSchema } from "@/lib/validations/br-mobile";
 import { getResellerFinancialPosition, resolveItemTransfers } from "@/modules/displays/display-service";
 import { round2 } from "@/modules/displays/transfer";
-import { mobileCatalogWhere } from "./mobile-catalog";
+import { mobileCatalogWhere, shippableWhere } from "./mobile-catalog";
 import { nextMobileCode } from "./mobile-code";
 import { getOpenBalance } from "./mobile-sales-service";
 
@@ -195,10 +195,10 @@ export async function setCatalogCategories(tenantId: string, ids: string[]) {
   return prisma.category.count({ where: { tenantId, mobileCatalog: true } });
 }
 
-/** Produtos que podem ir para a mochila agora, já com os preços combinados. */
+/** Produtos que a loja pode enviar, já com os preços combinados. Sem estoque também vem, para a busca mostrar o motivo. */
 export async function listShippableProducts(tenantId: string, resellerId: string) {
   const products = await prisma.product.findMany({
-    where: { ...mobileCatalogWhere(tenantId), stockQty: { gt: 0 } },
+    where: shippableWhere(tenantId),
     select: {
       id: true, name: true, internalCode: true, barcode: true, salePrice: true, stockQty: true,
       category: { select: { name: true } },
@@ -217,7 +217,7 @@ export async function listShippableProducts(tenantId: string, resellerId: string
       barcode: p.barcode,
       category: p.category?.name ?? "",
       imageUrl: p.images[0]?.url ?? null,
-      stock: p.stockQty,
+      stock: Math.max(0, p.stockQty),
       price: Number(p.resellerPrices[0]?.price ?? p.resellerDefaultPrice?.price ?? p.salePrice),
       transfer: transfer === null ? null : Number(transfer),
     };

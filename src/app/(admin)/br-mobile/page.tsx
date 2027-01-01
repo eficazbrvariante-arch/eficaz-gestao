@@ -101,7 +101,7 @@ export default async function BrMobilePage() {
         <p className="flex items-start gap-2 rounded-xl border border-warning/50 bg-warning/10 px-4 py-3 text-sm text-foreground">
           <TriangleAlert aria-hidden="true" className="h-5 w-5 shrink-0 text-warning" />
           <span>
-            Nenhuma categoria no catálogo ainda, então não dá para enviar mercadoria.{" "}
+            Você já pode enviar qualquer produto. Falta escolher o que os motoboys podem pedir na Reposição.{" "}
             {canEdit ? (
               <Link href="/br-mobile/catalogo" className="font-semibold underline">
                 Escolher as categorias
