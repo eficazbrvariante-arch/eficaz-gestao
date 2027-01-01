@@ -66,6 +66,8 @@ export type AuditAction =
   | "commission.pdv_ranking_toggle"
   | "commission.payment"
   | "commission.payment_undo"
+  | "employee.settlement"
+  | "employee.settlement_revert"
   | "commission.payment_adjust"
   | "credito_eficaz.approve"
   | "credito_eficaz.reject"
@@ -202,6 +204,8 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "commission.pdv_ranking_toggle": "Ranking de Comissão no PDV ligado/desligado",
   "commission.payment": "Comissão de venda paga",
   "commission.payment_undo": "Pagamento de comissão desfeito",
+  "employee.settlement": "Pagamento de colaborador",
+  "employee.settlement_revert": "Pagamento de colaborador revertido",
   "commission.payment_adjust": "Período de pagamento de comissão corrigido",
   "credito_eficaz.approve": "Solicitação de Crédito Eficaz aprovada",
   "credito_eficaz.reject": "Solicitação de Crédito Eficaz recusada",

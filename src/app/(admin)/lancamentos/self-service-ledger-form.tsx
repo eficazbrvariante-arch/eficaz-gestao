@@ -14,11 +14,13 @@ import {
   SELF_SERVICE_EMPLOYEE_LEDGER_TYPES,
 } from "@/lib/validations/employee-ledger";
 import type { ActiveEmployeeOption } from "../ponto/actions";
+import { useActiveEmployees } from "../ponto/use-active-employees";
 import { createSelfServiceLedgerEntryAction } from "./actions";
 
 type SelfServiceType = (typeof SELF_SERVICE_EMPLOYEE_LEDGER_TYPES)[number];
 
-export function SelfServiceLedgerForm({ employees }: { employees: ActiveEmployeeOption[] }) {
+export function SelfServiceLedgerForm({ employees: initialEmployees }: { employees: ActiveEmployeeOption[] }) {
+  const { employees, refresh: refreshEmployees } = useActiveEmployees(initialEmployees);
   const [isPending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string }>();
   const [userId, setUserId] = useState("");
@@ -64,6 +66,7 @@ export function SelfServiceLedgerForm({ employees }: { employees: ActiveEmployee
           <Select
             id="lancamento-colaborador"
             value={userId}
+            onFocus={refreshEmployees}
             onChange={(e) => setUserId(e.target.value)}
             disabled={isPending}
           >

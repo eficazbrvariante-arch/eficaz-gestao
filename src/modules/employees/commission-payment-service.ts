@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma/client";
 import { formatISODate, periodRange } from "@/lib/format";
 import { getSellerCommissionHistory } from "./commission-service";
+import { isPartOfSettlement, PART_OF_SETTLEMENT_ERROR } from "./employee-ledger-service";
 
 /**
  * Pagamento de comissão de venda (pedido do dono: botão "Pagar comissão" na
@@ -83,18 +84,44 @@ export async function registerCommissionPayment(
   ctx: { tenantId: string; createdById: string },
   input: { userId: string; from: string; to: string }
 ): Promise<RegisterCommissionPaymentResult> {
+  const prepared = await prepareCommissionPayment(ctx.tenantId, input);
+  if (!prepared.ok) return prepared;
+  try {
+    await prisma.$transaction((tx) => createCommissionPayment(tx, ctx, input, prepared, new Date()));
+  } catch (error) {
+    if (isCommissionAlreadyPaidError(error)) return { ok: false, error: COMMISSION_ALREADY_PAID };
+    throw error;
+  }
+  return { ok: true, amount: prepared.amount, saleCount: prepared.sales.length };
+}
+
+export const COMMISSION_ALREADY_PAID = "Parte dessas vendas acabou de ser paga por outra pessoa. Atualize a página.";
+
+export function isCommissionAlreadyPaidError(error: unknown) {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+}
+
+export type PreparedCommissionPayment =
+  | { ok: true; amount: number; sales: { saleId: string; commission: number }[] }
+  | { ok: false; error: string };
+
+/** Confere o que falta pagar de comissão no período, sem gravar. */
+export async function prepareCommissionPayment(
+  tenantId: string,
+  input: { userId: string; from: string; to: string }
+): Promise<PreparedCommissionPayment> {
   const seller = await prisma.user.findFirst({
-    where: { id: input.userId, tenantId: ctx.tenantId },
+    where: { id: input.userId, tenantId },
     select: { id: true },
   });
   if (!seller) return { ok: false, error: "Colaborador não encontrado." };
 
   const range = periodRange(input.from, input.to);
-  const history = await getSellerCommissionHistory(ctx.tenantId, input.userId, range);
+  const history = await getSellerCommissionHistory(tenantId, input.userId, range);
   const alreadyPaid = new Set(
     (
       await prisma.commissionPaymentSale.findMany({
-        where: { tenantId: ctx.tenantId, saleId: { in: history.sales.map((s) => s.saleId) } },
+        where: { tenantId, saleId: { in: history.sales.map((s) => s.saleId) } },
         select: { saleId: true },
       })
     ).map((row) => row.saleId)
@@ -105,41 +132,43 @@ export async function registerCommissionPayment(
     return { ok: false, error: "Não há comissão a pagar nesse período — tudo já foi pago." };
   }
 
-  try {
-    await prisma.$transaction(async (tx) => {
-      const entry = await tx.employeeLedgerEntry.create({
-        data: {
-          tenantId: ctx.tenantId,
-          userId: input.userId,
-          type: "COMMISSION_PAYMENT",
-          amount,
-          description: `Comissão de ${formatISODate(input.from)} a ${formatISODate(input.to)} (${toPay.length} venda(s))`,
-          status: "PAID",
-          settledAt: new Date(),
-          commissionPeriodFrom: isoToDate(input.from),
-          commissionPeriodTo: isoToDate(input.to),
-          createdById: ctx.createdById,
-        },
-        select: { id: true },
-      });
-      await tx.commissionPaymentSale.createMany({
-        data: toPay.map((sale) => ({
-          tenantId: ctx.tenantId,
-          userId: input.userId,
-          entryId: entry.id,
-          saleId: sale.saleId,
-          amount: sale.commission,
-        })),
-      });
-    });
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      return { ok: false, error: "Parte dessas vendas acabou de ser paga por outra pessoa. Atualize a página." };
-    }
-    throw error;
-  }
+  return { ok: true, amount, sales: toPay };
+}
 
-  return { ok: true, amount, saleCount: toPay.length };
+/** Grava o pagamento já conferido — `saleId` único derruba tudo se a venda já foi paga. */
+export async function createCommissionPayment(
+  tx: Prisma.TransactionClient,
+  ctx: { tenantId: string; createdById: string },
+  input: { userId: string; from: string; to: string },
+  prepared: { amount: number; sales: { saleId: string; commission: number }[] },
+  paidAt: Date
+): Promise<string> {
+  const entry = await tx.employeeLedgerEntry.create({
+    data: {
+      tenantId: ctx.tenantId,
+      userId: input.userId,
+      type: "COMMISSION_PAYMENT",
+      amount: prepared.amount,
+      description: `Comissão de ${formatISODate(input.from)} a ${formatISODate(input.to)} (${prepared.sales.length} venda(s))`,
+      status: "PAID",
+      settledAt: paidAt,
+      createdAt: paidAt,
+      commissionPeriodFrom: isoToDate(input.from),
+      commissionPeriodTo: isoToDate(input.to),
+      createdById: ctx.createdById,
+    },
+    select: { id: true },
+  });
+  await tx.commissionPaymentSale.createMany({
+    data: prepared.sales.map((sale) => ({
+      tenantId: ctx.tenantId,
+      userId: input.userId,
+      entryId: entry.id,
+      saleId: sale.saleId,
+      amount: sale.commission,
+    })),
+  });
+  return entry.id;
 }
 
 export type CommissionPaymentHistoryRow = {
@@ -178,6 +207,7 @@ export async function adjustCommissionPaymentEnd(
   if (!entry?.commissionPeriodFrom || !entry.commissionPeriodTo) {
     return { ok: false, error: "Pagamento de comissão não encontrado." };
   }
+  if (await isPartOfSettlement(tenantId, entryId)) return { ok: false, error: PART_OF_SETTLEMENT_ERROR };
   const from = entry.commissionPeriodFrom.toISOString().slice(0, 10);
   const currentTo = entry.commissionPeriodTo.toISOString().slice(0, 10);
   if (newTo < from) return { ok: false, error: "O término não pode ser antes do início do pagamento." };

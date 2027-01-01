@@ -68,13 +68,14 @@ export async function createEmployeeLedgerEntry(
  * tela de Horas, agora aplicado de fato: o que foi descontado sai de
  * pendente e fica ligado ao pagamento (`deductedInEntryId`), pra voltar a
  * pendente se o pagamento for revertido/excluído (ver
- * `revertHourlyPaymentDeductions`). Quando o último lançamento não cabe
+ * `revertPaymentDeductions`). Quando o último lançamento não cabe
  * inteiro, ele é dividido: a parte descontada vira um lançamento PAGO à
  * parte e o restante continua pendente pra ser descontado depois.
  */
-async function applyHourlyPaymentDeductions(
+export async function applyPaymentDeductions(
   tx: Prisma.TransactionClient,
-  payment: { id: string; tenantId: string; userId: string; amount: number },
+  /** `id` nulo: dívida acertada sem nenhum pagamento da loja junto. */
+  payment: { id: string | null; tenantId: string; userId: string; amount: number },
   settledAt: Date
 ): Promise<number> {
   const pending = await tx.employeeLedgerEntry.findMany({
@@ -128,8 +129,8 @@ async function applyHourlyPaymentDeductions(
   return deducted;
 }
 
-/** Desfaz `applyHourlyPaymentDeductions`: o que o pagamento descontou volta a ficar pendente. */
-async function revertHourlyPaymentDeductions(
+/** Desfaz `applyPaymentDeductions`: o que o pagamento descontou volta a ficar pendente. */
+async function revertPaymentDeductions(
   tx: Prisma.TransactionClient,
   tenantId: string,
   paymentId: string
@@ -140,6 +141,34 @@ async function revertHourlyPaymentDeductions(
   });
 }
 
+export const PART_OF_SETTLEMENT_ERROR =
+  "Esse valor foi pago junto com outros. Abra Horas e comissão do colaborador e use Editar ou Reverter no pagamento.";
+
+/**
+ * Pagamento único (ver `settlement-service.ts`): tudo que foi pago junto tem o
+ * mesmo `settledAt`. Mexer só num pedaço deixaria o desconto maior que o pago,
+ * então ele só é desfeito inteiro. Pagamento de horas sozinho, com os próprios
+ * descontos, continua podendo ser revertido por aqui.
+ */
+export async function isPartOfSettlement(tenantId: string, entryId: string): Promise<boolean> {
+  const entry = await prisma.employeeLedgerEntry.findFirst({
+    where: { id: entryId, tenantId, status: "PAID", settledAt: { not: null } },
+    select: { userId: true, type: true, settledAt: true },
+  });
+  if (!entry || entry.type === "ADVANCE" || entry.type === "PURCHASE") return false;
+  const others = await prisma.employeeLedgerEntry.count({
+    where: {
+      tenantId,
+      userId: entry.userId,
+      settledAt: entry.settledAt,
+      id: { not: entryId },
+      // Horas pagas sozinhas devolvem os próprios descontos ao serem revertidas.
+      ...(entry.type === "HOURLY_PAYMENT" ? { type: { in: ["HOURLY_PAYMENT", "OTHER", "COMMISSION_PAYMENT"] } } : {}),
+    },
+  });
+  return others > 0;
+}
+
 export type SettleEmployeeLedgerResult =
   | { ok: true; id: string; deducted: number }
   | { ok: false; error: string };
@@ -147,7 +176,7 @@ export type SettleEmployeeLedgerResult =
 /**
  * Marca um lançamento como PAGO — num Pagamento por horas, também desconta
  * na hora o Adiantamento/Mercadoria pendente (ver
- * `applyHourlyPaymentDeductions`). `updateMany` com `status: "PENDING"` no
+ * `applyPaymentDeductions`). `updateMany` com `status: "PENDING"` no
  * filtro: dois cliques simultâneos não descontam duas vezes.
  */
 async function markEmployeeLedgerEntryPaid(
@@ -161,7 +190,7 @@ async function markEmployeeLedgerEntryPaid(
       data: { status: "PAID", settledAt, ...(paidSelfieUrl ? { paidSelfieUrl } : {}) },
     });
     if (updated.count === 0 || entry.type !== "HOURLY_PAYMENT") return 0;
-    return applyHourlyPaymentDeductions(tx, entry, settledAt);
+    return applyPaymentDeductions(tx, entry, settledAt);
   });
 }
 
@@ -204,6 +233,7 @@ export async function revertEmployeeLedgerEntryToPending(
   });
   if (!entry) return { ok: false, error: "Lançamento não encontrado." };
   if (entry.status === "PENDING") return { ok: true, id: entry.id };
+  if (await isPartOfSettlement(tenantId, id)) return { ok: false, error: PART_OF_SETTLEMENT_ERROR };
   // Pagamento de comissão não tem "pendente": as vendas continuariam marcadas
   // como pagas. Pra desfazer, exclui o lançamento (libera as vendas de novo).
   if (entry.type === "COMMISSION_PAYMENT") {
@@ -217,7 +247,7 @@ export async function revertEmployeeLedgerEntryToPending(
       where: { id },
       data: { status: "PENDING", settledAt: null, deductedInEntryId: null },
     });
-    if (entry.type === "HOURLY_PAYMENT") await revertHourlyPaymentDeductions(tx, tenantId, id);
+    if (entry.type === "HOURLY_PAYMENT") await revertPaymentDeductions(tx, tenantId, id);
   });
 
   return { ok: true, id: entry.id };
@@ -282,9 +312,10 @@ export async function deleteEmployeeLedgerEntry(
     select: { id: true, type: true, amount: true, user: { select: { name: true } } },
   });
   if (!entry) return { ok: false, error: "Lançamento não encontrado." };
+  if (await isPartOfSettlement(tenantId, id)) return { ok: false, error: PART_OF_SETTLEMENT_ERROR };
 
   await prisma.$transaction(async (tx) => {
-    if (entry.type === "HOURLY_PAYMENT") await revertHourlyPaymentDeductions(tx, tenantId, entry.id);
+    if (entry.type === "HOURLY_PAYMENT") await revertPaymentDeductions(tx, tenantId, entry.id);
     await tx.employeeLedgerEntry.delete({ where: { id: entry.id } });
   });
 

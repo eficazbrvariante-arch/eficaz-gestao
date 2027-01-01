@@ -57,6 +57,6 @@ export async function createSelfServiceLedgerEntryAction(
   });
 
   revalidatePath("/colaboradores");
-  revalidatePath(`/colaboradores/${employee.id}/horas`);
+  revalidatePath(`/colaboradores/${employee.id}/pagamento`);
   return { success: `Lançamento de ${formatBRL(result.amount)} registrado para ${employee.name}.` };
 }

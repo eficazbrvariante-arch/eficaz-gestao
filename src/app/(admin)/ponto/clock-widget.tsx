@@ -11,18 +11,20 @@ import {
   punchAttendanceAction,
   type ActiveEmployeeOption,
 } from "./actions";
+import { useActiveEmployees } from "./use-active-employees";
 import { ATTENDANCE_TYPE_LABELS } from "@/modules/attendance/attendance-rules";
 import type { EffectiveAttendanceEntry } from "@/modules/attendance/attendance-service";
 import type { AttendanceEntryType } from "@/generated/prisma/enums";
 
 export function ClockWidget({
-  employees,
+  employees: initialEmployees,
   canWaive,
 }: {
   employees: ActiveEmployeeOption[];
   canWaive: boolean;
 }) {
   const router = useRouter();
+  const { employees, refresh: refreshEmployees } = useActiveEmployees(initialEmployees);
   const [selectedId, setSelectedId] = useState("");
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [allowedTypes, setAllowedTypes] = useState<AttendanceEntryType[]>([]);
@@ -85,6 +87,7 @@ export function ClockWidget({
         <select
           id="ponto-colaborador"
           value={selectedId}
+          onFocus={refreshEmployees}
           onChange={(e) => selectEmployee(e.target.value)}
           disabled={isPending}
           className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"

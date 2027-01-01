@@ -1,15 +1,14 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { FormBanner } from "@/components/ui/form-banner";
 import { formatBRL, formatDateTime, formatISODate } from "@/lib/format";
 import { PERIOD_PICKER_DIRTY_EVENT } from "../../../relatorios/report-nav";
 import {
   adjustCommissionPaymentEndAction,
-  registerCommissionPaymentAction,
   undoCommissionPaymentAction,
 } from "../../actions";
 
@@ -36,17 +35,13 @@ function overlaps(payment: CommissionPaymentView, from: string, to: string) {
 }
 
 /**
- * Faixa "Pagar comissão" da tela do vendedor (só Admin vê o botão — ver
- * `canPayCommission`). O valor é só prévia: o servidor recalcula tudo e só
- * paga venda ainda não paga. Mostra SEMPRE o período exato que vai ser pago e
- * cada pagamento já feito com início e fim — e trava o botão enquanto as
- * datas digitadas no filtro não foram aplicadas: sem "Aplicar", a tela segue
- * no período antigo e o pagamento sairia de um período diferente do que
- * aparece nos campos.
+ * Situação da comissão no período. Pagar é no painel único de Horas e
+ * comissão, que já desconta o que o colaborador deve (só Admin — ver
+ * `canPayCommission`). O atalho some enquanto as datas digitadas no filtro não
+ * foram aplicadas, senão levaria um período diferente do que está nos campos.
  */
 export function CommissionPaymentPanel({
   userId,
-  sellerName,
   from,
   to,
   unpaidAmount,
@@ -57,7 +52,6 @@ export function CommissionPaymentPanel({
   canPay,
 }: {
   userId: string;
-  sellerName: string;
   from: string;
   to: string;
   unpaidAmount: number;
@@ -67,11 +61,7 @@ export function CommissionPaymentPanel({
   payments: CommissionPaymentView[];
   canPay: boolean;
 }) {
-  const router = useRouter();
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [feedback, setFeedback] = useState<Feedback>();
   const [pickerDirty, setPickerDirty] = useState(false);
-  const [isPending, startTransition] = useTransition();
 
   useEffect(() => {
     function onDirty(event: Event) {
@@ -81,25 +71,11 @@ export function CommissionPaymentPanel({
     return () => window.removeEventListener(PERIOD_PICKER_DIRTY_EVENT, onDirty);
   }, []);
 
-  function pay() {
-    setFeedback(undefined);
-    startTransition(async () => {
-      const result = await registerCommissionPaymentAction({ userId, from, to });
-      setConfirmOpen(false);
-      setFeedback(
-        "error" in result ? { type: "error", message: result.error } : { type: "success", message: result.success }
-      );
-      router.refresh();
-    });
-  }
-
   const covering = payments.filter((payment) => overlaps(payment, from, to));
   const allPaid = unpaidAmount <= 0 && paidAmount > 0;
 
   return (
     <div className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <FormBanner message={feedback?.message} variant={feedback?.type} />
-
       <p className="mb-3 text-base text-slate-900">
         Período selecionado: <strong>{periodLabel(from, to)}</strong>
       </p>
@@ -141,53 +117,23 @@ export function CommissionPaymentPanel({
           )}
         </div>
 
-        {canPay && (
+        {canPay && unpaidAmount > 0 && (
           <div className="flex flex-col items-end gap-1">
-            <Button
-              type="button"
-              variant="brand"
-              fullWidth={false}
-              disabled={isPending || unpaidAmount <= 0 || pickerDirty}
-              onClick={() => setConfirmOpen(true)}
-              className="px-4"
-            >
-              {unpaidAmount > 0
-                ? `Pagar ${formatISODate(from)} a ${formatISODate(to)} · ${formatBRL(unpaidAmount)}`
-                : "Nada a pagar neste período"}
-            </Button>
-            {pickerDirty && (
+            {pickerDirty ? (
               <p className="max-w-xs text-right text-xs font-medium text-red-600">
                 Você mudou as datas do filtro — clique em &quot;Aplicar&quot; antes de pagar.
               </p>
+            ) : (
+              <Link
+                href={`/colaboradores/${userId}/pagamento?de=${from}&ate=${to}`}
+                className="inline-flex min-h-11 items-center rounded-md bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800"
+              >
+                Pagar junto com as horas →
+              </Link>
             )}
           </div>
         )}
       </div>
-
-      <Dialog
-        open={confirmOpen}
-        onClose={() => setConfirmOpen(false)}
-        title={`Pagar comissão — ${sellerName}`}
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" fullWidth={false} onClick={() => setConfirmOpen(false)}>
-              Cancelar
-            </Button>
-            <Button type="button" variant="brand" fullWidth={false} disabled={isPending} onClick={pay}>
-              {isPending ? "Pagando..." : `Confirmar ${formatBRL(unpaidAmount)}`}
-            </Button>
-          </div>
-        }
-      >
-        <p className="mb-2 text-sm text-text-secondary">Período que vai ser pago:</p>
-        <p className="mb-3 text-2xl font-bold text-foreground">
-          {formatISODate(from)} a {formatISODate(to)}
-        </p>
-        <p className="text-sm text-text-secondary">
-          <strong>{formatBRL(unpaidAmount)}</strong> — {unpaidCount} venda(s) ainda não paga(s) nesse período. Se
-          as datas não forem essas, clique em Cancelar, ajuste o filtro e clique em &quot;Aplicar&quot;.
-        </p>
-      </Dialog>
     </div>
   );
 }

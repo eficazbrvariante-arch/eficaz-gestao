@@ -111,8 +111,9 @@ export default async function ColaboradoresPage() {
   const [mergeCandidates, merges] = canMerge
     ? await Promise.all([
         prisma.user.findMany({
-          where: { tenantId: user.tenantId, mergedIntoId: null, role: { in: ["SELLER", "MANAGER"] } },
-          select: { id: true, name: true, active: true, createdAt: true },
+          // Arquivado não é sugerido em lugar nenhum: pra unificar, reative antes.
+          where: { tenantId: user.tenantId, active: true, mergedIntoId: null, role: { in: ["SELLER", "MANAGER"] } },
+          select: { id: true, name: true, createdAt: true },
           orderBy: [{ name: "asc" }, { createdAt: "asc" }],
         }),
         listEmployeeMerges(user.tenantId),
@@ -121,8 +122,7 @@ export default async function ColaboradoresPage() {
   // Os duplicados têm o mesmo nome: a data de criação é o que diferencia na lista.
   const mergeOptions: EmployeeMergeOption[] = mergeCandidates.map((candidate) => ({
     id: candidate.id,
-    active: candidate.active,
-    label: `${candidate.name} — criado em ${formatDateTime(candidate.createdAt)}${candidate.active ? "" : " (arquivado)"}`,
+    label: `${candidate.name} — criado em ${formatDateTime(candidate.createdAt)}`,
   }));
 
   return (

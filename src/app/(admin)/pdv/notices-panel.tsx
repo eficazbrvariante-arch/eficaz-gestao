@@ -12,6 +12,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { PDV_NOTICE_MAX_LENGTH } from "@/lib/validations/pdv-notice";
 import type { PdvNoticeView } from "@/modules/pdv-notices/pdv-notice-service";
 import { useAutoRefresh } from "../dashboard/use-auto-refresh";
+import type { ActiveEmployeeOption } from "../ponto/actions";
+import { useActiveEmployees } from "../ponto/use-active-employees";
 import { sendPdvNoticeAction } from "./notice-actions";
 
 async function loadNotices(): Promise<PdvNoticeView[] | null> {
@@ -26,13 +28,14 @@ async function loadNotices(): Promise<PdvNoticeView[] | null> {
  * código de barras continua caindo na busca de produto.
  */
 export function PdvNoticesPanel({
-  employees,
+  employees: initialEmployees,
   initialNotices,
 }: {
-  employees: { id: string; name: string }[];
+  employees: ActiveEmployeeOption[];
   initialNotices: PdvNoticeView[];
 }) {
   const { data: notices, offline, setData: setNotices } = useAutoRefresh(initialNotices, loadNotices);
+  const { employees, refresh: refreshEmployees } = useActiveEmployees(initialEmployees);
   const cameraRef = useRef<IdentityCameraHandle>(null);
   const [camera, setCamera] = useState<CameraStatus>("opening");
   const [authorId, setAuthorId] = useState("");
@@ -85,6 +88,7 @@ export function PdvNoticesPanel({
             <Select
               id="aviso-autor"
               value={authorId}
+              onFocus={refreshEmployees}
               disabled={isPending}
               onChange={(event) => setAuthorId(event.target.value)}
               className="min-h-11"

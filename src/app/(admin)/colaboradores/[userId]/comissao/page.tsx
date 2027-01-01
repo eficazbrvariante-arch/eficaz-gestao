@@ -96,7 +96,6 @@ export default async function ComissaoColaboradorPage({
 
       <CommissionPaymentPanel
         userId={userId}
-        sellerName={history.sellerName}
         from={period.from}
         to={period.to}
         unpaidAmount={payment.unpaidAmount}

@@ -9,14 +9,14 @@ import {
   canManageSettings,
   canPayCommission,
 } from "@/lib/permissions";
-import {
-  adjustCommissionPaymentEnd,
-  registerCommissionPayment,
-} from "@/modules/employees/commission-payment-service";
+import { adjustCommissionPaymentEnd } from "@/modules/employees/commission-payment-service";
+import { registerSettlement, revertSettlement, type SettlementInput } from "@/modules/employees/settlement-service";
 import { recordAudit } from "@/modules/audit/audit-service";
 import {
   createEmployeeLedgerEntry,
   deleteEmployeeLedgerEntry,
+  isPartOfSettlement,
+  PART_OF_SETTLEMENT_ERROR,
   settleEmployeeLedgerEntry,
   revertEmployeeLedgerEntryToPending,
   revertPaidDebtEntriesToPending,
@@ -30,14 +30,13 @@ import {
   type EmployeeMergeInput,
   type EmployeeMergePreview,
 } from "@/modules/employees/employee-merge-service";
-import { setHourlyRate, registerHourlyPayment } from "@/modules/employees/hourly-payment-service";
+import { setHourlyRate } from "@/modules/employees/hourly-payment-service";
 import {
   createEmployeeLedgerEntrySchema,
   setHourlyRateSchema,
-  registerHourlyPaymentSchema,
+  settlementSchema,
   type CreateEmployeeLedgerEntryInput,
   type SetHourlyRateInput,
-  type RegisterHourlyPaymentInput,
 } from "@/lib/validations/employee-ledger";
 
 export type EmployeeOption = { id: string; name: string };
@@ -88,7 +87,7 @@ export async function settleEmployeeLedgerEntryAction(id: string) {
   if (!result.ok) return { error: result.error };
 
   revalidatePath("/colaboradores");
-  revalidatePath("/colaboradores/[userId]/horas", "page");
+  revalidatePath("/colaboradores/[userId]/pagamento", "page");
   return {
     success:
       result.deducted > 0
@@ -152,7 +151,7 @@ export async function revertEmployeeDebtEntriesToPendingAction(userId: string) {
   });
 
   revalidatePath("/colaboradores");
-  revalidatePath(`/colaboradores/${userId}/horas`);
+  revalidatePath(`/colaboradores/${userId}/pagamento`);
   return {
     success: `${result.count} lançamento(s) voltaram a ficar pendentes — ${formatBRL(result.total)} a descontar das horas.`,
   };
@@ -327,82 +326,8 @@ export async function setHourlyRateAction(input: SetHourlyRateInput) {
   if (!found) return { error: "Colaborador não encontrado." };
 
   revalidatePath("/colaboradores");
-  revalidatePath(`/colaboradores/${parsed.data.userId}/horas`);
+  revalidatePath(`/colaboradores/${parsed.data.userId}/pagamento`);
   return { success: "Valor por hora atualizado." };
-}
-
-/**
- * Registra o pagamento por horas do período como lançamento — o valor nunca
- * vem do formulário, é recalculado aqui dentro a partir do Ponto (ver
- * `registerHourlyPayment`).
- */
-export async function registerHourlyPaymentAction(input: RegisterHourlyPaymentInput) {
-  const user = await requireUser();
-  if (!canManageEmployeeLedger(user.role)) {
-    return { error: "Seu perfil não tem permissão para registrar pagamentos de colaboradores." };
-  }
-
-  const parsed = registerHourlyPaymentSchema.safeParse(input);
-  if (!parsed.success) {
-    return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
-  }
-
-  const result = await registerHourlyPayment(
-    { tenantId: user.tenantId, createdById: user.id },
-    parsed.data
-  );
-  if (!result.ok) return { error: result.error };
-
-  revalidatePath("/colaboradores");
-  revalidatePath(`/colaboradores/${parsed.data.userId}/horas`);
-  return { success: `Pagamento de ${result.amount.toFixed(2)} registrado.` };
-}
-
-/**
- * "Pagar comissão" na tela do vendedor — só Admin (decisão do dono), valor
- * sempre recalculado no servidor, já nasce pago (ver `registerCommissionPayment`).
- */
-export async function registerCommissionPaymentAction(input: {
-  userId: string;
-  from: string;
-  to: string;
-}): Promise<{ error: string } | { success: string }> {
-  const user = await requireUser();
-  if (!canPayCommission(user.role)) {
-    return { error: "Só o Administrador pode pagar comissão." };
-  }
-  const isoDate = /^\d{4}-\d{2}-\d{2}$/;
-  if (!input.userId || !isoDate.test(input.from) || !isoDate.test(input.to) || input.from > input.to) {
-    return { error: "Período inválido." };
-  }
-
-  const payee = await prisma.user.findFirst({
-    where: { id: input.userId, tenantId: user.tenantId },
-    select: { mergedIntoId: true },
-  });
-  if (payee?.mergedIntoId) {
-    return { error: "Este cadastro foi unificado — pague a comissão pelo cadastro novo." };
-  }
-
-  const result = await registerCommissionPayment({ tenantId: user.tenantId, createdById: user.id }, input);
-  if (!result.ok) return { error: result.error };
-
-  const seller = await prisma.user.findUnique({ where: { id: input.userId }, select: { name: true } });
-  await recordAudit({
-    tenantId: user.tenantId,
-    userId: user.id,
-    userName: user.name ?? user.email ?? "Usuário",
-    action: "commission.payment",
-    entity: "User",
-    entityId: input.userId,
-    description: `Pagou ${formatBRL(result.amount)} de comissão a ${seller?.name ?? "colaborador"} (${result.saleCount} venda(s), ${input.from} a ${input.to}).`,
-  });
-
-  revalidatePath("/colaboradores");
-  revalidatePath(`/colaboradores/${input.userId}/comissao`);
-  revalidatePath("/colaboradores/ranking-comissao");
-  revalidatePath("/pdv");
-  return { success: `Comissão de ${formatBRL(result.amount)} paga (${result.saleCount} venda(s)).` };
 }
 
 /**
@@ -453,6 +378,8 @@ export async function setEmployeeArchivedAction(
   revalidatePath("/colaboradores/ranking-comissao");
   revalidatePath("/usuarios");
   revalidatePath("/pdv");
+  revalidatePath("/ponto", "layout");
+  revalidatePath("/lancamentos");
   return { success: archived ? `${target.name} arquivado(a).` : `${target.name} reativado(a).` };
 }
 
@@ -482,6 +409,7 @@ export async function undoCommissionPaymentAction(
     },
   });
   if (!entry) return { error: "Pagamento de comissão não encontrado." };
+  if (await isPartOfSettlement(user.tenantId, entry.id)) return { error: PART_OF_SETTLEMENT_ERROR };
 
   await prisma.employeeLedgerEntry.delete({ where: { id: entry.id } });
 
@@ -583,5 +511,103 @@ export async function mergeEmployeesAction(
   revalidatePath("/pdv");
   return {
     success: `Cadastros unificados em ${result.targetName}: ${result.attendanceEntries} marcação(ões) de ponto, ${result.ledgerEntries} lançamento(s) e ${result.salesMoved} venda(s).`,
+  };
+}
+
+function revalidateEmployeePayments(userId: string) {
+  revalidatePath("/colaboradores");
+  revalidatePath(`/colaboradores/${userId}/pagamento`);
+  revalidatePath(`/colaboradores/${userId}/comissao`);
+  revalidatePath("/colaboradores/ranking-comissao");
+  revalidatePath("/dashboard");
+  revalidatePath("/pdv");
+}
+
+/**
+ * Pagamento único: horas + comissão + pendências, menos o que o colaborador
+ * deve. O servidor recalcula tudo; o total da tela só serve de conferência.
+ */
+export async function registerSettlementAction(
+  input: SettlementInput
+): Promise<{ error: string } | { success: string }> {
+  const user = await requireUser();
+  if (!canManageEmployeeLedger(user.role)) {
+    return { error: "Seu perfil não tem permissão para registrar pagamentos de colaboradores." };
+  }
+  const parsed = settlementSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  const data = parsed.data;
+  if (data.includeCommission && !canPayCommission(user.role)) {
+    return { error: "Só o Administrador pode pagar comissão." };
+  }
+
+  const result = await registerSettlement({ tenantId: user.tenantId, createdById: user.id }, data);
+  if (!result.ok) return { error: result.error };
+
+  const employee = await prisma.user.findFirst({
+    where: { id: data.userId, tenantId: user.tenantId },
+    select: { name: true },
+  });
+  const name = employee?.name ?? "colaborador";
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name ?? user.email ?? "Usuário",
+    action: "employee.settlement",
+    entity: "User",
+    entityId: data.userId,
+    description: `Pagou ${name} (${data.from} a ${data.to}): ${formatBRL(result.credits)} menos ${formatBRL(result.deducted)} de descontos = ${formatBRL(result.net)}.`,
+  });
+
+  revalidateEmployeePayments(data.userId);
+  if (result.net < 0) return { success: `Quitado. ${name} pagou ${formatBRL(-result.net)} à loja.` };
+  return {
+    success:
+      result.deducted > 0
+        ? `Pago ${formatBRL(result.net)} a ${name}, já com ${formatBRL(result.deducted)} de descontos quitados.`
+        : `Pago ${formatBRL(result.net)} a ${name}.`,
+  };
+}
+
+/** Desfaz um pagamento inteiro. Com `edit`, devolve o que estava nele para o painel reabrir igual. */
+export async function revertSettlementAction(
+  userId: string,
+  key: string,
+  edit: boolean
+): Promise<
+  | { error: string }
+  | { success: string; reopen: Extract<Awaited<ReturnType<typeof revertSettlement>>, { ok: true }>["reopen"] }
+> {
+  const user = await requireUser();
+  if (!canManageEmployeeLedger(user.role)) {
+    return { error: "Seu perfil não tem permissão para reverter pagamentos de colaboradores." };
+  }
+
+  const result = await revertSettlement(user.tenantId, userId, key, {
+    canRevertCommission: canPayCommission(user.role),
+    reopenHours: edit,
+  });
+  if (!result.ok) return { error: result.error };
+
+  const employee = await prisma.user.findFirst({
+    where: { id: userId, tenantId: user.tenantId },
+    select: { name: true },
+  });
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name ?? user.email ?? "Usuário",
+    action: "employee.settlement_revert",
+    entity: "User",
+    entityId: userId,
+    description: `${edit ? "Abriu para editar" : "Reverteu"} o pagamento de ${employee?.name ?? "colaborador"} no valor de ${formatBRL(result.net)}.`,
+  });
+
+  revalidateEmployeePayments(userId);
+  return {
+    success: edit
+      ? "Pagamento aberto para editar. Corrija abaixo e pague de novo — enquanto isso ele está em aberto."
+      : "Pagamento revertido. Tudo voltou a ficar em aberto.",
+    reopen: result.reopen,
   };
 }

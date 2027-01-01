@@ -542,18 +542,18 @@ export function EmployeeLedgerPanel({
                   <span>Ver →</span>
                 </button>
                 <Link
+                  href={`/colaboradores/${row.userId}/pagamento`}
+                  className="mt-3 flex min-h-11 items-center justify-between rounded-md bg-emerald-700 px-3 text-sm font-semibold text-white hover:bg-emerald-800"
+                >
+                  <span>Horas e comissão</span>
+                  <span>Calcular e pagar →</span>
+                </Link>
+                <Link
                   href={`/colaboradores/${row.userId}/comissao`}
-                  className="mt-3 flex justify-between border-t border-slate-100 pt-2 text-sm font-medium text-emerald-700 hover:underline"
+                  className="mt-2 flex justify-between pt-1 text-xs text-slate-600 hover:underline"
                 >
                   <span>Comissão de venda (total acumulado)</span>
                   <span>{formatBRL(row.commissionTotal)}</span>
-                </Link>
-                <Link
-                  href={`/colaboradores/${row.userId}/horas`}
-                  className="mt-2 flex justify-between border-t border-slate-100 pt-2 text-sm font-medium text-slate-700 hover:underline"
-                >
-                  <span>Pagamento por horas</span>
-                  <span>Calcular →</span>
                 </Link>
                 {canArchive &&
                   (confirmArchive?.userId === row.userId ? (
@@ -677,7 +677,7 @@ export function EmployeeLedgerPanel({
                       {STATUS_LABEL[entry.status]}
                     </span>
                     {entry.status === "PAID" && entry.deductedInHourlyPayment && (
-                      <span className="ml-2 text-xs text-slate-500">descontado nas horas</span>
+                      <span className="ml-2 text-xs text-slate-500">descontado no pagamento</span>
                     )}
                     {entry.paidSelfieUrl && (
                       <a

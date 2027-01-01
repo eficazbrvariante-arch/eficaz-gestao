@@ -72,12 +72,19 @@ export const setHourlyRateSchema = z.object({
 });
 export type SetHourlyRateInput = z.infer<typeof setHourlyRateSchema>;
 
-export const registerHourlyPaymentSchema = z.object({
-  userId: z.string().trim().min(1),
-  from: z.string().trim().min(1, "Informe o início do período"),
-  to: z.string().trim().min(1, "Informe o fim do período"),
-  /** Valor fixo somado ao pagamento por horas (ex.: passagem) — mesmo
-   *  lançamento, mesma confirmação por selfie, em vez de um "Outro" à parte. */
-  transportAmount: z.coerce.number().min(0, "Informe um valor válido").optional().default(0),
-});
-export type RegisterHourlyPaymentInput = z.infer<typeof registerHourlyPaymentSchema>;
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Período inválido");
+
+/** Pagamento único do colaborador (horas + comissão − descontos). */
+export const settlementSchema = z
+  .object({
+    userId: z.string().trim().min(1),
+    from: isoDay,
+    to: isoDay,
+    includeHours: z.boolean(),
+    includeCommission: z.boolean(),
+    includeDeductions: z.boolean(),
+    transportAmount: z.number().finite().min(0, "Informe um valor de passagem válido"),
+    settleRemainder: z.boolean(),
+    expectedNet: z.number().finite(),
+  })
+  .refine((data) => data.from <= data.to, "Período inválido");

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { addDaysISO, formatISODate, periodRange, todayISO } from "@/lib/format";
 import { computeWorkedMinutesForDay } from "@/modules/attendance/attendance-rules";
 import { listEffectiveEntries, type EffectiveAttendanceEntry } from "@/modules/attendance/attendance-service";
@@ -90,7 +91,7 @@ export type HourlyPaymentPreview = {
   hasIncompleteDays: boolean;
   /** `true` quando o dia de hoje está dentro do período e ainda sem "saída"
    *  batida — turno em andamento. Bloqueia o registro (ver
-   *  `registerHourlyPayment`): registrar agora congelaria o dia de hoje como
+   *  `prepareHourlyPayment`): registrar agora congelaria o dia de hoje como
    *  já coberto, e as horas trabalhadas depois deste momento nunca mais
    *  entrariam em nenhum pagamento futuro (`coveredThrough` é por dia
    *  inteiro, não por horário). Bug real: pagamento registrado às 17:21 com
@@ -190,22 +191,25 @@ export async function computeHourlyPaymentPreview(
   };
 }
 
-export type RegisterHourlyPaymentResult =
-  | { ok: true; id: string; amount: number }
+type HourlyPaymentContext = { tenantId: string; createdById: string };
+
+export type PreparedHourlyPayment =
+  | { ok: true; amount: number; coveredThrough: string | null; data: Prisma.EmployeeLedgerEntryUncheckedCreateInput }
   | { ok: false; error: string };
 
 /**
- * Registra o pagamento por horas como um `EmployeeLedgerEntry` — recalcula a
+ * Confere e monta o pagamento por horas como um `EmployeeLedgerEntry`, sem
+ * gravar (quem grava é o pagamento único, `settlement-service.ts`) — recalcula a
  * prévia aqui dentro (nunca aceita o valor vindo do formulário), mesmo
  * princípio de `createSale` relendo preço do banco. `transportAmount`
  * (opcional) é um valor fixo à parte das horas — ex.: passagem — somado ao
  * mesmo lançamento, pra virar uma única confirmação/comprovante em vez de um
  * "Outro" separado que o colaborador poderia esquecer de conferir.
  */
-export async function registerHourlyPayment(
-  ctx: { tenantId: string; createdById: string },
+export async function prepareHourlyPayment(
+  ctx: HourlyPaymentContext,
   input: { userId: string; from: string; to: string; transportAmount?: number }
-): Promise<RegisterHourlyPaymentResult> {
+): Promise<PreparedHourlyPayment> {
   const user = await prisma.user.findFirst({
     where: { id: input.userId, tenantId: ctx.tenantId },
     select: { id: true, hourlyRate: true, mergedIntoId: true },
@@ -248,17 +252,27 @@ export async function registerHourlyPayment(
     return { ok: false, error: "Nenhuma hora trabalhada registrada no Ponto nesse período." };
   }
 
+  // Hoje (ou depois) só conta como pago se o expediente de hoje já acabou: sem
+  // isso, quem batesse o ponto depois do pagamento perdia as horas do dia.
+  const today = todayISO();
+  const lastFinishedDay = preview.days.some((day) => day.date === today) ? today : addDaysISO(today, -1);
+  const paidThrough = input.to < lastFinishedDay ? input.to : lastFinishedDay;
+  const hasPeriod = !preview.fullyCovered && paidThrough >= preview.effectiveFrom;
+
   const totalAmount = round2(preview.amount + transportAmount);
   const description = [
     preview.totalMinutes > 0
-      ? `${preview.totalHours}h × ${formatBRLNoSymbol(preview.hourlyRate)} (${formatISODate(preview.effectiveFrom)} a ${formatISODate(input.to)})`
+      ? `${preview.totalHours}h × ${formatBRLNoSymbol(preview.hourlyRate)} (${formatISODate(preview.effectiveFrom)} a ${formatISODate(paidThrough)})`
       : null,
     transportAmount > 0 ? `Passagem ${formatBRLNoSymbol(transportAmount)}` : null,
   ]
     .filter(Boolean)
     .join(" + ");
 
-  const created = await prisma.employeeLedgerEntry.create({
+  return {
+    ok: true,
+    amount: totalAmount,
+    coveredThrough: preview.coveredThrough,
     data: {
       tenantId: ctx.tenantId,
       userId: input.userId,
@@ -266,14 +280,11 @@ export async function registerHourlyPayment(
       amount: totalAmount,
       description,
       createdById: ctx.createdById,
-      ...(preview.fullyCovered
-        ? {}
-        : { hourlyPeriodFrom: isoToDate(preview.effectiveFrom), hourlyPeriodTo: isoToDate(input.to) }),
+      ...(hasPeriod
+        ? { hourlyPeriodFrom: isoToDate(preview.effectiveFrom), hourlyPeriodTo: isoToDate(paidThrough) }
+        : {}),
     },
-    select: { id: true },
-  });
-
-  return { ok: true, id: created.id, amount: totalAmount };
+  };
 }
 
 function formatBRLNoSymbol(value: number) {

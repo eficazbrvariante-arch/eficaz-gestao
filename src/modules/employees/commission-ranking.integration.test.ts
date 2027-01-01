@@ -19,7 +19,7 @@
  * o singleton `@/lib/prisma` (mesmo padrão de `sale-flows.integration.test.ts`)
  * evita esse problema por completo.
  */
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { createSale, cancelSale } from "@/modules/sales/sale-service";
 import { getCommissionRanking, getSellerCommissionHistory } from "@/modules/employees/commission-service";
@@ -29,7 +29,14 @@ import {
   registerCommissionPayment,
 } from "@/modules/employees/commission-payment-service";
 import { getSellerTierProgressByUsers, saveTiersForMonth } from "@/modules/employees/commission-tier-service";
-import { currentMonthStartISO, periodRange, todayISO, addDaysISO } from "@/lib/format";
+import {
+  deleteEmployeeLedgerEntry,
+  getEmployeeDeductionsPending,
+  revertEmployeeLedgerEntryToPending,
+} from "@/modules/employees/employee-ledger-service";
+import { computeHourlyPaymentPreview } from "@/modules/employees/hourly-payment-service";
+import { listSettlements, registerSettlement, revertSettlement } from "@/modules/employees/settlement-service";
+import { currentMonthStartISO, startOfMonthISO, periodRange, todayISO, addDaysISO } from "@/lib/format";
 import { computeCatalogPrice } from "@/modules/products/catalog-price";
 import { setCreditLimit, setCreditoEficazPin } from "@/modules/credito-eficaz/credito-eficaz-service";
 
@@ -149,6 +156,11 @@ beforeAll(async () => {
     { name: "Prata", order: 1, minAmount: 300, maxAmount: 600, percent: 2, active: true },
     { name: "Ouro", order: 2, minAmount: 600, maxAmount: null, percent: 2.8, active: true },
   ]);
+  // No dia 1º, "ontem" cai no mês anterior, que também precisa de faixa.
+  await prisma.commissionTierSet.updateMany({
+    where: { tenantId },
+    data: { validFrom: new Date(`${startOfMonthISO(addDaysISO(todayISO(), -1))}T00:00:00-03:00`) },
+  });
 });
 
 describe("Ranking de Comissão — faixas progressivas (integração)", () => {
@@ -474,6 +486,158 @@ describe("Pagamento de comissão (integração)", () => {
 
     const preview = await getCommissionPaymentPreview(tenantId, sellerId, today());
     expect(preview.unpaidSaleIds).toContain(later);
+  });
+});
+
+describe("Pagamento único: horas + comissão − descontos (integração)", () => {
+  const day = (offset: number) => addDaysISO(todayISO(), offset);
+  const period = () => ({ from: day(-3), to: todayISO() });
+  const ctx = () => ({ tenantId, createdById: adminId });
+  const admin = { canRevertCommission: true };
+  let commission: number;
+
+  const settle = (input: Partial<Parameters<typeof registerSettlement>[1]> & { expectedNet: number }) =>
+    registerSettlement(ctx(), {
+      userId: sellerId,
+      ...period(),
+      includeHours: true,
+      includeCommission: true,
+      includeDeductions: true,
+      transportAmount: 0,
+      settleRemainder: false,
+      ...input,
+    });
+  const addEntry = (type: "ADVANCE" | "PURCHASE" | "HOURLY_PAYMENT" | "OTHER", amount: number) =>
+    prisma.employeeLedgerEntry.create({
+      data: { tenantId, userId: sellerId, type, amount, description: type, createdById: adminId },
+    });
+  const pendingCount = () =>
+    prisma.employeeLedgerEntry.count({ where: { tenantId, userId: sellerId, status: "PENDING" } });
+  const latestKey = async () => (await listSettlements(tenantId, sellerId))[0].key;
+  const unpaid = async () => ({
+    hours: (await computeHourlyPaymentPreview(tenantId, sellerId, period())).amount,
+    commission: (await getCommissionPaymentPreview(tenantId, sellerId, period())).unpaidAmount,
+  });
+
+  beforeAll(async () => {
+    await sellUnits(1);
+    await prisma.user.update({ where: { id: sellerId }, data: { hourlyRate: 10 } });
+    // 8 horas em cada um de dois dias = R$ 160,00.
+    await prisma.attendanceEntry.createMany({
+      data: [-3, -2].flatMap((offset) => [
+        { tenantId, userId: sellerId, type: "CLOCK_IN" as const, occurredAt: new Date(`${day(offset)}T09:00:00-03:00`) },
+        { tenantId, userId: sellerId, type: "CLOCK_OUT" as const, occurredAt: new Date(`${day(offset)}T17:00:00-03:00`) },
+      ]),
+    });
+  });
+
+  beforeEach(async () => {
+    await prisma.employeeLedgerEntry.deleteMany({ where: { tenantId } });
+    commission = (await unpaid()).commission;
+    expect(commission).toBeGreaterThan(0);
+  });
+
+  it("18) paga tudo junto e quita os dois lados; reverter devolve tudo", async () => {
+    await addEntry("ADVANCE", 50);
+    await addEntry("PURCHASE", 30);
+    await addEntry("OTHER", 20);
+    const expectedNet = round2(160 + commission + 12 + 20 - 80);
+
+    expect(await settle({ transportAmount: 12, expectedNet })).toMatchObject({ ok: true, net: expectedNet, deducted: 80 });
+    expect(await pendingCount()).toBe(0);
+    expect(await unpaid()).toEqual({ hours: 0, commission: 0 });
+
+    const [row] = await listSettlements(tenantId, sellerId);
+    expect(row).toMatchObject({ net: expectedNet, debts: 80, hasCommission: true });
+    expect(row.items).toHaveLength(5);
+
+    const reverted = await revertSettlement(tenantId, sellerId, row.key, admin);
+    expect(reverted).toMatchObject({
+      ok: true,
+      reopen: { from: day(-3), to: todayISO(), transport: 12, hours: true, commission: true, deductions: true },
+    });
+    expect(await unpaid()).toEqual({ hours: 160, commission });
+    expect(await getEmployeeDeductionsPending(tenantId, sellerId)).toEqual({ advancePending: 50, purchasePending: 30 });
+    expect(await pendingCount()).toBe(3);
+    expect((await revertSettlement(tenantId, sellerId, row.key, admin)).ok).toBe(false);
+  });
+
+  it("19) só a comissão também desconta a dívida", async () => {
+    await addEntry("ADVANCE", 0.1);
+    const expectedNet = round2(commission - 0.1);
+    expect(await settle({ includeHours: false, expectedNet })).toMatchObject({ ok: true, net: expectedNet });
+    expect(await pendingCount()).toBe(0);
+    expect((await unpaid()).hours).toBe(160);
+  });
+
+  it("20) dívida maior: o resto fica pendente, ou é quitado quando o colaborador paga a diferença", async () => {
+    await addEntry("ADVANCE", 1000);
+    const credits = round2(160 + commission);
+    expect(await settle({ expectedNet: 0 })).toMatchObject({ ok: true, net: 0, deducted: credits });
+    expect((await getEmployeeDeductionsPending(tenantId, sellerId)).advancePending).toBe(round2(1000 - credits));
+
+    await revertSettlement(tenantId, sellerId, await latestKey(), admin);
+    expect((await getEmployeeDeductionsPending(tenantId, sellerId)).advancePending).toBe(1000);
+
+    const net = round2(credits - 1000);
+    expect(await settle({ settleRemainder: true, expectedNet: net })).toMatchObject({ ok: true, net, deducted: 1000 });
+    expect(await pendingCount()).toBe(0);
+  });
+
+  it("21) dois cliques ao mesmo tempo pagam uma vez só", async () => {
+    const expectedNet = round2(160 + commission);
+    const results = await Promise.all([settle({ expectedNet }), settle({ expectedNet })]);
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
+    expect(await listSettlements(tenantId, sellerId)).toHaveLength(1);
+
+    const hoursOnly = { includeCommission: false, expectedNet: 160 };
+    await revertSettlement(tenantId, sellerId, await latestKey(), admin);
+    const again = await Promise.all([settle(hoursOnly), settle(hoursOnly)]);
+    expect(again.filter((result) => result.ok)).toHaveLength(1);
+  });
+
+  it("22) total diferente do que estava na tela não grava nada", async () => {
+    await addEntry("ADVANCE", 50);
+    expect((await settle({ expectedNet: round2(160 + commission) })).ok).toBe(false);
+    expect(await pendingCount()).toBe(1);
+    expect(await unpaid()).toEqual({ hours: 160, commission });
+  });
+
+  it("23) um pedaço não é desfeito sozinho, e gerente não reverte comissão", async () => {
+    await settle({ expectedNet: round2(160 + commission) });
+    const [row] = await listSettlements(tenantId, sellerId);
+    for (const item of row.items) {
+      expect((await deleteEmployeeLedgerEntry(tenantId, item.id)).ok).toBe(false);
+      expect((await revertEmployeeLedgerEntryToPending(tenantId, item.id)).ok).toBe(false);
+    }
+    expect((await revertSettlement(tenantId, sellerId, row.key, { canRevertCommission: false })).ok).toBe(false);
+    expect((await listSettlements(tenantId, sellerId))[0].items).toHaveLength(2);
+  });
+
+  it("24) não reverte horas do meio: pede pra reverter o pagamento mais novo antes", async () => {
+    const first = { from: day(-3), to: day(-3), includeCommission: false, expectedNet: 80 };
+    expect((await settle(first)).ok).toBe(true);
+    const firstKey = await latestKey();
+    expect((await settle({ ...first, from: day(-2), to: day(-2) })).ok).toBe(true);
+
+    expect((await revertSettlement(tenantId, sellerId, firstKey, admin)).ok).toBe(false);
+    expect((await revertSettlement(tenantId, sellerId, await latestKey(), admin)).ok).toBe(true);
+    expect((await revertSettlement(tenantId, sellerId, firstKey, admin)).ok).toBe(true);
+    expect((await unpaid()).hours).toBe(160);
+  });
+
+  it("26) pagar até hoje antes do ponto não perde as horas feitas depois", async () => {
+    expect((await settle({ includeCommission: false, expectedNet: 160 })).ok).toBe(true);
+    const { coveredThrough } = await computeHourlyPaymentPreview(tenantId, sellerId, period());
+    expect(coveredThrough).toBe(day(-1));
+  });
+
+  it("25) outro colaborador ou outra loja não alcança o pagamento", async () => {
+    await settle({ expectedNet: round2(160 + commission) });
+    const key = await latestKey();
+    expect((await revertSettlement(tenantId, adminId, key, admin)).ok).toBe(false);
+    expect((await revertSettlement("outra-loja", sellerId, key, admin)).ok).toBe(false);
+    expect(await listSettlements(tenantId, sellerId)).toHaveLength(1);
   });
 });
 

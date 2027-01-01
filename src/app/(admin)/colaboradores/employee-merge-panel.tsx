@@ -13,7 +13,7 @@ import { FormBanner } from "@/components/ui/form-banner";
 import type { EmployeeMergePreview, EmployeeMergeRow } from "@/modules/employees/employee-merge-service";
 import { mergeEmployeesAction, previewEmployeeMergeAction } from "./actions";
 
-export type EmployeeMergeOption = { id: string; label: string; active: boolean };
+export type EmployeeMergeOption = { id: string; label: string };
 
 /** Unificação de cadastros duplicados — só Admin (ver `mergeEmployees`). */
 export function EmployeeMergePanel({
@@ -113,7 +113,7 @@ export function EmployeeMergePanel({
               <Link href="/usuarios" className="font-medium text-slate-700 hover:underline">
                 Usuários
               </Link>{" "}
-              (ex.: Robson 2) e configure o valor por hora dele.
+              (ex.: Robson 2) e configure o valor por hora dele. Cadastro arquivado só aparece aqui depois de reativado.
             </p>
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
               <div>
@@ -142,13 +142,11 @@ export function EmployeeMergePanel({
                 <Label htmlFor="merge-target">Cadastro novo (destino)</Label>
                 <Select id="merge-target" value={targetId} onChange={(e) => changeSelection(setTargetId, e.target.value)}>
                   <option value="">Selecione</option>
-                  {options
-                    .filter((option) => option.active)
-                    .map((option) => (
-                      <option key={option.id} value={option.id} disabled={option.id === sourceA || option.id === sourceB}>
-                        {option.label}
-                      </option>
-                    ))}
+                  {options.map((option) => (
+                    <option key={option.id} value={option.id} disabled={option.id === sourceA || option.id === sourceB}>
+                      {option.label}
+                    </option>
+                  ))}
                 </Select>
               </div>
             </div>
@@ -323,7 +321,7 @@ export function EmployeeMergePanel({
                             Ponto
                           </Link>
                           {" · "}
-                          <Link href={`/colaboradores/${row.userId}/horas`} className="hover:underline">
+                          <Link href={`/colaboradores/${row.userId}/pagamento`} className="hover:underline">
                             Horas
                           </Link>
                           {" · "}

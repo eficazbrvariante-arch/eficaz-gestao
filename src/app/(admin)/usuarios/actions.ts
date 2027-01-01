@@ -164,6 +164,10 @@ export async function toggleUserActiveAction(userId: string) {
   });
 
   revalidatePath("/usuarios");
+  revalidatePath("/colaboradores");
+  revalidatePath("/pdv");
+  revalidatePath("/ponto", "layout");
+  revalidatePath("/lancamentos");
   return {
     success: `${target.name} ${target.active ? "desativado" : "reativado"}.`,
   };
