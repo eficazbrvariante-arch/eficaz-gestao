@@ -11,6 +11,7 @@ import type { Prisma } from "@/generated/prisma/client";
 
 export type AuditAction =
   | "sale.cancel"
+  | "sale.restore"
   | "sale.edit"
   | "sale.revise"
   | "pdv_notice.reply_edit"
@@ -146,6 +147,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "settings.machine_fees": "Taxas da maquininha alteradas",
   "br_mobile.cash_entry": "Lançamento no Caixa dos Motoboys (BR Mobile)",
   "sale.cancel": "Venda cancelada",
+  "sale.restore": "Cancelamento de venda desfeito",
   "sale.revise": "Venda editada no caixa aberto (pagamento ou produto)",
   "pdv_notice.reply_edit": "Resposta a mensagem do PDV editada",
   "pdv_notice.reply_delete": "Resposta a mensagem do PDV excluída",

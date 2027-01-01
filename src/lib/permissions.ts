@@ -68,6 +68,11 @@ export function canEditSale(role: UserRole) {
   return role === "ADMIN";
 }
 
+/** Desfazer o cancelamento de uma venda. Mexe em estoque e crédito de um fato já registrado: só ADMIN. */
+export function canRestoreSale(role: UserRole) {
+  return role === "ADMIN";
+}
+
 /**
  * Editar uma venda do caixa aberto: forma de pagamento e substituição de
  * produto, sempre com foto de quem edita (ver `reviseSale`). Vendedor também

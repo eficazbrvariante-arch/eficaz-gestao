@@ -55,7 +55,7 @@ export function EditSaleCreditButton({
             setDone(undefined);
             setOpen(true);
           }}
-          className="text-sm font-medium text-slate-600 underline hover:text-slate-900"
+          className="min-h-9 rounded-md border border-slate-300 px-3 text-sm font-semibold text-slate-900 hover:bg-slate-50"
         >
           Editar
         </button>

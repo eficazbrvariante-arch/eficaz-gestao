@@ -9,6 +9,7 @@ import { CustomerForm } from "../customer-form";
 import { ResetCustomerPasswordPanel } from "../reset-password-panel";
 import { FiadoPanel } from "../fiado-panel";
 import { EditSaleCreditButton } from "../edit-sale-credit";
+import { CancelCreditButton, DeleteCreditButton } from "../remove-credit";
 import { MergeCustomerPanel } from "../merge-customer-panel";
 import { CreditoEficazPanel } from "../credito-eficaz-panel";
 import {
@@ -142,6 +143,11 @@ export default async function FichaClientePage({
           <p className="mt-1 text-2xl font-semibold text-emerald-700">
             {formatBRL(customer.creditBalance)}
           </p>
+          {showFiado && Number(customer.creditBalance) > 0 && (
+            <div className="mt-3">
+              <CancelCreditButton customerId={customer.id} balance={Number(customer.creditBalance)} />
+            </div>
+          )}
         </div>
       </div>
 
@@ -149,6 +155,7 @@ export default async function FichaClientePage({
         <div className="border-b border-slate-200 px-4 py-3 text-sm font-semibold text-slate-900">
           Histórico de compras
         </div>
+        <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="border-b border-slate-200 text-left text-slate-500">
             <tr>
@@ -197,12 +204,14 @@ export default async function FichaClientePage({
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       <div className="mb-6 rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-200 px-4 py-3 text-sm font-semibold text-slate-900">
           Extrato de crédito de loja
         </div>
+        <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="border-b border-slate-200 text-left text-slate-500">
             <tr>
@@ -211,7 +220,6 @@ export default async function FichaClientePage({
               <th className="px-4 py-3 font-medium">Venda</th>
               <th className="px-4 py-3 font-medium">Motivo</th>
               <th className="px-4 py-3 font-medium">Valor</th>
-              {showFiado && <th className="px-4 py-3 font-medium" />}
             </tr>
           </thead>
           <tbody>
@@ -222,6 +230,19 @@ export default async function FichaClientePage({
                   <td className="px-4 py-3 text-slate-500">{formatDateTime(movement.createdAt)}</td>
                   <td className="px-4 py-3 text-slate-900">
                     {CREDIT_MOVEMENT_LABELS[movement.type] ?? movement.type}
+                    {/* Junto do movimento, e não no fim da linha: no celular o fim fica fora da tela. */}
+                    {showFiado && (movement.type === "GRANTED" || (movement.type === "ADJUSTED_ADD" && !movement.saleId)) && (
+                      <div className="mt-2 flex flex-wrap items-start gap-2">
+                        {movement.type === "GRANTED" && movement.sale && (
+                          <EditSaleCreditButton
+                            movementId={movement.id}
+                            saleNumber={movement.sale.number}
+                            grantedAmount={Number(movement.amount)}
+                          />
+                        )}
+                        <DeleteCreditButton movementId={movement.id} amount={Number(movement.amount)} />
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-slate-500">
                     {movement.sale ? (
@@ -243,29 +264,19 @@ export default async function FichaClientePage({
                     {isPositive ? "+" : "-"}
                     {formatBRL(movement.amount)}
                   </td>
-                  {showFiado && (
-                    <td className="px-4 py-3 text-right">
-                      {movement.type === "GRANTED" && movement.sale && (
-                        <EditSaleCreditButton
-                          movementId={movement.id}
-                          saleNumber={movement.sale.number}
-                          grantedAmount={Number(movement.amount)}
-                        />
-                      )}
-                    </td>
-                  )}
                 </tr>
               );
             })}
             {visibleCreditMovements.length === 0 && (
               <tr>
-                <td colSpan={showFiado ? 6 : 5} className="px-4 py-6 text-center text-slate-400">
+                <td colSpan={5} className="px-4 py-6 text-center text-slate-400">
                   Nenhuma movimentação de crédito ainda.
                 </td>
               </tr>
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       {showFiado && (

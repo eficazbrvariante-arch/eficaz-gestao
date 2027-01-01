@@ -3,10 +3,11 @@ import QRCode from "qrcode";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { formatBRL, formatDate, formatDateTime, formatISODate, nameInitials } from "@/lib/format";
-import { canCancelSale, canEditSale, canReviseSale, canViewAllSales } from "@/lib/permissions";
+import { canCancelSale, canEditSale, canRestoreSale, canReviseSale, canViewAllSales } from "@/lib/permissions";
 import { storeDisplayHost, storeOrigin } from "@/modules/catalog/tenant-resolver";
 import { warrantyEndISO } from "@/modules/sales/exchange-origin";
 import { getCustomerExchangeOrigins } from "@/modules/sales/exchange-origin-service";
+import { RestoreSale } from "./restore-sale";
 import { SaleActions } from "./sale-controls";
 
 const METHOD_LABELS: Record<string, string> = {
@@ -141,6 +142,13 @@ export default async function ComprovantePage({
     .filter((payment) => payment.method === "CREDITO_EFICAZ")
     .reduce((sum, payment) => sum + Number(payment.amount), 0);
 
+  // Crédito de loja (ex.: gerado numa troca) sai abatido do total na nota, e
+  // embaixo ficam só as formas em que o cliente pagou o restante.
+  const storeCreditPaid = sale.payments
+    .filter((payment) => payment.method === "STORE_CREDIT")
+    .reduce((sum, payment) => sum + Number(payment.amount), 0);
+  const otherPayments = sale.payments.filter((payment) => payment.method !== "STORE_CREDIT");
+
   return (
     <div>
       <div className="mb-4 print:hidden">
@@ -162,6 +170,20 @@ export default async function ComprovantePage({
           editablePayments={editablePayments}
         />
       </div>
+
+      {isCancelled && canRestoreSale(user.role) && (
+        <div className="mb-4 print:hidden">
+          <RestoreSale
+            saleId={sale.id}
+            total={Number(sale.total)}
+            creditBalance={Number(sale.customer?.creditBalance ?? 0)}
+            canUseCredit={
+              Number(sale.customer?.creditBalance ?? 0) >= Number(sale.total) &&
+              !sale.payments.some((payment) => payment.method === "STORE_CREDIT")
+            }
+          />
+        </div>
+      )}
 
       {edits.length > 0 && (
         <section className="mb-4 max-w-2xl rounded-xl border border-border bg-surface p-4 shadow-sm print:hidden">
@@ -360,6 +382,18 @@ export default async function ComprovantePage({
             <span>Total</span>
             <span>{formatBRL(sale.total)}</span>
           </div>
+          {storeCreditPaid > 0 && (
+            <>
+              <div className="flex justify-between text-slate-600">
+                <span>Crédito de loja usado</span>
+                <span>-{formatBRL(storeCreditPaid)}</span>
+              </div>
+              <div className="flex justify-between font-semibold text-slate-900">
+                <span>Valor pago</span>
+                <span>{formatBRL(Math.max(0, Number(sale.total) - storeCreditPaid))}</span>
+              </div>
+            </>
+          )}
         </div>
 
         {sale.protecaoEficazOptedIn && (
@@ -373,7 +407,7 @@ export default async function ComprovantePage({
         )}
 
         <div className="mt-3 space-y-1 border-t border-dashed border-slate-300 pt-3 text-xs text-slate-600">
-          {sale.payments.map((payment) => (
+          {otherPayments.map((payment) => (
             <div key={payment.id} className="flex justify-between">
               <span>{METHOD_LABELS[payment.method] ?? payment.method}</span>
               <span>{formatBRL(payment.amount)}</span>

@@ -48,6 +48,11 @@ function round2(value: number) {
   return Math.round(value * 100) / 100;
 }
 
+/** Quanto do crédito de loja do cliente entra na venda: o saldo, até o limite do total. */
+export function storeCreditToApply(creditBalance: number, total: number) {
+  return round2(Math.max(0, Math.min(creditBalance, total)));
+}
+
 /** Soma de todos os slots — "pago" no PDV, "pagamentos informados" na OS. */
 export function sumPaymentAmounts(amounts: PaymentAmounts) {
   return round2(PAYMENT_SLOTS.reduce((sum, slot) => sum + (amounts[slot.key] || 0), 0));

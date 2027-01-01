@@ -72,6 +72,12 @@ export const cancelSaleSchema = z.object({
 export type CancelSaleInput = z.infer<typeof cancelSaleSchema>;
 export type CancelSaleFormValues = z.input<typeof cancelSaleSchema>;
 
+export const restoreSaleSchema = z.object({
+  payWith: z.enum(["ORIGINAL", "STORE_CREDIT"]),
+  reason: z.string().trim().min(3, "Descreva o motivo").max(200, "Máximo de 200 caracteres"),
+});
+export type RestoreSaleInput = z.infer<typeof restoreSaleSchema>;
+
 export const editSaleItemSchema = z.object({
   itemId: z.string().trim().min(1),
   unitPrice: z.coerce.number().min(0, "Preço não pode ser negativo"),

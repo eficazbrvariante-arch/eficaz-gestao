@@ -31,6 +31,7 @@ import { MixedPaymentPanel, type PaymentPanelSlot } from "@/components/payments/
 import {
   PAYMENT_SLOTS,
   EMPTY_PAYMENT_AMOUNTS,
+  storeCreditToApply,
   type PaymentSlotKey,
   type PaymentAmounts,
 } from "@/lib/payment-slots";
@@ -311,6 +312,9 @@ export function PdvScreenAdmin({
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
 
   const [amounts, setAmounts] = useState<PaymentAmounts>(EMPTY_PAYMENT_AMOUNTS);
+  // `true` quando o operador mexeu à mão na parte em crédito de loja (mudou o
+  // valor ou removeu): daí em diante o PDV não recalcula mais sozinho.
+  const [storeCreditManual, setStoreCreditManual] = useState(false);
   const [cashReceived, setCashReceived] = useState<number | "">("");
   const [fiadoDueDate, setFiadoDueDate] = useState("");
   const [creditoEficazPin, setCreditoEficazPin] = useState("");
@@ -562,6 +566,19 @@ export function PdvScreenAdmin({
     }
   }
 
+  // Crédito de loja acompanha o total: o cliente pode ser escolhido antes dos
+  // produtos (total ainda zero), e o crédito precisa entrar mesmo assim quando
+  // o carrinho for montado. Durante a renderização, mesmo padrão do desconto
+  // de película acima. Valor mexido à mão não é sobrescrito.
+  const storeCreditTarget = storeCreditToApply(customer?.creditBalance ?? 0, total);
+  const [syncedStoreCreditTarget, setSyncedStoreCreditTarget] = useState(storeCreditTarget);
+  if (storeCreditTarget !== syncedStoreCreditTarget) {
+    setSyncedStoreCreditTarget(storeCreditTarget);
+    if (customer && !storeCreditManual && amounts.store_credit !== storeCreditTarget) {
+      setAmounts((current) => ({ ...current, store_credit: storeCreditTarget }));
+    }
+  }
+
   // Faixa de avisos abaixo dos cards de contexto — `Boolean(...)` explícito
   // porque as parcelas são números: um `saldo || ...` com saldo 0 devolveria o
   // próprio `0`, que o JSX renderizaria como o caractere "0" na tela.
@@ -770,6 +787,13 @@ export function PdvScreenAdmin({
   }
 
   function setPaymentAmount(key: PaymentSlotKey, amount: number) {
+    if (key === "store_credit") {
+      // "Usar restante" pode pedir mais do que o cliente tem de crédito.
+      const capped = Math.min(amount, customer?.creditBalance ?? 0);
+      setStoreCreditManual(capped !== storeCreditTarget);
+      setAmounts((current) => ({ ...current, store_credit: capped }));
+      return;
+    }
     setAmounts((current) => ({ ...current, [key]: amount }));
   }
 
@@ -807,6 +831,7 @@ export function PdvScreenAdmin({
     const isSwitch = !!customer && customer.id !== picked.id;
 
     setCustomer(picked);
+    setStoreCreditManual(false);
     setCreditTerms(null);
     void getCreditoEficazTermsAction(picked.id).then((result) => {
       if ("terms" in result && result.terms) setCreditTerms(result.terms);
@@ -832,7 +857,7 @@ export function PdvScreenAdmin({
       }
 
       if (picked.creditBalance > 0) {
-        const prefilled = round2(Math.min(picked.creditBalance, total));
+        const prefilled = storeCreditToApply(picked.creditBalance, total);
         next.store_credit = prefilled;
         // Só na troca: o Dinheiro acabou de absorver os slots liberados acima,
         // então o que o crédito do novo cliente cobre sai de lá — senão a soma
@@ -850,6 +875,7 @@ export function PdvScreenAdmin({
    *  realocação que já existia no botão "Remover" do painel antigo. */
   function clearCustomer() {
     setCustomer(null);
+    setStoreCreditManual(false);
     setAmounts((current) => ({
       ...current,
       cash: round2(current.cash + current.store_credit + current.fiado + current.credito_eficaz),
@@ -971,6 +997,7 @@ export function PdvScreenAdmin({
         setError(undefined);
         setCustomer(null);
         setAmounts(EMPTY_PAYMENT_AMOUNTS);
+        setStoreCreditManual(false);
         setCashReceived("");
         setFiadoDueDate("");
         setCreditoEficazPin("");
@@ -1585,6 +1612,24 @@ export function PdvScreenAdmin({
                 <span className="text-base font-medium text-text-secondary">Total</span>
                 <span className="text-3xl font-bold text-foreground">{formatBRL(totalToPay)}</span>
               </div>
+              {storeCreditPortion > 0 && (
+                <>
+                  <div className="flex justify-between font-medium text-success">
+                    <span>Crédito de loja usado</span>
+                    <span className="font-bold">-{formatBRL(storeCreditPortion)}</span>
+                  </div>
+                  <div className="flex justify-between text-base font-bold text-foreground">
+                    <span>Cliente paga</span>
+                    <span>{formatBRL(Math.max(0, totalToPay - storeCreditPortion))}</span>
+                  </div>
+                </>
+              )}
+              {storeCreditTarget - storeCreditPortion > 0.005 && (
+                <p role="status" className="font-medium text-warning">
+                  O cliente tem {formatBRL(customer?.creditBalance ?? 0)} de crédito de loja e{" "}
+                  {formatBRL(storeCreditTarget - storeCreditPortion)} não está sendo usado nesta venda.
+                </p>
+              )}
             </div>
 
             {/* Card escuro de propósito (adiantado da Fase 4) — o MixedPaymentPanel

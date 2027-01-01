@@ -3,10 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { canCancelSale, canEditSale, canReviseSale } from "@/lib/permissions";
+import { canCancelSale, canEditSale, canRestoreSale, canReviseSale } from "@/lib/permissions";
 import { cancelSale, editSaleItems, editSalePaymentMethods, reportSaleItemDefect } from "@/modules/sales/sale-service";
 import { decodeIdentityPhoto } from "@/lib/identity-photo";
 import { reviseSale } from "@/modules/sales/sale-revision-service";
+import { restoreCancelledSale } from "@/modules/sales/sale-restore-service";
 import { recordAudit } from "@/modules/audit/audit-service";
 import { formatBRL } from "@/lib/format";
 import {
@@ -15,12 +16,14 @@ import {
   editSalePaymentsSchema,
   findSaleByNumberSchema,
   reportSaleItemDefectSchema,
+  restoreSaleSchema,
   reviseSaleSchema,
   type CancelSaleInput,
   type EditSaleInput,
   type EditSalePaymentsInput,
   type FindSaleByNumberInput,
   type ReportSaleItemDefectInput,
+  type RestoreSaleInput,
   type ReviseSaleInput,
 } from "@/lib/validations/sale";
 
@@ -75,6 +78,37 @@ export async function cancelSaleAction(saleId: string, input: CancelSaleInput) {
   revalidatePath("/clientes");
 
   return { success: "Venda cancelada e crédito gerado para o cliente." };
+}
+
+/** Desfaz o cancelamento — só ADMIN. */
+export async function restoreSaleAction(saleId: string, input: RestoreSaleInput) {
+  const user = await requireUser();
+  if (!canRestoreSale(user.role)) {
+    return { error: "Só o Administrador pode desfazer um cancelamento." };
+  }
+
+  const parsed = restoreSaleSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+
+  const userName = user.name ?? user.email ?? "Usuário";
+  const result = await restoreCancelledSale({ tenantId: user.tenantId, id: user.id, name: userName }, saleId, parsed.data);
+  if (!result.ok) return { error: result.error };
+
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName,
+    action: "sale.restore",
+    entity: "Sale",
+    entityId: saleId,
+    description: `Desfez o cancelamento da venda #${result.number} (${formatBRL(result.total)}). ${result.summary.split("\n").slice(1).join(". ")}`,
+  });
+
+  for (const path of ["/vendas", `/vendas/${saleId}`, "/caixa", "/produtos", "/estoque", "/dashboard", "/clientes"]) {
+    revalidatePath(path);
+  }
+  if (result.customerId) revalidatePath(`/clientes/${result.customerId}`);
+  return { success: true as const };
 }
 
 export async function editSaleAction(saleId: string, input: EditSaleInput) {

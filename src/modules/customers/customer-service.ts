@@ -408,7 +408,7 @@ const toCents = (value: number) => Math.round(value * 100);
  * original mais/menos as correções já feitas por `editSaleCancelCredit`
  * (ajustes administrativos com o mesmo `saleId`). Em centavos.
  */
-async function currentSaleCreditCents(
+export async function currentSaleCreditCents(
   db: Prisma.TransactionClient | typeof prisma,
   tenantId: string,
   customerId: string,
@@ -533,6 +533,87 @@ export async function editSaleCancelCredit(
     return result;
   } catch {
     return { ok: false, error: "Não foi possível corrigir o crédito. Tente novamente." };
+  }
+}
+
+export type DeleteStoreCreditResult =
+  | { ok: true; customerId: string; removed: number; description: string }
+  | { ok: false; error: string };
+
+/**
+ * Apaga do extrato um crédito lançado errado (gerado por venda ou concedido à
+ * mão) e tira do saldo o que ele ainda valia. Só ADMIN, checado por quem chama,
+ * que também grava na auditoria: é o único lugar onde o registro continua.
+ * Só apaga se o cliente ainda tiver esse saldo.
+ */
+export async function deleteStoreCredit(tenantId: string, movementId: string): Promise<DeleteStoreCreditResult> {
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const found = await tx.customerCreditMovement.findFirst({
+        where: { id: movementId, tenantId },
+        select: { customerId: true },
+      });
+      if (!found) return { ok: false as const, error: "Crédito não encontrado. Atualize a página." };
+      // Segura o cliente e só então lê o crédito: dois cliques não descontam duas vezes.
+      await tx.$queryRaw`SELECT id FROM "customers" WHERE id = ${found.customerId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+      const movement = await tx.customerCreditMovement.findFirst({
+        where: { id: movementId, tenantId },
+        include: { sale: { select: { number: true } }, customer: { select: { creditBalance: true } } },
+      });
+      // Correção de crédito de venda (ajuste com venda) some junto com o crédito dela, nunca sozinha.
+      const deletable = movement && (movement.type === "GRANTED" || (movement.type === "ADJUSTED_ADD" && !movement.saleId));
+      if (!movement || !deletable) {
+        return { ok: false as const, error: "Este lançamento não pode ser apagado. Só um crédito que entrou para o cliente." };
+      }
+
+      let removedCents = toCents(Number(movement.amount));
+      const ids = [movement.id];
+      if (movement.type === "GRANTED" && movement.saleId) {
+        const linked = await tx.customerCreditMovement.findMany({
+          where: {
+            tenantId,
+            customerId: movement.customerId,
+            saleId: movement.saleId,
+            id: { not: movement.id },
+            type: { in: ["GRANTED", "ADJUSTED_ADD", "ADJUSTED_REMOVE"] },
+          },
+          select: { id: true, type: true },
+        });
+        const corrections = linked.filter((m) => m.type !== "GRANTED");
+        if (corrections.length > 0) {
+          if (corrections.length !== linked.length) {
+            return { ok: false as const, error: "Esta venda gerou mais de um crédito e já teve correção. Use “Cancelar crédito”." };
+          }
+          removedCents = await currentSaleCreditCents(tx, tenantId, movement.customerId, movement.saleId);
+          ids.push(...corrections.map((m) => m.id));
+        }
+      }
+
+      if (toCents(Number(movement.customer.creditBalance)) < removedCents) {
+        const balance = Number(movement.customer.creditBalance).toFixed(2).replace(".", ",");
+        return {
+          ok: false as const,
+          error: `O cliente só tem R$ ${balance}, porque já usou este crédito ou ele já foi retirado. Assim não dá para apagar.`,
+        };
+      }
+      const removed = removedCents / 100;
+      await tx.customer.update({
+        where: { id: movement.customerId },
+        data: { creditBalance: { decrement: removed } },
+      });
+      await tx.customerCreditMovement.deleteMany({ where: { tenantId, id: { in: ids } } });
+      return {
+        ok: true as const,
+        customerId: movement.customerId,
+        removed,
+        description: `crédito de R$ ${Number(movement.amount).toFixed(2)} de ${movement.createdAt.toISOString()}${
+          movement.sale ? `, venda #${movement.sale.number}` : ""
+        }${movement.reason ? ` ("${movement.reason}")` : ""}`,
+      };
+    }, { maxWait: 10_000 });
+  } catch (error) {
+    console.error("Falha ao apagar o crédito", error);
+    return { ok: false, error: "Não foi possível apagar o crédito. Nada foi alterado. Tente de novo." };
   }
 }
 

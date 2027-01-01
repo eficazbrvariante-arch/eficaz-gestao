@@ -23,6 +23,7 @@ import {
   grantManualStoreCredit,
   zeroCustomerStoreCredit,
   editSaleCancelCredit,
+  deleteStoreCredit,
   mergeCustomers,
   nextEficazNumber,
 } from "@/modules/customers/customer-service";
@@ -417,6 +418,34 @@ export async function editSaleCreditAction(movementId: string, input: EditSaleCr
   });
 
   revalidatePath(`/clientes/${customerId}`);
+  return { success: true as const };
+}
+
+/** Apaga um crédito lançado errado — só ADMIN. Some do extrato; a auditoria guarda o que foi apagado. */
+export async function deleteStoreCreditAction(movementId: string, input: ZeroStoreCreditInput) {
+  const user = await requireUser();
+  if (!canManageFiado(user.role)) {
+    return { error: "Só o Administrador pode apagar crédito." };
+  }
+
+  const parsed = zeroStoreCreditSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+
+  const result = await deleteStoreCredit(user.tenantId, movementId);
+  if (!result.ok) return { error: result.error };
+
+  const customer = await prisma.customer.findUnique({ where: { id: result.customerId }, select: { name: true } });
+  await recordAudit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    userName: user.name ?? user.email ?? "Usuário",
+    action: "customer.credit_adjust",
+    entity: "Customer",
+    entityId: result.customerId,
+    description: `Apagou do extrato de ${customer?.name ?? result.customerId}: ${result.description}. Saiu R$ ${result.removed.toFixed(2)} do saldo. Motivo: ${parsed.data.reason}`,
+  });
+
+  revalidatePath(`/clientes/${result.customerId}`);
   return { success: true as const };
 }
 
