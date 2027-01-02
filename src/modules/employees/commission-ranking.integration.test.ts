@@ -34,7 +34,7 @@ import {
   getEmployeeDeductionsPending,
   revertEmployeeLedgerEntryToPending,
 } from "@/modules/employees/employee-ledger-service";
-import { computeHourlyPaymentPreview } from "@/modules/employees/hourly-payment-service";
+import { computeHourlyPaymentPreview, listWorkedDays } from "@/modules/employees/hourly-payment-service";
 import { listSettlements, registerSettlement, revertSettlement } from "@/modules/employees/settlement-service";
 import { currentMonthStartISO, startOfMonthISO, periodRange, todayISO, addDaysISO } from "@/lib/format";
 import { computeCatalogPrice } from "@/modules/products/catalog-price";
@@ -542,10 +542,15 @@ describe("Pagamento único: horas + comissão − descontos (integração)", () 
     await addEntry("PURCHASE", 30);
     await addEntry("OTHER", 20);
     const expectedNet = round2(160 + commission + 12 + 20 - 80);
+    const workedDays = async () =>
+      (await listWorkedDays(tenantId, sellerId, period())).map((item) => [item.date, item.workedMinutes, item.status]);
+    expect(await workedDays()).toEqual([[day(-3), 480, "OPEN"], [day(-2), 480, "OPEN"]]);
 
     expect(await settle({ transportAmount: 12, expectedNet })).toMatchObject({ ok: true, net: expectedNet, deducted: 80 });
     expect(await pendingCount()).toBe(0);
     expect(await unpaid()).toEqual({ hours: 0, commission: 0 });
+    // Depois de pago o dia continua no histórico.
+    expect(await workedDays()).toEqual([[day(-3), 480, "PAID"], [day(-2), 480, "PAID"]]);
 
     const [row] = await listSettlements(tenantId, sellerId);
     expect(row).toMatchObject({ net: expectedNet, debts: 80, hasCommission: true });

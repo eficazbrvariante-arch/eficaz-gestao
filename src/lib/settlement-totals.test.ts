@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { computeSettlementTotals } from "./settlement-totals";
+import { computeSettlementTotals, suggestTransport } from "./settlement-totals";
+
+describe("passagem sugerida", () => {
+  it("R$ 10 por dia trabalhado; dia sem horas não conta", () => {
+    expect(suggestTransport([{ workedMinutes: 480 }, { workedMinutes: 0 }, { workedMinutes: 15 }])).toEqual({
+      days: 2,
+      amount: 20,
+    });
+    expect(suggestTransport([])).toEqual({ days: 0, amount: 0 });
+  });
+});
 
 const base = {
   hours: 100,

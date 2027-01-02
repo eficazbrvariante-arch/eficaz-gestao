@@ -10,10 +10,10 @@ import { FormBanner } from "@/components/ui/form-banner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatBRL, formatDateTime, formatISODate } from "@/lib/format";
-import { computeSettlementTotals } from "@/lib/settlement-totals";
+import { computeSettlementTotals, suggestTransport, TRANSPORT_PER_DAY } from "@/lib/settlement-totals";
 import { EMPLOYEE_LEDGER_TYPE_LABELS, type EmployeeLedgerTypeValue } from "@/lib/validations/employee-ledger";
 import { formatWorkedMinutes } from "@/modules/attendance/attendance-rules";
-import type { HourlyPaymentPreview } from "@/modules/employees/hourly-payment-service";
+import type { HourlyPaymentPreview, WorkedDay } from "@/modules/employees/hourly-payment-service";
 import type { SettlementHistoryRow } from "@/modules/employees/settlement-service";
 import { PERIOD_PICKER_DIRTY_EVENT } from "../../../relatorios/report-nav";
 import {
@@ -90,6 +90,7 @@ export function SettlementPanel({
   canEditRate,
   canPayCommission,
   hours,
+  workedDays,
   commission,
   pending,
   settlements,
@@ -102,6 +103,7 @@ export function SettlementPanel({
   canEditRate: boolean;
   canPayCommission: boolean;
   hours: HourlyPaymentPreview;
+  workedDays: WorkedDay[];
   commission: { unpaidAmount: number; unpaidCount: number; paidAmount: number };
   pending: PendingItem[];
   settlements: SettlementHistoryRow[];
@@ -113,7 +115,8 @@ export function SettlementPanel({
   const [includeCommission, setIncludeCommission] = useState(canPayCommission);
   const [includeDeductions, setIncludeDeductions] = useState(true);
   const [settleRemainder, setSettleRemainder] = useState(false);
-  const [transportInput, setTransportInput] = useState("");
+  // Passagem digitada à mão; vale só para o período em que foi digitada.
+  const [typedTransport, setTypedTransport] = useState<{ period: string; value: string } | null>(null);
   const [rateInput, setRateInput] = useState(String(hourlyRate));
   const [confirmPay, setConfirmPay] = useState(false);
   const [confirmRevert, setConfirmRevert] = useState<{ row: SettlementHistoryRow; edit: boolean } | null>(null);
@@ -125,6 +128,15 @@ export function SettlementPanel({
     return () => window.removeEventListener(PERIOD_PICKER_DIRTY_EVENT, onDirty);
   }, []);
 
+  const periodKey = `${from}_${to}`;
+  // Sem Horas marcado, os dias continuam em aberto: a passagem deles vai junto depois.
+  const suggested = suggestTransport(includeHours ? hours.days : []);
+  const transportInput =
+    typedTransport?.period === periodKey
+      ? typedTransport.value
+      : suggested.amount > 0
+        ? suggested.amount.toFixed(2)
+        : "";
   const transport = Math.round(Math.max(0, Number(transportInput) || 0) * 100) / 100;
   const previous = pending.filter((entry) => !isDebt(entry.type));
   const total = (entries: PendingItem[]) => entries.reduce((sum, entry) => sum + entry.amount, 0);
@@ -194,7 +206,7 @@ export function SettlementPanel({
           expectedNet: totals.net,
         }),
       () => {
-        setTransportInput("");
+        setTypedTransport(null);
         setSettleRemainder(false);
       }
     );
@@ -209,7 +221,15 @@ export function SettlementPanel({
         setIncludeCommission(reopen.commission && canPayCommission);
         setIncludeDeductions(reopen.deductions);
         setSettleRemainder(row.net < 0);
-        setTransportInput(reopen.transport > 0 ? String(reopen.transport) : "");
+        // Editar mostra a passagem que foi paga, não a sugestão.
+        setTypedTransport(
+          reopen.hours || reopen.transport > 0
+            ? {
+                period: reopen.from && reopen.to ? `${reopen.from}_${reopen.to}` : periodKey,
+                value: reopen.transport > 0 ? reopen.transport.toFixed(2) : "",
+              }
+            : null
+        );
         if (reopen.from && reopen.to) {
           router.push(`/colaboradores/${userId}/pagamento?de=${reopen.from}&ate=${reopen.to}`);
         }
@@ -263,9 +283,17 @@ export function SettlementPanel({
             }}
           />
           <div className="flex items-center justify-between gap-3 py-3">
-            <Label htmlFor="passagem" className="mb-0 text-sm font-semibold text-slate-900">
-              Passagem (opcional)
-            </Label>
+            <div className="min-w-0">
+              <Label htmlFor="passagem" className="mb-0 text-sm font-semibold text-slate-900">
+                Passagem (opcional)
+              </Label>
+              {suggested.days > 0 && (
+                <p id="passagem-dica" className="text-xs text-slate-600">
+                  {suggested.days} {suggested.days === 1 ? "dia" : "dias"} × {formatBRL(TRANSPORT_PER_DAY)} ={" "}
+                  {formatBRL(suggested.amount)}. Pode mudar ou apagar.
+                </p>
+              )}
+            </div>
             <Input
               id="passagem"
               type="number"
@@ -273,8 +301,9 @@ export function SettlementPanel({
               step="0.01"
               min={0}
               value={transportInput}
+              aria-describedby={suggested.days > 0 ? "passagem-dica" : undefined}
               disabled={isPending}
-              onChange={(event) => setTransportInput(event.target.value)}
+              onChange={(event) => setTypedTransport({ period: periodKey, value: event.target.value })}
               className="w-28 text-right"
             />
           </div>
@@ -366,6 +395,47 @@ export function SettlementPanel({
         </div>
       </section>
 
+      <section aria-labelledby="titulo-dias" className={card}>
+        <div className="border-b border-slate-200 px-4 py-3">
+          <h2 id="titulo-dias" className="text-base font-bold text-slate-900">
+            Dias trabalhados · {period}
+          </h2>
+        </div>
+        {workedDays.length === 0 ? (
+          <p className="px-4 py-6 text-center text-sm text-slate-600">Nenhum dia trabalhado neste período.</p>
+        ) : (
+          <>
+            <ul className="divide-y divide-slate-100">
+              {workedDays.map((day) => (
+                <li key={day.date} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm text-slate-900">
+                  <span>
+                    {formatISODate(day.date)}
+                    {day.status !== "OPEN" && (
+                      <span className="ml-2 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-900">
+                        {day.status === "PAID" ? "Pago" : "Já lançado"}
+                      </span>
+                    )}
+                  </span>
+                  {day.incomplete ? (
+                    <Link href={`/ponto/colaborador/${userId}`} className="text-right font-medium text-red-700 underline">
+                      Falta a saída — corrigir no Ponto
+                    </Link>
+                  ) : (
+                    <span className="shrink-0 font-semibold">{formatWorkedMinutes(day.workedMinutes)}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="flex justify-between gap-3 rounded-b-xl border-t border-slate-200 bg-slate-50 px-4 py-3 text-sm font-bold text-slate-900">
+              <span>
+                Total: {workedDays.length} {workedDays.length === 1 ? "dia" : "dias"}
+              </span>
+              <span>{formatWorkedMinutes(workedDays.reduce((sum, day) => sum + day.workedMinutes, 0))}</span>
+            </p>
+          </>
+        )}
+      </section>
+
       <section aria-labelledby="titulo-historico" className={card}>
         <div className="border-b border-slate-200 px-4 py-3">
           <h2 id="titulo-historico" className="text-base font-bold text-slate-900">
@@ -429,30 +499,6 @@ export function SettlementPanel({
           </ul>
         )}
       </section>
-
-      <details className={card}>
-        <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold text-slate-900">
-          Ver as horas de cada dia
-        </summary>
-        <div className="divide-y divide-slate-100 border-t border-slate-200">
-          {hours.days.length === 0 ? (
-            <p className="px-4 py-4 text-sm text-slate-600">Nenhuma hora a pagar neste período.</p>
-          ) : (
-            hours.days.map((day) => (
-              <div key={day.date} className="flex justify-between gap-3 px-4 py-2 text-sm text-slate-900">
-                <span>{formatISODate(day.date)}</span>
-                {day.incomplete ? (
-                  <Link href={`/ponto/colaborador/${userId}`} className="font-medium text-red-700 underline">
-                    Falta a saída — corrigir no Ponto
-                  </Link>
-                ) : (
-                  <span className="font-medium">{formatWorkedMinutes(day.workedMinutes)}</span>
-                )}
-              </div>
-            ))
-          )}
-        </div>
-      </details>
 
       <Link
         href={`/colaboradores/${userId}/comissao?de=${from}&ate=${to}`}

@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canEditCommission, canManageEmployeeLedger, canManageSettings, canPayCommission } from "@/lib/permissions";
 import { getCommissionPaymentPreview } from "@/modules/employees/commission-payment-service";
-import { computeHourlyPaymentPreview } from "@/modules/employees/hourly-payment-service";
+import { computeHourlyPaymentPreview, listWorkedDays } from "@/modules/employees/hourly-payment-service";
 import { listSettlements } from "@/modules/employees/settlement-service";
 import { resolvePeriod } from "../../../relatorios/period";
 import { PeriodPicker } from "../../../relatorios/report-nav";
@@ -35,8 +35,9 @@ export default async function PagamentoColaboradorPage({
   if (!employee || (employee.mergedIntoId && !canManageSettings(user.role))) notFound();
 
   const period = resolvePeriod(await searchParams);
-  const [hours, commission, pending, settlements] = await Promise.all([
+  const [hours, workedDays, commission, pending, settlements] = await Promise.all([
     computeHourlyPaymentPreview(user.tenantId, userId, period),
+    listWorkedDays(user.tenantId, userId, period),
     getCommissionPaymentPreview(user.tenantId, userId, period),
     prisma.employeeLedgerEntry.findMany({
       where: { tenantId: user.tenantId, userId, status: "PENDING" },
@@ -79,6 +80,7 @@ export default async function PagamentoColaboradorPage({
         canEditRate={canEditCommission(user.role)}
         canPayCommission={canPayCommission(user.role)}
         hours={hours}
+        workedDays={workedDays}
         commission={{
           unpaidAmount: commission.unpaidAmount,
           unpaidCount: commission.unpaidSaleIds.length,

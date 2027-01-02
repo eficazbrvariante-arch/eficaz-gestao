@@ -191,6 +191,44 @@ export async function computeHourlyPaymentPreview(
   };
 }
 
+export type WorkedDay = DayWorkedMinutes & { status: "PAID" | "REGISTERED" | "OPEN" };
+
+/**
+ * Todos os dias trabalhados do período, inclusive os que já foram pagos (a
+ * prévia só traz os que faltam pagar) — é o histórico mostrado na tela.
+ */
+export async function listWorkedDays(
+  tenantId: string,
+  userId: string,
+  period: { from: string; to: string }
+): Promise<WorkedDay[]> {
+  const { start, end } = periodRange(period.from, period.to);
+  const [entries, payments] = await Promise.all([
+    listEffectiveEntries(tenantId, { userId, from: start, to: end }),
+    prisma.employeeLedgerEntry.findMany({
+      where: { tenantId, userId, type: "HOURLY_PAYMENT", hourlyPeriodTo: { not: null } },
+      select: { status: true, hourlyPeriodFrom: true, hourlyPeriodTo: true },
+    }),
+  ]);
+  const ranges = payments.flatMap((payment) =>
+    payment.hourlyPeriodTo
+      ? [
+          {
+            paid: payment.status === "PAID",
+            from: payment.hourlyPeriodFrom ? dateToISO(payment.hourlyPeriodFrom) : "",
+            to: dateToISO(payment.hourlyPeriodTo),
+          },
+        ]
+      : []
+  );
+  return sumWorkedMinutesByDay(entries).map((day) => {
+    const covering = ranges.filter((range) => range.from <= day.date && day.date <= range.to);
+    // Dia antes do último pagamento não volta pra conta, mesmo fora de um intervalo.
+    const covered = ranges.some((range) => day.date <= range.to);
+    return { ...day, status: covering.some((range) => range.paid) ? "PAID" : covered ? "REGISTERED" : "OPEN" };
+  });
+}
+
 type HourlyPaymentContext = { tenantId: string; createdById: string };
 
 export type PreparedHourlyPayment =
