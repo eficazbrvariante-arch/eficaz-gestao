@@ -52,7 +52,7 @@ import { ShareBar } from "@/components/admin/stat-card";
 import { AlertsPanel, type DashboardAlert } from "./alerts-panel";
 import { RankBadge, SectionTitle, StatTile, type StatTone } from "./dashboard-ui";
 import { OnlineOrdersPanel } from "./online-orders-panel";
-import { PdvNoticesCard } from "./pdv-notices-card";
+import { PdvNoticesBoards } from "./pdv-notices-card";
 import { HourlySalesChart } from "./hourly-sales-chart";
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -374,15 +374,23 @@ export default async function DashboardPage({
         </p>
       </section>
 
-      <div className={clsx("grid grid-cols-1 gap-4 xl:grid-cols-3", notices && "lg:grid-cols-2")}>
+      {/* Com as mensagens: Pedidos estreito, um quadro por canal e os avisos embaixo, na largura toda. */}
+      <div
+        className={clsx(
+          "grid grid-cols-1 gap-4",
+          notices
+            ? "lg:grid-cols-2 min-[87.5rem]:grid-cols-[minmax(0,0.8fr)_repeat(3,minmax(0,1fr))]"
+            : "xl:grid-cols-3"
+        )}
+      >
         {orders && (
           <OnlineOrdersPanel initial={orders} compact={notices !== null} className={clsx(!notices && "xl:col-span-2")} />
         )}
-        {notices && <PdvNoticesCard initial={notices} />}
+        {notices && <PdvNoticesBoards initial={notices} />}
 
-        <Card data-mve="A7" className={clsx(notices && "lg:col-span-2 xl:col-span-1")}>
+        <Card data-mve="A7" className={clsx(notices && "col-span-full")}>
           <SectionTitle icon={Bell}>Avisos e pendências{alerts.length > 0 && ` (${alerts.length})`}</SectionTitle>
-          <AlertsPanel alerts={alerts} />
+          <AlertsPanel alerts={alerts} wide={notices !== null} />
         </Card>
 
         {/* No computador o menu fixo já tem estes atalhos; no celular ele fica

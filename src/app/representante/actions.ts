@@ -57,7 +57,7 @@ type Result = { error?: string; success?: string };
 const EXPIRED = { error: "Sua sessão expirou. Entre novamente." };
 const ADMIN_LOCKED = { error: "O administrativo fechou. Digite o PIN de novo." };
 
-/** Estas ações são do PDV do expositor. O motoboy usa só as de `(portal)/mobile/actions.ts`. */
+/** Estas ações são do PDV do expositor. O motoboy usa as de `(portal)/mobile/actions.ts`, e daqui só o PIN e as mensagens. */
 async function getDisplaySession() {
   const session = await getResellerSession();
   return session?.channel === "DISPLAY" ? session : null;
@@ -95,14 +95,14 @@ export async function resellerLogoutAction() {
 export async function sendResellerNoticeAction(input: {
   message: string;
 }): Promise<{ error: string } | { notices: PdvNoticeView[] }> {
-  const session = await getDisplaySession();
+  const session = await getResellerSession();
   if (!session) return EXPIRED;
   const parsed = resellerNoticeSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
   const notice = await createResellerPdvNotice(session, parsed.data.message);
-  after(() => notifyNewPdvNotice(session.tenantId, notice, "DISPLAY"));
-  return { notices: await listResellerPdvNotices(session.tenantId, session.resellerId) };
+  after(() => notifyNewPdvNotice(session.tenantId, notice, session.channel));
+  return { notices: await listResellerPdvNotices(session.tenantId, session.resellerId, session.channel) };
 }
 
 // ---------------------------------------------------------------- PDV (atendimento)
@@ -175,7 +175,7 @@ export async function createCustomerAction(
 // ---------------------------------------------------------------- Administrativo (PIN)
 
 export async function unlockAdminAction(pin: string): Promise<Result> {
-  const session = await getDisplaySession();
+  const session = await getResellerSession();
   if (!session) return EXPIRED;
   const parsed = pinSchema.safeParse(pin);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "PIN inválido." };
@@ -187,7 +187,7 @@ export async function unlockAdminAction(pin: string): Promise<Result> {
 }
 
 export async function lockAdminAction() {
-  const session = await getDisplaySession();
+  const session = await getResellerSession();
   if (session) await lockResellerAdmin(session.sessionId);
   redirect("/representante");
 }
@@ -203,7 +203,7 @@ const pinChangeSchema = z
 
 /** Primeiro PIN (com a senha do portal) ou troca (com o PIN atual). */
 export async function changePinAction(input: z.input<typeof pinChangeSchema>): Promise<Result> {
-  const session = await getDisplaySession();
+  const session = await getResellerSession();
   if (!session) return EXPIRED;
   const parsed = pinChangeSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };

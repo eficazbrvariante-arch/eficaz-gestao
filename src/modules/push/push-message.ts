@@ -28,11 +28,11 @@ export function orderPushMessage(order: {
 
 export function pdvNoticePushMessage(
   notice: { id: string; authorName: string; message: string },
-  origin: "STORE" | "DISPLAY" = "STORE"
+  origin: "STORE" | "DISPLAY" | "MOBILE" = "STORE"
 ): PushMessage {
   const text = `${notice.authorName}: ${notice.message.replace(/\s+/g, " ")}`;
   return {
-    title: origin === "DISPLAY" ? "Mensagem de expositor" : "Aviso do PDV",
+    title: { STORE: "Aviso do PDV", DISPLAY: "Mensagem de expositor", MOBILE: "Mensagem de motoboy" }[origin],
     body: text.length > BODY_MAX_LENGTH ? `${text.slice(0, BODY_MAX_LENGTH - 1).trimEnd()}…` : text,
     url: "/dashboard",
     tag: `aviso-${notice.id}`,

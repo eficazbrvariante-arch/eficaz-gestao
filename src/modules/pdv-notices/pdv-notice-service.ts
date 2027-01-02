@@ -13,10 +13,13 @@ const UNREAD_LIMIT = 30;
 /** Histórico contínuo de cada painel do Administrador; o limite só protege a tela. */
 const READ_LIMIT = 200;
 
+/** Loja, expositor (representante) ou motoboy. */
+export type PdvNoticeOrigin = "STORE" | "DISPLAY" | "MOBILE";
+
 export type PdvNoticeView = {
   id: string;
-  /** De qual PDV veio. No do expositor, `authorName` é o nome do representante. */
-  origin: "STORE" | "DISPLAY";
+  /** De onde veio. Nos de expositor e motoboy, `authorName` é o nome dele. */
+  origin: PdvNoticeOrigin;
   message: string;
   authorName: string;
   /** Só quando o login aberto era de outra pessoa. */
@@ -34,7 +37,7 @@ export type PdvNoticeView = {
 export type PdvNoticesOverview = {
   updatedAt: string;
   unreadCount: number;
-  /** Quantas faltam em cada painel: loja e expositores. */
+  /** Quantas faltam em cada painel: loja, expositores e motoboys. */
   unreadByOrigin: Record<PdvNoticeView["origin"], number>;
   unread: PdvNoticeView[];
   read: PdvNoticeView[];
@@ -62,9 +65,9 @@ type NoticeRow = {
 /** Só se tem foto, nunca a imagem. */
 const WITH_PHOTO_FLAG = { photo: { select: { noticeId: true } } } as const;
 
-const toView = (row: NoticeRow): PdvNoticeView => ({
+const toView = (row: NoticeRow, origin: PdvNoticeOrigin): PdvNoticeView => ({
   id: row.id,
-  origin: row.resellerId === null ? "STORE" : "DISPLAY",
+  origin,
   message: row.message,
   authorName: row.authorName,
   sentByName: row.sentById === row.authorId ? null : row.sentByName,
@@ -98,7 +101,7 @@ export async function listRecentPdvNotices(tenantId: string, now = new Date()): 
   const latestIds = new Set(latest.map((row) => row.id));
   return [...latest, ...replied.filter((row) => !latestIds.has(row.id))]
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-    .map(toView);
+    .map((row) => toView(row, "STORE"));
 }
 
 export async function createPdvNotice(
@@ -129,15 +132,19 @@ export async function createPdvNotice(
   return { ok: true, notice };
 }
 
-/** Conversa de um único PDV de expositor. */
-export async function listResellerPdvNotices(tenantId: string, resellerId: string): Promise<PdvNoticeView[]> {
+/** Conversa de um único expositor ou motoboy com a loja: ninguém vê a do outro. */
+export async function listResellerPdvNotices(
+  tenantId: string,
+  resellerId: string,
+  channel: "DISPLAY" | "MOBILE" = "DISPLAY"
+): Promise<PdvNoticeView[]> {
   const rows = await prisma.pdvNotice.findMany({
     include: WITH_PHOTO_FLAG,
     where: { tenantId, resellerId },
     orderBy: { createdAt: "desc" },
     take: RESELLER_LIST_LIMIT,
   });
-  return rows.map(toView);
+  return rows.map((row) => toView(row, channel));
 }
 
 /** `reseller` vem sempre da sessão do portal, nunca do que o navegador mandou. */
@@ -159,10 +166,13 @@ export async function createResellerPdvNotice(
   });
 }
 
-/** Todos os PDVs juntos (loja e expositores), só para o Administrador. */
+/** Todas as conversas (loja, expositores e motoboys), só para o Administrador. */
 export async function getPdvNoticesOverview(tenantId: string, now = new Date()): Promise<PdvNoticesOverview> {
   // Cada origem com o próprio limite: muita mensagem de um lado não some com as do outro.
-  const load = async (resellerId: null | { not: null }) => {
+  const mobileIds = (
+    await prisma.reseller.findMany({ where: { tenantId, channel: "MOBILE" }, select: { id: true } })
+  ).map(({ id }) => id);
+  const load = async (origin: PdvNoticeOrigin, resellerId: null | { in: string[] } | { not: null; notIn: string[] }) => {
     const [count, unread, read] = await Promise.all([
       prisma.pdvNotice.count({ where: { tenantId, resellerId, readAt: null } }),
       prisma.pdvNotice.findMany({
@@ -178,19 +188,21 @@ export async function getPdvNoticesOverview(tenantId: string, now = new Date()):
         take: READ_LIMIT,
       }),
     ]);
-    return { count, unread, read };
+    const view = (row: NoticeRow) => toView(row, origin);
+    return { count, unread: unread.map(view), read: read.map(view) };
   };
-  const [store, display, services] = await Promise.all([
-    load(null),
-    load({ not: null }),
+  const [store, display, mobile, services] = await Promise.all([
+    load("STORE", null),
+    load("DISPLAY", { not: null, notIn: mobileIds }),
+    load("MOBILE", { in: mobileIds }),
     getRepairNotices(tenantId),
   ]);
   return {
     updatedAt: formatDateTime(now).slice(-5),
-    unreadCount: store.count + display.count,
-    unreadByOrigin: { STORE: store.count, DISPLAY: display.count },
-    unread: [...store.unread, ...display.unread].map(toView),
-    read: [...store.read, ...display.read].map(toView),
+    unreadCount: store.count + display.count + mobile.count,
+    unreadByOrigin: { STORE: store.count, DISPLAY: display.count, MOBILE: mobile.count },
+    unread: [...store.unread, ...display.unread, ...mobile.unread],
+    read: [...store.read, ...display.read, ...mobile.read],
     services,
   };
 }

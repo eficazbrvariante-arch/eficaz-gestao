@@ -127,6 +127,14 @@ export async function requireResellerAdmin(): Promise<ResellerPortalSession | nu
   return session;
 }
 
+/** O mesmo PIN e prazo, para o Painel do motoboy (ganhos e fechamento). */
+export async function requireMobilePanel(): Promise<ResellerPortalSession | null> {
+  const session = await getResellerSession();
+  if (!session || session.channel !== "MOBILE" || !session.adminUnlocked) return null;
+  await unlockResellerAdmin(session.sessionId);
+  return session;
+}
+
 export async function unlockResellerAdmin(sessionId: string) {
   await prisma.resellerSession.update({
     where: { id: sessionId },

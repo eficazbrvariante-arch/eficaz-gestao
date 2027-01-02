@@ -1,25 +1,19 @@
 import Link from "next/link";
 import { Backpack, ShoppingCart, TriangleAlert } from "lucide-react";
-import { formatBRL } from "@/lib/format";
-import { getMobileEarnings } from "@/modules/br-mobile/mobile-sales-service";
 import { getBackpack } from "@/modules/br-mobile/mobile-service";
 import { listShipments } from "@/modules/br-mobile/shipment-service";
 import { BackpackGrid } from "./backpack-grid";
 import { ShipmentCard } from "./shipment-card";
 
-const salesText = (count: number) => (count === 0 ? "Nenhuma venda ainda" : count === 1 ? "1 venda" : `${count} vendas`);
-
-/** Primeira tela do motoboy: o que chegou para confirmar, os ganhos e a mochila. */
+/** Primeira tela do motoboy: o que chegou para confirmar e a mochila. Ganhos só no Painel, com PIN. */
 export async function MobileHome({ tenantId, resellerId, name }: { tenantId: string; resellerId: string; name: string }) {
-  const [open, backpack, earnings] = await Promise.all([
+  const [open, backpack] = await Promise.all([
     listShipments(tenantId, resellerId, { status: ["PENDING", "PROBLEM"], take: 10 }),
     getBackpack(tenantId, resellerId),
-    getMobileEarnings(tenantId, resellerId),
   ]);
   const pending = open.filter((s) => s.status === "PENDING");
   const problems = open.filter((s) => s.status === "PROBLEM");
   const units = backpack.reduce((acc, i) => acc + i.quantity, 0);
-  const possibleGain = backpack.reduce((acc, i) => acc + i.quantity * i.gain, 0);
 
   return (
     <div className="space-y-5">
@@ -44,17 +38,6 @@ export async function MobileHome({ tenantId, resellerId, name }: { tenantId: str
         </section>
       ))}
 
-      <section className="rounded-2xl border border-brand/60 bg-brand/10 p-5">
-        <h2 className="text-base">Você ganhou hoje</h2>
-        <p className="text-4xl font-black tabular-nums text-brand">{formatBRL(earnings.today.gain)}</p>
-        <p className="text-sm text-text-secondary">{salesText(earnings.today.sales)}</p>
-        <div className="mt-3 border-t border-brand/30 pt-3">
-          <h2 className="text-base">Você ganhou neste mês</h2>
-          <p className="text-2xl font-black tabular-nums">{formatBRL(earnings.month.gain)}</p>
-          <p className="text-sm text-text-secondary">{salesText(earnings.month.sales)}</p>
-        </div>
-      </section>
-
       {units > 0 && (
         <Link
           href="/representante/mobile/vender"
@@ -70,15 +53,10 @@ export async function MobileHome({ tenantId, resellerId, name }: { tenantId: str
           <Backpack aria-hidden="true" className="h-6 w-6 text-brand" />
           Minha mochila ({units} un.)
         </h2>
-        {units > 0 && (
-          <p className="mb-3 text-sm">
-            Se vender tudo, você ganha <strong className="text-brand">{formatBRL(possibleGain)}</strong>.
-          </p>
-        )}
         {backpack.length === 0 ? (
           <p className="rounded-2xl border border-border bg-surface p-5 text-text-secondary">Sua mochila está vazia.</p>
         ) : (
-          <BackpackGrid items={backpack.map(({ productId, name, imageUrl, quantity, price, gain }) => ({ id: productId, name, imageUrl, quantity, price, gain }))} />
+          <BackpackGrid items={backpack.map(({ productId, name, imageUrl, quantity, price }) => ({ id: productId, name, imageUrl, quantity, price }))} />
         )}
       </section>
     </div>

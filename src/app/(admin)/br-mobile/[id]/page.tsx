@@ -20,6 +20,7 @@ import { listShipments } from "@/modules/br-mobile/shipment-service";
 import { SectionTitle, StatTile } from "../../dashboard/dashboard-ui";
 import { EditPanel } from "../../expositores/edit-panel";
 import { PortalAccessForm } from "../../expositores/portal-access-form";
+import { PortalPinForm } from "../../expositores/portal-pin-form";
 import { BackLink, SectionHeader, SummaryList } from "../../expositores/section-ui";
 import { RESELLER_STATUS_BADGE, RESELLER_STATUS_LABELS } from "../../expositores/labels";
 import { CATEGORY_LABELS, CHECK_REASONS, PAYMENT_LABELS, SHIPMENT_STATUS } from "../labels";
@@ -358,6 +359,7 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
             items={[
               { label: "Situação", value: <Badge variant={access.variant}>{access.label}</Badge> },
               { label: "Usuário", value: person.portalUsername },
+              { label: "PIN do Painel", value: person.portalPinHash ? "Criado" : "Ele cria no primeiro acesso" },
               {
                 label: "Último acesso",
                 value: person.portalLastLoginAt ? formatDateTime(person.portalLastLoginAt) : "Ainda não entrou",
@@ -365,6 +367,13 @@ export default async function MotoboyPage({ params }: { params: Promise<{ id: st
               },
             ]}
           />
+          {canEdit && person.portalPasswordHash && (
+            <div className="mt-4">
+              <EditPanel title="PIN do Painel" label={person.portalPinHash ? "Trocar PIN" : "Criar PIN"}>
+                <PortalPinForm resellerId={id} hasPin={!!person.portalPinHash} />
+              </EditPanel>
+            </div>
+          )}
         </Card>
       </div>
     </div>

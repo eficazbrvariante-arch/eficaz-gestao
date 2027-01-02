@@ -7,13 +7,16 @@ import { listCashClosings, previewCashClosing } from "@/modules/reseller-portal/
 import { closeMobileSalesAction } from "../actions";
 import { AccountStatus } from "../../account-status";
 import { ConfirmButton } from "../confirm-button";
-import { requireMobileSession } from "../session";
+import { PinGate } from "../../admin/pin-gate";
+import { mobilePanelSession } from "../session";
 
 /** Frase do acerto: quem paga quem, sem número negativo na tela. */
 const dueText = (due: number) => (due > 0 ? "Você entrega à loja" : due < 0 ? "A loja te paga" : "Tudo certo com a loja");
 
 export default async function MobileClosingPage() {
-  const { tenantId, resellerId } = await requireMobileSession();
+  const { session, hasPin } = await mobilePanelSession();
+  if (!session) return <PinGate hasPin={hasPin} mobile />;
+  const { tenantId, resellerId } = session;
   const [balance, preview, closings, settlements, losses] = await Promise.all([
     getOpenBalance(tenantId, resellerId),
     previewCashClosing(tenantId, resellerId),

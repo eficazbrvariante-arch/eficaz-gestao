@@ -18,6 +18,7 @@ const SUBDOMAIN = "qa-pdv-notices-test";
 let tenantId: string;
 let a: { tenantId: string; resellerId: string; name: string };
 let b: typeof a;
+let moto: typeof a;
 
 const texts = (rows: { message: string }[]) => rows.map((row) => row.message);
 
@@ -29,16 +30,18 @@ beforeAll(async () => {
   const user = await prisma.user.create({
     data: { tenantId, name: "Vendedor QA", email: `v@${SUBDOMAIN}.qa.test`, passwordHash: "qa", role: "SELLER" },
   });
-  const make = async (name: string) => ({
+  const make = async (name: string, channel: "DISPLAY" | "MOBILE" = "DISPLAY") => ({
     tenantId,
-    resellerId: (await prisma.reseller.create({ data: { tenantId, name, status: "ACTIVE" } })).id,
+    resellerId: (await prisma.reseller.create({ data: { tenantId, name, status: "ACTIVE", channel } })).id,
     name,
   });
   a = await make("Ponto A");
   b = await make("Ponto B");
+  moto = await make("Motoboy C", "MOBILE");
   await createPdvNotice(tenantId, { id: user.id, name: user.name }, { authorId: user.id, message: "da loja" }, new Uint8Array([0xff, 0xd8, 1]));
   await createResellerPdvNotice(a, "do ponto A");
   await createResellerPdvNotice(b, "do ponto B");
+  await createResellerPdvNotice(moto, "do motoboy C");
 }, 60_000);
 
 afterAll(async () => {
@@ -49,18 +52,20 @@ describe("mensagens dos PDVs", () => {
   it("cada PDV só vê a própria conversa", async () => {
     expect(texts(await listResellerPdvNotices(tenantId, a.resellerId))).toEqual(["do ponto A"]);
     expect(texts(await listResellerPdvNotices(tenantId, b.resellerId))).toEqual(["do ponto B"]);
+    expect(texts(await listResellerPdvNotices(tenantId, moto.resellerId, "MOBILE"))).toEqual(["do motoboy C"]);
     expect(texts(await listRecentPdvNotices(tenantId))).toEqual(["da loja"]);
   });
 
   it("o Administrador vê todas, com a origem", async () => {
     const { unread, unreadCount, unreadByOrigin } = await getPdvNoticesOverview(tenantId);
-    expect(unreadCount).toBe(3);
-    expect(unreadByOrigin).toEqual({ STORE: 1, DISPLAY: 2 });
+    expect(unreadCount).toBe(4);
+    expect(unreadByOrigin).toEqual({ STORE: 1, DISPLAY: 2, MOBILE: 1 });
     expect(unread.map((n) => [n.message, n.origin, n.authorName])).toEqual(
       expect.arrayContaining([
         ["da loja", "STORE", "Vendedor QA"],
         ["do ponto A", "DISPLAY", "Ponto A"],
         ["do ponto B", "DISPLAY", "Ponto B"],
+        ["do motoboy C", "MOBILE", "Motoboy C"],
       ])
     );
   });

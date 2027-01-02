@@ -28,9 +28,10 @@ describe("mensagens", () => {
     expect(message).toMatchObject({ url: "/pedidos?status=NEW", tag: "pedido-p1" });
   });
 
-  it("mensagem de expositor se identifica no título", () => {
+  it("mensagem de expositor e de motoboy se identifica no título", () => {
     const notice = { id: "a1", authorName: "Banca do Zé", message: "Acabou o cabo" };
     expect(pdvNoticePushMessage(notice).title).toBe("Aviso do PDV");
+    expect(pdvNoticePushMessage(notice, "MOBILE").title).toBe("Mensagem de motoboy");
     expect(pdvNoticePushMessage(notice, "DISPLAY")).toMatchObject({
       title: "Mensagem de expositor",
       body: "Banca do Zé: Acabou o cabo",

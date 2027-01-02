@@ -659,6 +659,7 @@ export async function setResellerPinAction(resellerId: string, pin: string): Pro
     description: "PIN do administrativo do portal definido pela loja",
   });
   revalidatePath(`/expositores/revendedores/${resellerId}`);
+  revalidatePath("/br-mobile", "layout");
   return { success: "PIN definido. Passe para o revendedor — ele pode trocar depois no portal." };
 }
 

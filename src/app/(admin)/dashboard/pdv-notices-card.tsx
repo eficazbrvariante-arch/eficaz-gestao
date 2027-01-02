@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { clsx } from "@/lib/clsx";
 import { PdvNoticeReply } from "@/components/admin/pdv-notice-reply";
+import { MotoboyIcon } from "@/components/icons/motoboy-icon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
@@ -52,7 +53,7 @@ const TAG = "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text
 const DISPLAY_YELLOW = "bg-[#ffdf00] text-[#0a0f0d]";
 
 /** Filtros no topo, como as etiquetas do WhatsApp. Cada um acende na cor do menu. */
-type Filter = "ALL" | "STORE" | "REPAIR" | "DISPLAY";
+type Filter = "ALL" | "STORE" | "REPAIR" | "DISPLAY" | "MOBILE";
 const FILTERS: { value: Filter; label: string; icon: typeof Store; on: string; empty: string }[] = [
   { value: "ALL", label: "Todas", icon: MessagesSquare, on: "border-transparent bg-brand text-[#0a0f0d]", empty: "Nenhuma mensagem ainda." },
   { value: "STORE", label: "PDV Eficaz", icon: Store, on: "border-transparent bg-brand text-[#0a0f0d]", empty: "Nenhuma mensagem do PDV ainda." },
@@ -70,6 +71,26 @@ const FILTERS: { value: Filter; label: string; icon: typeof Store; on: string; e
     on: clsx("border-transparent", DISPLAY_YELLOW),
     empty: "Nenhuma mensagem dos expositores ainda.",
   },
+  {
+    value: "MOBILE",
+    label: "Motoboys",
+    icon: MotoboyIcon,
+    on: "border-transparent bg-brand text-[#0a0f0d]",
+    empty: "Nenhuma mensagem dos motoboys ainda.",
+  },
+];
+
+/** O que cada quadro mostra: um só com tudo (PDV) ou um por canal (Dashboard). */
+type Board = { title: string; icon: typeof Store; filters: Filter[] };
+const ALL_IN_ONE: Board = {
+  title: "Mensagens",
+  icon: MessagesSquare,
+  filters: ["ALL", "STORE", "REPAIR", "DISPLAY", "MOBILE"],
+};
+const BOARDS: Board[] = [
+  { title: "PDV Eficaz", icon: Store, filters: ["ALL", "STORE", "REPAIR"] },
+  { title: "Expositores", icon: LayoutGrid, filters: ["DISPLAY"] },
+  { title: "Motoboys", icon: MotoboyIcon, filters: ["MOBILE"] },
 ];
 
 /** De onde veio e se ainda falta responder. */
@@ -82,6 +103,11 @@ function NoticeTags({ notice }: { notice: PdvNoticeView }) {
         <span className={clsx(TAG, "min-w-0 border-transparent", DISPLAY_YELLOW)}>
           <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 break-words">Expositor: {notice.authorName}</span>
+        </span>
+      ) : notice.origin === "MOBILE" ? (
+        <span className={clsx(TAG, "min-w-0 border-transparent bg-brand text-[#0a0f0d]")}>
+          <MotoboyIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0 break-words">Motoboy: {notice.authorName}</span>
         </span>
       ) : (
         <span className={clsx(TAG, "border-border bg-surface text-foreground")}>
@@ -188,16 +214,34 @@ function ServiceNotice({ service }: { service: RepairNoticeView }) {
   );
 }
 
-/**
- * Mensagens da loja, dos expositores e as OS da assistência num quadro só, com
- * os filtros no topo. Aparece no Dashboard e no PDV do Administrador. Atualiza
- * sozinho, como o de pedidos.
- */
+/** No PDV do Administrador: tudo num quadro só, com os filtros no topo. Atualiza sozinho. */
 export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOverview; className?: string }) {
-  const { data, offline, setData } = useAutoRefresh(initial, loadOverview);
+  const refresh = useAutoRefresh(initial, loadOverview);
+  return <NoticesBoard board={ALL_IN_ONE} {...refresh} className={className} />;
+}
+
+/** No Dashboard: um quadro para cada canal, com uma atualização só para os três. */
+export function PdvNoticesBoards({ initial }: { initial: PdvNoticesOverview }) {
+  const refresh = useAutoRefresh(initial, loadOverview);
+  return BOARDS.map((board) => <NoticesBoard key={board.title} board={board} {...refresh} />);
+}
+
+function NoticesBoard({
+  board,
+  data,
+  offline,
+  setData,
+  className,
+}: {
+  board: Board;
+  data: PdvNoticesOverview;
+  offline: boolean;
+  setData: (next: PdvNoticesOverview) => void;
+  className?: string;
+}) {
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [photoOf, setPhotoOf] = useState<PdvNoticeView | null>(null);
-  const [filter, setFilter] = useState<Filter>("ALL");
+  const [filter, setFilter] = useState<Filter>(board.filters[0]);
   const [deleting, setDeleting] = useState<PdvNoticeView | null>(null);
   // Aviso com o campo de texto aberto: para responder ou para editar a resposta.
   const [replyingId, setReplyingId] = useState<string | null>(null);
@@ -339,13 +383,16 @@ export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOver
 
   const { services, unreadByOrigin } = data;
   const counts: Record<Filter, number> = {
-    ALL: data.unreadCount,
+    ALL: board.filters.reduce((sum, value) => sum + (value in unreadByOrigin ? unreadByOrigin[value as PdvNoticeView["origin"]] : 0), 0),
     STORE: unreadByOrigin.STORE,
     REPAIR: services.quoteCount + services.todoCount,
     DISPLAY: unreadByOrigin.DISPLAY,
+    MOBILE: unreadByOrigin.MOBILE,
   };
+  const tabs = FILTERS.filter((item) => board.filters.includes(item.value));
+  const BoardIcon = board.icon;
   const showServices = filter === "ALL" || filter === "REPAIR";
-  const byFilter = (notice: PdvNoticeView) => filter === "ALL" || notice.origin === filter;
+  const byFilter = (notice: PdvNoticeView) => (filter === "ALL" ? board.filters.includes(notice.origin) : notice.origin === filter);
   const unread = data.unread.filter(byFilter);
   // Primeiro o que falta responder, depois os serviços da bancada, depois o histórico.
   const rows: ({ notice: PdvNoticeView } | { service: RepairNoticeView })[] = [
@@ -360,14 +407,18 @@ export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOver
 
   return (
     <div className={clsx("flex min-w-0 flex-col gap-4", className)}>
-      <Card className={clsx("overflow-hidden", data.unreadCount > 0 && "border-sky-400/70")}>
-        <SectionTitle icon={MessagesSquare}>Mensagens</SectionTitle>
+      <Card className={clsx("overflow-hidden", (tabs.length > 1 ? counts.ALL : counts[filter]) > 0 && "border-sky-400/70")}>
+        <SectionTitle icon={BoardIcon}>
+          {board.title}
+          {tabs.length === 1 && counts[filter] > 0 && ` (${counts[filter]} para responder)`}
+        </SectionTitle>
         {offline && (
           <p className="mb-2 text-xs font-semibold text-warning">Sem conexão. Dados das {data.updatedAt}</p>
         )}
 
+        {tabs.length > 1 && (
         <div role="group" aria-label="Tipo de mensagem" className="mb-3 flex flex-wrap gap-2">
-          {FILTERS.map(({ value, label, icon: Icon, on }) => (
+          {tabs.map(({ value, label, icon: Icon, on }) => (
             <button
               key={value}
               type="button"
@@ -389,6 +440,7 @@ export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOver
             </button>
           ))}
         </div>
+        )}
 
         <p role="status" className={clsx("text-sm", feedback && "mb-2", feedback?.ok ? "text-success" : "text-danger")}>
           {feedback?.text}
@@ -416,7 +468,7 @@ export function PdvNoticesCard({ initial, className }: { initial: PdvNoticesOver
           </Link>
         )}
 
-        {filter !== "REPAIR" && unread.length === 0 && (
+        {filter !== "REPAIR" && unread.length === 0 && rows.length > 0 && (
           <p className="flex items-center gap-2 text-sm text-text-secondary">
             <CircleCheck aria-hidden="true" className="h-5 w-5 shrink-0 text-success" />
             Nenhuma mensagem para responder.

@@ -48,15 +48,15 @@ export function OnlineOrdersPanel({
           <Link
             href="/pedidos?status=NEW"
             className={clsx(
-              "flex flex-1 items-center gap-4 rounded-xl border p-4 transition-colors duration-150",
-              compact ? "min-h-20" : "min-h-28",
+              "flex flex-1 items-center rounded-xl border p-4 transition-colors duration-150",
+              compact ? "min-h-20 gap-3" : "min-h-28 gap-4",
               waiting
                 ? "border-amber-300 bg-gradient-to-br from-amber-300 to-amber-500 text-brand-contrast hover:from-amber-200 hover:to-amber-400"
                 : "border-success/40 bg-success/10 text-foreground hover:bg-success/15"
             )}
           >
             {waiting ? (
-              <span className="text-6xl font-black leading-none tabular-nums">{counts.NEW}</span>
+              <span className={clsx("font-black leading-none tabular-nums", compact ? "text-5xl" : "text-6xl")}>{counts.NEW}</span>
             ) : (
               <CircleCheck aria-hidden="true" className="h-10 w-10 shrink-0 text-success" />
             )}
@@ -78,7 +78,7 @@ export function OnlineOrdersPanel({
             <ChevronRight aria-hidden="true" className="h-6 w-6 shrink-0" />
           </Link>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className={clsx("grid grid-cols-2 gap-2", compact && "min-[87.5rem]:grid-cols-1 min-[112rem]:grid-cols-2")}>
             {STEPS.map(({ status, label, icon: Icon, on, ink }) => (
               <Link
                 key={status}

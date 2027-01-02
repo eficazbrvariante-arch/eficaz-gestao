@@ -84,7 +84,7 @@ export async function notifyNewOrder(tenantId: string, orderId: string) {
 export async function notifyNewPdvNotice(
   tenantId: string,
   notice: { id: string; authorName: string; message: string },
-  origin: "STORE" | "DISPLAY" = "STORE"
+  origin: "STORE" | "DISPLAY" | "MOBILE" = "STORE"
 ) {
   if (!vapidDetails()) return;
   try {
